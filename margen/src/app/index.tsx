@@ -35,7 +35,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
-import { buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
+import { allocateConnectorPorts, buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import {
   cameraCenteredOnNote,
@@ -327,7 +327,8 @@ export default function CanvasScreen() {
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
   const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
-  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel), [visibleNotes, visibleEdges, renderLevel, detail]);
+  const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, edges), [spatialIndex, edges]);
+  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets]);
   const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
   useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
@@ -603,11 +604,6 @@ export default function CanvasScreen() {
     applyCamera(cam, true);
   }, [applyCamera, insets.top, insets.bottom, camZ]);
 
-  const zoomToNoteFromCompact = useCallback((id: string) => {
-    const note = notesRef.current.find((n) => n.id === id);
-    if (note) centerOnNote(note);
-  }, [centerOnNote]);
-
   const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
     const candidates = queryNotes(hitContextRef.current.spatialIndex, { x: x - 12, y: y - 12, w: 24, h: 24 });
     for (let i = candidates.length - 1; i >= 0; i -= 1) {
@@ -674,12 +670,8 @@ export default function CanvasScreen() {
       if (id !== connectMode.sourceId) void finalizeConnection(connectMode.sourceId, id);
       return;
     }
-    if (detail === 'compact') {
-      zoomToNoteFromCompact(id);
-      return;
-    }
     openNote(id);
-  }, [connectMode, finalizeConnection, detail, zoomToNoteFromCompact, openNote]);
+  }, [connectMode, finalizeConnection, openNote]);
 
   const handleNoteLongPress = useCallback((id: string) => {
     if (connectMode) {

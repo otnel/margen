@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { placePopover } from '../../src/features/canvas/popover';
-import { buildCanvasRoutes, hitCanvasRoutes, stableDetailLevel } from '../../src/features/canvas/spatial';
+import { allocateConnectorPorts, buildCanvasRoutes, hitCanvasRoutes, stableDetailLevel } from '../../src/features/canvas/spatial';
 import { composeNote } from '../../src/features/canvas/composition';
 import {
   edgeArrowD,
   edgePathD,
   naturalGeometry,
   routeEdge,
+  rectForNote,
   sampleGeometry,
   type Rect,
 } from '../../src/features/canvas/layout';
@@ -205,4 +206,24 @@ test('parallel facing relationships have separated and deterministic ports', () 
   const r = buildCanvasRoutes([a,b],edges,'detail');
   expect(new Set(r.map(x=>x.route.samples[0].y)).size).toBe(3);
   expect(buildCanvasRoutes([a,b],[...edges].reverse(),'detail').find(x=>x.edge.id==='1')?.route.d).toBe(r[0].route.d);
+});
+
+test('sketch composition reserves a visual surface before loading the preview', () => {
+  const sketch = composeNote(note('', { hasSketch:true, attachmentCount:1, sketchAttachmentId:'sk' }));
+  expect(sketch.kind).toBe('media');
+  expect(sketch.mediaHeight).toBeGreaterThan(100);
+  expect(sketch.showTitle).toBe(false);
+  expect(sketch.displayTitle).toBe('Boceto');
+});
+test('connector ports remain stable when another neighbor leaves the viewport', () => {
+  const a = note('A',{id:'a'}), b = note('B',{id:'b'}), c = note('C',{id:'c'});
+  b.placement.x=700; c.placement.x=700; c.placement.y=180;
+  const edge = (id:string,targetId:string)=>({id,workspaceId:'w',sourceId:'a',targetId,type:'relacionada',directed:false,provenance:'manual',createdAt:''} as const);
+  const edges=[edge('ab','b'),edge('ac','c')];
+  const rects=new Map([a,b,c].map(n=>[n.id,rectForNote(n)]));
+  const offsets=allocateConnectorPorts(rects,edges);
+  const all=buildCanvasRoutes([a,b,c],edges,'detail',offsets);
+  const subset=buildCanvasRoutes([a,b],[edges[0]],'detail',offsets);
+  expect(subset[0].route.samples[0]).toEqual(all[0].route.samples[0]);
+  expect(subset[0].route.arrowBase).toEqual(all[0].route.arrowBase);
 });

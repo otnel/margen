@@ -36,7 +36,7 @@ export interface NoteComposition {
   estimatedHeight: number;
 }
 
-export type NoteCompositionInput = Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch'>;
+export type NoteCompositionInput = Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch' | 'sketchAttachmentId'>;
 
 function clampInt(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(v)));
@@ -65,6 +65,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   const summary = deriveSummary(note.body, 140, 240);
   const trimmed = note.body.trim();
   const hasImage = !!note.imageUri;
+  const hasVisual = hasImage || !!note.sketchAttachmentId;
   const explicitHeading = /^#{1,6}\s+/.test(trimmed);
   const isCode = trimmed.startsWith('```');
   const hasText = summary.title !== 'Sin título';
@@ -73,7 +74,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   let displayExcerpt = summary.excerpt;
 
   let kind: NoteCompositionKind;
-  if (hasImage) kind = 'media';
+  if (hasVisual) kind = 'media';
   else if (isCode) kind = 'code';
   else if (explicitHeading) kind = 'heading';
   else if (hasText && !displayExcerpt && summary.title.length <= 44 && note.attachmentCount === 0) kind = 'fragment';
@@ -134,7 +135,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
       break;
   }
 
-  const showTitle = hasText || (!hasImage && note.attachmentCount > 0);
+  const showTitle = hasText || (!hasVisual && note.attachmentCount > 0);
   const innerWidth = Math.max(80, width - paddingX * 2);
   const metaText = !hasText && note.attachmentCount === 1 ? '' : metaFor(note, kind);
 

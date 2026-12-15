@@ -9,6 +9,7 @@ import { truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
 import { composeNote, type NoteRenderLevel } from './composition';
 import { noteHeight } from './layout';
+import { CanvasSketchPreview } from './CanvasSketchPreview';
 
 interface NoteNodeProps {
   note: NoteWithPlacement;
@@ -39,8 +40,8 @@ export const NoteNode = memo(function NoteNode({
   level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
 }: NoteNodeProps) {
   const c = theme.colors;
-  const { body, attachmentCount, imageUri, hasSketch } = note;
-  const comp = useMemo(() => composeNote({ body, attachmentCount, imageUri, hasSketch }), [body, attachmentCount, imageUri, hasSketch]);
+  const { body, attachmentCount, imageUri, hasSketch, sketchAttachmentId } = note;
+  const comp = useMemo(() => composeNote({ body, attachmentCount, imageUri, hasSketch, sketchAttachmentId }), [body, attachmentCount, imageUri, hasSketch, sketchAttachmentId]);
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
 
@@ -128,7 +129,14 @@ export const NoteNode = memo(function NoteNode({
 
   const compactFont = Math.max(comp.titleFontSize, 11 / Math.max(0.34, zoom));
   const compactLine = compactFont * 1.25;
-  const compactLines = Math.max(1, Math.min(3, Math.floor((noteHeight(note, level) - comp.paddingY * 2) / compactLine)));
+  const compactLines = Math.max(1, Math.min(3, Math.floor((noteHeight(note, level) - (comp.mediaHeight ?? 0) - comp.paddingY * 2) / compactLine)));
+  const visual = comp.mediaHeight != null ? (
+    <View style={[styles.mediaBlock, { height: comp.mediaHeight }]}>
+      {note.imageUri ? <Image source={{ uri: note.imageUri }} style={styles.mediaImage} contentFit="contain" accessible={false} /> : note.sketchAttachmentId ? (
+        <CanvasSketchPreview attachmentId={note.sketchAttachmentId} version={note.sketchUpdatedAt ?? ''} width={comp.width} height={comp.mediaHeight} theme={theme} />
+      ) : null}
+    </View>
+  ) : null;
   const titleTextStyle = {
     color: c.text,
     fontSize: comp.titleFontSize,
@@ -158,15 +166,13 @@ export const NoteNode = memo(function NoteNode({
         accessibilityRole="button"
         accessibilityLabel={a11yLabel}
         accessibilityHint={
-          level === 'compact'
-            ? 'Toca para acercar la nota; mantén presionado para ver acciones'
-            : selectionMode
+          selectionMode
               ? 'Toca para seleccionar o deseleccionar'
               : 'Toca para abrir la nota; mantén presionado para ver acciones'
         }
         accessibilityState={{ selected }}
         accessibilityActions={[
-          { name: 'activate', label: selectionMode ? (selected ? 'Deseleccionar' : 'Seleccionar') : level === 'compact' ? 'Acercar nota' : 'Abrir nota' },
+          { name: 'activate', label: selectionMode ? (selected ? 'Deseleccionar' : 'Seleccionar') : 'Abrir nota' },
           ...(!selectionMode ? [{ name: 'longpress', label: 'Acciones de nota' }] : []),
         ]}
         onAccessibilityTap={handleTap}
@@ -187,17 +193,13 @@ export const NoteNode = memo(function NoteNode({
           </View>
         ) : null}
 
+        {visual}
         {level === 'compact' ? (
           <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, overflow: 'hidden' }}>
-            <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines}>{comp.displayTitle}{compactLines > 1 && comp.displayExcerpt ? ' ' + comp.displayExcerpt : ''}</Text>
+            {comp.showTitle ? <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines}>{comp.displayTitle}{compactLines > 1 && comp.displayExcerpt ? ' ' + comp.displayExcerpt : ''}</Text> : null}
           </View>
         ) : (
           <>
-            {comp.mediaHeight != null && note.imageUri ? (
-              <View style={[styles.mediaBlock, { height: comp.mediaHeight, backgroundColor: c.subtle }]}>
-                <Image source={{ uri: note.imageUri }} style={styles.mediaImage} contentFit="contain" accessible={false} />
-              </View>
-            ) : null}
             <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, paddingBottom: comp.paddingY, gap: comp.gap }}>
               {comp.showTitle ? (
                 <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines}>

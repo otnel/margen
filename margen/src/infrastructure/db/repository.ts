@@ -59,6 +59,8 @@ interface GraphNoteRow extends NoteRow {
   attachment_count: number;
   image_uri: string | null;
   sketch_count: number;
+  sketch_attachment_id: string | null;
+  sketch_updated_at: string | null;
 }
 
 interface EdgeRow {
@@ -156,6 +158,8 @@ function mapGraphNote(row: GraphNoteRow): NoteWithPlacement {
     attachmentCount: row.attachment_count,
     imageUri: row.image_uri,
     hasSketch: row.sketch_count > 0,
+    sketchAttachmentId: row.sketch_attachment_id,
+    sketchUpdatedAt: row.sketch_updated_at,
   };
 }
 
@@ -327,7 +331,9 @@ const GRAPH_NOTE_SELECT = `
          p.x, p.y, p.width, p.height,
          (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id) AS attachment_count,
          (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count
+         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count,
+         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
+         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
   FROM notes n
   JOIN placements p ON p.note_id = n.id
 `;
@@ -557,7 +563,9 @@ export async function searchNotes(workspaceId: string, query: string, limit = 20
                 p.x, p.y, p.width, p.height,
                 (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id) AS attachment_count,
                 (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count
+                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count,
+         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
+         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
          FROM notes_fts
          JOIN notes n ON n.id = notes_fts.note_id
          JOIN placements p ON p.note_id = n.id

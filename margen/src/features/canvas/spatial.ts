@@ -148,11 +148,9 @@ export interface CanvasRoute {
   targetRect: Rect;
 }
 
-export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], level: NoteRenderLevel): CanvasRoute[] {
-  const rects = new Map(notes.map(n => [n.id, rectForNote(n, level)]));
-  const result: CanvasRoute[] = [];
-  // Group endpoints by note and facing side, then distribute ports deterministically.
-  type Endpoint = { edgeId: string; end: 'source' | 'target'; preferred: number; span: number };
+/** Allocate from the whole graph, independently of which notes happen to be mounted. */
+export function allocateConnectorPorts(rects: ReadonlyMap<string, Rect>, edges: readonly Edge[]): Map<string, number> {
+  type Endpoint = { edgeId: string; end: 'source' | 'target'; preferred: number; span: number; center: number; natural: number };
   const buckets = new Map<string, Endpoint[]>();
   const offsets = new Map<string, number>();
   for (const edge of edges) {
@@ -163,7 +161,8 @@ export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], lev
     const add = (id: string, end: Endpoint['end'], r: Rect, x: number, y: number, other: Rect) => {
       const side = horizontal ? (Math.abs(x-r.x)<0.01?'left':'right') : (Math.abs(y-r.y)<0.01?'top':'bottom');
       const key = id + ':' + side;
-      const entry = {edgeId:edge.id,end,preferred:horizontal?other.y+other.h/2:other.x+other.w/2,span:horizontal?r.h:r.w};
+      const entry = {edgeId:edge.id,end,preferred:horizontal?other.y+other.h/2:other.x+other.w/2,
+        span:horizontal?r.h:r.w, center:horizontal?r.y+r.h/2:r.x+r.w/2, natural:horizontal?y:x};
       const list = buckets.get(key);
       if (list) list.push(entry); else buckets.set(key,[entry]);
     };
@@ -171,10 +170,18 @@ export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], lev
     add(edge.targetId,'target',b,g.p2x,g.p2y,a);
   }
   for (const endpoints of buckets.values()) {
+    if (endpoints.length < 2) continue;
     endpoints.sort((a,b)=>a.preferred-b.preferred || a.edgeId.localeCompare(b.edgeId));
-    const step = Math.min(12, Math.max(0,endpoints[0].span-16)/Math.max(1,endpoints.length-1));
-    endpoints.forEach((e,j)=>offsets.set(e.edgeId+':'+e.end,(j-(endpoints.length-1)/2)*step));
+    const step = Math.min(12, Math.max(0,endpoints[0].span-16)/(endpoints.length-1));
+    endpoints.forEach((e,j)=>offsets.set(e.edgeId+':'+e.end,e.center+(j-(endpoints.length-1)/2)*step-e.natural));
   }
+  return offsets;
+}
+
+export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], level: NoteRenderLevel, portOffsets?: ReadonlyMap<string, number>): CanvasRoute[] {
+  const rects = new Map(notes.map(n => [n.id, rectForNote(n, level)]));
+  const result: CanvasRoute[] = [];
+  const offsets = portOffsets ?? allocateConnectorPorts(rects, edges);
   for (const edge of edges) {
     const sourceRect = rects.get(edge.sourceId), targetRect = rects.get(edge.targetId);
     if (!sourceRect || !targetRect) continue;
