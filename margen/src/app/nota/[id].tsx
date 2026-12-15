@@ -53,7 +53,6 @@ import {
   appendMissingAttachmentTokens,
   findMediaRanges,
   insertMediaTokenAt,
-  removeAttachmentToken,
   updateMediaTokenWidth,
 } from '@/domain/mediaTokens';
 
@@ -122,6 +121,7 @@ export default function NoteEditorScreen() {
   const workerRef = useRef<Promise<boolean> | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leavingRef = useRef(false);
+  const mediaMutationRef = useRef(false);
   const deletedRef = useRef(false);
   const unmountedRef = useRef(false);
   const selRef = useRef<TextSelection>({ start: 0, end: 0 });
@@ -306,6 +306,7 @@ export default function NoteEditorScreen() {
   }, [scheduleSave]);
 
   const handleChangeText = useCallback((text: string) => {
+    if (mediaMutationRef.current) return;
     const prev = bodyRef.current;
     if (text === prev) return;
     if (Date.now() - lastPushRef.current > 700) {
@@ -514,29 +515,40 @@ export default function NoteEditorScreen() {
         style: 'destructive',
         onPress: async () => {
           const wid = workspaceIdRef.current;
-          if (!wid) return;
+          if (!wid || mediaMutationRef.current) return;
+          mediaMutationRef.current = true;
+          setBusyLabel('Quitando medio…');
+          blockEditorRef.current?.finish();
+          Keyboard.dismiss();
           try {
-            await removeAttachment(att.id, wid);
-            const nextBody = removeAttachmentToken(bodyRef.current, att.id);
+            if (!await flushSave()) throw new Error('Guarda la nota antes de quitar el medio.');
+            const expectedBody = bodyRef.current;
+            const nextBody = await removeAttachment(att.id, wid, { noteId, expectedBody });
+            if (nextBody === undefined) throw new Error('No se pudo actualizar el documento.');
             undoStackRef.current = [];
             redoStackRef.current = [];
             updateHistoryFlags();
-            if (nextBody !== bodyRef.current) {
-              bodyRef.current = nextBody;
-              setBody(nextBody);
-              scheduleSave(nextBody);
-            }
+            bodyRef.current = nextBody;
+            savedBodyRef.current = nextBody;
+            desiredRef.current = nextBody;
+            desiredDirtyRef.current = false;
+            setBody(nextBody);
+            setSaveState('saved');
+            setSaveError(null);
             setSelectedMediaId((cur) => (cur === att.id ? null : cur));
             setPreviewAttachment((cur) => (cur?.id === att.id ? null : cur));
             await refreshAttachments();
             showToast('Medio quitado del documento.');
           } catch (e) {
             Alert.alert('No se pudo quitar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+          } finally {
+            mediaMutationRef.current = false;
+            setBusyLabel(null);
           }
         },
       },
     ]);
-  }, [refreshAttachments, scheduleSave, showToast, updateHistoryFlags]);
+  }, [refreshAttachments, flushSave, noteId, showToast, updateHistoryFlags]);
 
   const openAttachment = useCallback((att: Attachment) => {
     if (att.kind === 'sketch') {
@@ -680,7 +692,7 @@ export default function NoteEditorScreen() {
   }, [router]);
 
   const handleBack = useCallback(async () => {
-    if (leavingRef.current) return;
+    if (leavingRef.current || mediaMutationRef.current) return;
     leavingRef.current = true;
     try {
       if (debounceRef.current) {
