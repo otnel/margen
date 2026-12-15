@@ -52,12 +52,18 @@ export function queryNotes(index: SpatialIndex, rect: Rect): NoteWithPlacement[]
 }
 
 export interface SpatialGroup { id: string; x: number; y: number; count: number; representative: NoteWithPlacement; rect: Rect }
-export function groupNotes(notes: NoteWithPlacement[], cell = 768): SpatialGroup[] {
+export const OVERVIEW_CELL = 768;
+export function groupKey(note: NoteWithPlacement, cell = OVERVIEW_CELL): string {
+  const r = rectForNote(note);
+  return Math.floor((r.x + r.w / 2) / cell) + ':' + Math.floor((r.y + r.h / 2) / cell);
+}
+
+export function groupNotes(notes: NoteWithPlacement[], cell = OVERVIEW_CELL): SpatialGroup[] {
   const groups = new Map<string, SpatialGroup>();
   for (const n of notes) {
     const r = rectForNote(n);
     const ix = Math.floor((r.x + r.w / 2) / cell), iy = Math.floor((r.y + r.h / 2) / cell);
-    const id = ix + ':' + iy;
+    const id = groupKey(n, cell);
     const g = groups.get(id);
     if (g) {
       g.count++;
@@ -91,4 +97,21 @@ export function nearestEdge(edges: Edge[], byId: Map<string, NoteWithPlacement>,
     }
   }
   return best;
+}
+
+export interface OverviewEdge { source: string; target: string; count: number }
+/** Aggregate confirmed links between regions, keeping groups spatially stable. */
+export function groupConnections(notes: NoteWithPlacement[], edges: Edge[], cell = OVERVIEW_CELL): OverviewEdge[] {
+  const keys = new Map(notes.map(n => [n.id, groupKey(n, cell)]));
+  const groups = new Map<string, OverviewEdge>();
+  for (const e of edges) {
+    const a = keys.get(e.sourceId), b = keys.get(e.targetId);
+    if (!a || !b || a === b) continue;
+    // Overview is undirected; original direction stays on the detailed graph.
+    const [source, target] = a < b ? [a,b] : [b,a];
+    const key = source + '|' + target;
+    const existing = groups.get(key);
+    if (existing) existing.count++; else groups.set(key, { source, target, count: 1 });
+  }
+  return [...groups.values()];
 }
