@@ -42,28 +42,28 @@ function AnimatedEdge({
 }: AnimatedEdgeProps) {
   const pathProps = useAnimatedProps(() => {
     'worklet';
-    const movingSource = dragId.value === edge.sourceId;
-    const movingTarget = dragId.value === edge.targetId;
+    const movingSource = dragId.value === edge.sourceId && (dragX.value !== sourceRect.x || dragY.value !== sourceRect.y);
+    const movingTarget = dragId.value === edge.targetId && (dragX.value !== targetRect.x || dragY.value !== targetRect.y);
     const sw = strokeWidthBase / Math.max(0.15, camZ.value);
     if (movingSource || movingTarget) {
       const a = { ...sourceRect };
       const b = { ...targetRect };
-      if (movingSource) { a.x += dragX.value; a.y += dragY.value; }
-      if (movingTarget) { b.x += dragX.value; b.y += dragY.value; }
+      if (movingSource) { a.x = dragX.value; a.y = dragY.value; }
+      if (movingTarget) { b.x = dragX.value; b.y = dragY.value; }
       return { d: edgePathD(a, b), strokeWidth: sw };
     }
     return { d: routeD, strokeWidth: sw };
   });
   const arrowProps = useAnimatedProps(() => {
     'worklet';
-    const movingSource = dragId.value === edge.sourceId;
-    const movingTarget = dragId.value === edge.targetId;
+    const movingSource = dragId.value === edge.sourceId && (dragX.value !== sourceRect.x || dragY.value !== sourceRect.y);
+    const movingTarget = dragId.value === edge.targetId && (dragX.value !== targetRect.x || dragY.value !== targetRect.y);
     const sw = strokeWidthBase / Math.max(0.15, camZ.value);
     if (movingSource || movingTarget) {
       const a = { ...sourceRect };
       const b = { ...targetRect };
-      if (movingSource) { a.x += dragX.value; a.y += dragY.value; }
-      if (movingTarget) { b.x += dragX.value; b.y += dragY.value; }
+      if (movingSource) { a.x = dragX.value; a.y = dragY.value; }
+      if (movingTarget) { b.x = dragX.value; b.y = dragY.value; }
       return { d: edgeArrowD(a, b, camZ.value), strokeWidth: sw };
     }
     return { d: arrowPathFromBase(arrowX, arrowY, arrowUx, arrowUy, camZ.value), strokeWidth: sw };

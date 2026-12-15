@@ -238,3 +238,14 @@ test('an incident connector retains its offscreen endpoint without mounting the 
   expect(route[0].targetRect).toEqual(rects.get('b')!);
   expect(route[0].route.samples.at(-1)?.x).toBeGreaterThan(10000);
 });
+
+test('brief thoughts and standalone media do not require permanent cards', () => {
+  expect(composeNote(note('Memoria')).surface).toBe('ink');
+  expect(composeNote(note('# Título\n\nTexto')).surface).toBe('paper');
+  const image=composeNote(note('',{imageUri:'file:///photo.png',attachmentCount:1}));
+  expect(image.surface).toBe('media');
+  expect(image.paddingY).toBe(0);
+  expect(image.estimatedHeight).toBe(image.mediaHeight!);
+  expect(composeNote(note('Fotografía con texto',{imageUri:'file:///photo.png',attachmentCount:1})).surface).toBe('paper');
+  expect(composeNote(note('~~~js\nconst a=1;\n~~~')).kind).toBe('code');
+});

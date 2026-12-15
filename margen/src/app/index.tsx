@@ -149,6 +149,15 @@ export default function CanvasScreen() {
   const dragId = useSharedValue('');
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
+  const dragPending = useSharedValue(false);
+  useEffect(() => {
+    if (!dragPending.value) return;
+    const placed = notes.find(n => n.id === dragId.value);
+    if (!placed || (placed.placement.x === dragX.value && placed.placement.y === dragY.value)) {
+      dragPending.value = false;
+      dragId.value = '';
+    }
+  }, [notes, dragId, dragPending, dragX, dragY]);
 
   useAnimatedReaction(
     () => ({ x: camX.value, y: camY.value, z: camZ.value }),
@@ -208,6 +217,8 @@ export default function CanvasScreen() {
     menuPointRef.current = null;
     workspaceIdRef.current = ws.id;
     setWorkspace(ws);
+    dragPending.value = false;
+    dragId.value = '';
     notesRef.current = [];
     edgesRef.current = [];
     setNotes([]);
@@ -231,7 +242,7 @@ export default function CanvasScreen() {
       loadingWorkspaceRef.current = false;
       setLoading(false);
     }
-  }, [applyCamera]);
+  }, [applyCamera, dragId, dragPending]);
 
   const refreshGraph = useCallback(async () => {
     const wid = workspaceIdRef.current;
@@ -754,9 +765,14 @@ export default function CanvasScreen() {
     if (!wid) return;
     const nx = Math.round(x * 10) / 10;
     const ny = Math.round(y * 10) / 10;
-    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n)));
-    updatePlacement(id, wid, { x: nx, y: ny }).catch((e) => showToast(e instanceof Error ? e.message : 'No se pudo guardar la posición.'));
-  }, [showToast]);
+    const next = notesRef.current.map(n => n.id === id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n);
+    notesRef.current = next;
+    setNotes(next);
+    updatePlacement(id, wid, { x: nx, y: ny }).catch((error) => {
+      showToast(error instanceof Error ? error.message : 'No se pudo guardar la posición.');
+      if (workspaceIdRef.current === wid) void refreshGraph();
+    });
+  }, [refreshGraph, showToast]);
 
   const handleNodeHeight = useCallback((id: string, height: number) => {
     const rounded = Math.round(height);
@@ -1105,6 +1121,7 @@ export default function CanvasScreen() {
                   dragId={dragId}
                   dragX={dragX}
                   dragY={dragY}
+                  dragPending={dragPending}
                   level={detail === 'compact' ? 'compact' : 'detail'}
                   onOpen={handleNoteOpen}
                   onLongPress={handleNoteLongPress}
