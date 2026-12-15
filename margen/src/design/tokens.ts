@@ -76,6 +76,8 @@ export const radius = {
 
 export const touchTarget = 44;
 export const touchTargetAndroid = 48;
+/** Pressed feedback retains text contrast on both canvas themes. */
+export const controlPressedOpacity = 0.94;
 
 export const motion = {
   feedback: 120,

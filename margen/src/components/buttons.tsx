@@ -1,7 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { Icon, type IconName } from './Icon';
+
+const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 
 interface IconButtonProps {
   icon: IconName;
@@ -24,7 +27,8 @@ export function IconButton({
   const c = theme.colors;
   const fg = color ?? (variant === 'accent' ? c.onAccent : c.text);
   const bg = variant === 'accent' ? c.accent : variant === 'filled' ? c.subtle : variant === 'outlined' ? c.surface : 'transparent';
-  const border = variant === 'outlined' ? c.divider : 'transparent';
+  const border = variant === 'outlined' ? c.controlBorder : 'transparent';
+  const target = Math.max(size, minimumTarget);
   return (
     <Pressable
       accessibilityRole="button"
@@ -34,10 +38,10 @@ export function IconButton({
       onPress={onPress}
       onLongPress={onLongPress}
       testID={testID}
-      hitSlop={4}
       style={({ pressed }) => [
         styles.iconButton,
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: pressed ? c.subtle : bg, borderColor: border, borderWidth: variant === 'outlined' ? 1 : 0 },
+        { width: target, height: target, borderRadius: target / 2, backgroundColor: pressed && variant !== 'accent' && !color ? c.subtle : bg, borderColor: border, borderWidth: variant === 'outlined' ? 1 : 0 },
+        pressed && !disabled && (variant === 'accent' || !!color) && { opacity: controlPressedOpacity },
         disabled && styles.disabled,
         style,
       ]}
@@ -66,7 +70,7 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
   const isDanger = variant === 'danger';
   const fg = isPrimary ? c.onAccent : isDanger ? c.danger : isGhost ? c.accent : c.text;
   const bg = isPrimary ? c.accent : isGhost ? 'transparent' : c.surface;
-  const border = isPrimary || isGhost ? 'transparent' : isDanger ? c.danger : c.divider;
+  const border = isPrimary || isGhost ? 'transparent' : isDanger ? c.danger : c.controlBorder;
   return (
     <Pressable
       accessibilityRole="button"
@@ -77,13 +81,14 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
       testID={testID}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: pressed ? (isPrimary ? c.accent : c.subtle) : bg, borderColor: border, minHeight: 44 },
+        { backgroundColor: pressed && !isPrimary ? c.subtle : bg, borderColor: border, minHeight: minimumTarget },
+        pressed && isPrimary && { opacity: controlPressedOpacity },
         (disabled || loading) && styles.disabled,
         style,
       ]}
     >
       {icon ? <Icon name={icon} size={18} color={fg} /> : null}
-      <Text style={[theme.typography.label, { color: fg }]}>{loading ? 'Procesando…' : label}</Text>
+      <Text style={[theme.typography.label, { color: fg, flexShrink: 1, textAlign: 'center' }]}>{loading ? 'Procesando…' : label}</Text>
     </Pressable>
   );
 }
@@ -132,10 +137,10 @@ export function RowAction({ icon, label, description, onPress, destructive, trai
 }
 
 const styles = StyleSheet.create({
-  iconButton: { alignItems: 'center', justifyContent: 'center' },
+  iconButton: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   button: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    paddingHorizontal: 16, borderRadius: 8, borderWidth: 1,
+    paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, borderWidth: 1,
   },
   disabled: { opacity: 0.45 },
   rowAction: {
