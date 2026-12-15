@@ -84,9 +84,10 @@ export async function addPickedAttachment(
   return attachment;
 }
 
-export async function removeAttachment(attachmentId: string, workspaceId: string): Promise<void> {
-  const { localUris } = await deleteAttachment(attachmentId, workspaceId);
+export async function removeAttachment(attachmentId: string, workspaceId: string, document?: { noteId: string; expectedBody: string }): Promise<string | undefined> {
+  const { localUris, body } = await deleteAttachment(attachmentId, workspaceId, document);
   for (const uri of localUris) deleteRelativeFile(uri);
+  return body;
 }
 
 // ---------------------------------------------------------------------------
