@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
 import { nodeMetrics } from '@/design/tokens';
@@ -32,6 +32,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
+import { detailLevel, groupNotes, indexNotes, intersects, nearestEdge, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import {
   cameraCenteredOnNote,
@@ -82,6 +83,8 @@ export default function CanvasScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [zoomLabel, setZoomLabel] = useState(100);
+  const [renderCamera, setRenderCamera] = useState<CameraState>({ x: 0, y: 0, z: 1 });
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -94,6 +97,7 @@ export default function CanvasScreen() {
   const menuPointRef = useRef<{ x: number; y: number } | null>(null);
   const [actionNoteId, setActionNoteId] = useState<string | null>(null);
   const [connectionsNoteId, setConnectionsNoteId] = useState<string | null>(null);
+  const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
   const [connectState, setConnectState] = useState<{ sourceId: string; presetTargetId?: string | null } | null>(null);
   const [exportConfig, setExportConfig] = useState<{ scope: PackScope; baseIds: string[] } | null>(null);
 
@@ -119,12 +123,26 @@ export default function CanvasScreen() {
   const camX = useSharedValue(0);
   const camY = useSharedValue(0);
   const camZ = useSharedValue(1);
+  const pinching = useSharedValue(false);
+  const panInterrupted = useSharedValue(false);
   const panStartX = useSharedValue(0);
   const panStartY = useSharedValue(0);
   const pinchStart = useSharedValue({ fx: 0, fy: 0, x: 0, y: 0, z: 1 });
   const dragId = useSharedValue('');
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
+
+  useAnimatedReaction(
+    () => ({ x: camX.value, y: camY.value, z: camZ.value }),
+    (next, prev) => {
+      'worklet';
+      // Compare quantized buckets rather than crossing the JS bridge every frame.
+      if (!prev || Math.floor(next.x / 128) !== Math.floor(prev.x / 128) ||
+          Math.floor(next.y / 128) !== Math.floor(prev.y / 128) ||
+          Math.floor(Math.log(next.z) * 10) !== Math.floor(Math.log(prev.z) * 10) ||
+          detailLevel(next.z) !== detailLevel(prev.z)) runOnJS(setRenderCamera)(next);
+    },
+  );
 
   const applyCamera = useCallback((cam: CameraState, persist: boolean) => {
     const next: CameraState = {
@@ -135,6 +153,7 @@ export default function CanvasScreen() {
     camX.value = next.x;
     camY.value = next.y;
     camZ.value = next.z;
+    setRenderCamera(next);
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (persist && wid) saveCamera(wid, next).catch(() => {});
@@ -142,6 +161,7 @@ export default function CanvasScreen() {
 
   const persistCameraFromShared = useCallback(() => {
     const next: CameraState = { x: camX.value, y: camY.value, z: camZ.value };
+    setRenderCamera(next);
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (wid) saveCamera(wid, next).catch(() => {});
@@ -257,9 +277,38 @@ export default function CanvasScreen() {
   const handleLayout = useCallback((e: { nativeEvent: { layout: { width: number; height: number } } }) => {
     const { width, height } = e.nativeEvent.layout;
     viewportRef.current = { width, height };
+    setViewportSize({ width, height });
   }, []);
 
-  const worldBounds = useMemo(() => edgeBounds(notes) ?? { x: -1000, y: -1000, w: 2000, h: 2000 }, [notes]);
+  const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
+  const byId = useMemo(() => new Map(notes.map(n => [n.id, n])), [notes]);
+  const detail = selectionMode || movingNoteId || suggestionFlow ? 'detail' : detailLevel(renderCamera.z);
+  const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
+  const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
+  const visibleIds = useMemo(() => new Set(visibleNotes.map(n => n.id)), [visibleNotes]);
+  const edgeIndex = useMemo(() => {
+    const index = new Map<string, Edge[]>();
+    for (const e of edges) for (const id of [e.sourceId, e.targetId]) {
+      const list = index.get(id);
+      if (list) list.push(e); else index.set(id, [e]);
+    }
+    return index;
+  }, [edges]);
+  const visibleEdges = useMemo(() => {
+    const found = new Map<string, Edge>();
+    for (const id of visibleIds) for (const e of edgeIndex.get(id) ?? []) {
+      if (visibleIds.has(e.sourceId) && visibleIds.has(e.targetId)) found.set(e.id, e);
+    }
+    return [...found.values()];
+  }, [visibleIds, edgeIndex]);
+  const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
+  const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - 160, y: g.y - 90, w: 320, h: 180 }, viewRect)), [groups, viewRect]);
+  const worldBounds = useMemo(() => {
+    // Keep the native view bounded to the mounted content, not the entire workspace.
+    const b = edgeBounds(visibleNotes);
+    if (!b || detail === 'overview') return viewRect;
+    return b;
+  }, [visibleNotes, viewRect, detail]);
   const originX = worldBounds.x;
   const originY = worldBounds.y;
 
@@ -304,7 +353,7 @@ export default function CanvasScreen() {
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
     if (loadingWorkspaceRef.current || movingNoteIdRef.current) return;
-    const insideNode = notesRef.current.some((n) => {
+    const insideNode = queryNotes(spatialIndex, { x: worldX - 4, y: worldY - 4, w: 8, h: 8 }).some((n) => {
       const r = n.placement;
       return worldX >= r.x - 4 && worldX <= r.x + r.width + 4 && worldY >= r.y - 4 && worldY <= r.y + r.height + 4;
     });
@@ -322,9 +371,17 @@ export default function CanvasScreen() {
       setSuggestionFlow(null);
       return;
     }
+    if (detailLevel(camZ.value) === 'overview') return;
+    const edge = nearestEdge(visibleEdges, byId, worldX, worldY, 12 / camZ.value);
+    if (edge) {
+      setConnectionsNoteId(edge.sourceId);
+      setFocusedEdgeId(edge.id);
+      setSheet('connections');
+      return;
+    }
     const spot = findFreeSpot(notesRef.current, worldX - nodeMetrics.width / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
-  }, [openNewNoteAt]);
+  }, [openNewNoteAt, spatialIndex, visibleEdges, byId, camZ]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
@@ -352,21 +409,26 @@ export default function CanvasScreen() {
       .minDistance(8)
       .onStart(() => {
         'worklet';
+        panInterrupted.value = pinching.value;
         panStartX.value = camX.value;
         panStartY.value = camY.value;
       })
       .onUpdate((e) => {
         'worklet';
+        if (pinching.value || e.numberOfPointers > 1) { panInterrupted.value = true; return; }
+        if (panInterrupted.value) return;
         camX.value = panStartX.value + e.translationX;
         camY.value = panStartY.value + e.translationY;
       })
-      .onEnd(() => {
+      .onFinalize(() => {
         'worklet';
-        runOnJS(persistCameraFromShared)();
+        if (!pinching.value) runOnJS(persistCameraFromShared)();
       });
     const pinch = Gesture.Pinch()
       .onStart((e) => {
         'worklet';
+        pinching.value = true;
+        panInterrupted.value = true;
         pinchStart.value = { fx: e.focalX, fy: e.focalY, x: camX.value, y: camY.value, z: camZ.value };
       })
       .onUpdate((e) => {
@@ -378,8 +440,9 @@ export default function CanvasScreen() {
         camX.value = e.focalX - (s.fx - s.x) * k;
         camY.value = e.focalY - (s.fy - s.y) * k;
       })
-      .onEnd(() => {
+      .onFinalize(() => {
         'worklet';
+        pinching.value = false;
         runOnJS(persistCameraFromShared)();
       });
     const tap = Gesture.Tap()
@@ -401,7 +464,7 @@ export default function CanvasScreen() {
         runOnJS(openCanvasMenuAt)((e.x - camX.value) / camZ.value, (e.y - camY.value) / camZ.value);
       });
     return Gesture.Race(tap, longPress, Gesture.Simultaneous(pan, pinch));
-  }, [handleBlankTap, openCanvasMenuAt, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart]);
+  }, [handleBlankTap, openCanvasMenuAt, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart, pinching, panInterrupted]);
 
   const zoomBy = useCallback((factor: number) => {
     const vp = viewportRef.current;
@@ -672,8 +735,9 @@ export default function CanvasScreen() {
           style={[styles.world, { width: worldBounds.w, height: worldBounds.h }, worldStyle]}
         >
           <EdgesLayer
-            notes={notes}
-            edges={edges}
+            notes={detail === 'overview' ? [] : visibleNotes}
+            edges={visibleEdges}
+            camZ={camZ}
             suggestion={suggestionLine}
             origin={{ x: originX, y: originY }}
             dragId={dragId}
@@ -681,7 +745,20 @@ export default function CanvasScreen() {
             dragY={dragY}
             theme={theme}
           />
-          {notes.map((note) => (
+          {detail === 'overview' ? visibleGroups.map(group => (
+            <Pressable key={group.id} accessibilityRole="button" accessibilityLabel={`${group.count} notas en esta región. Acercar`} onPress={() => {
+              const vp = viewportRef.current;
+              const z = 0.65;
+              applyCamera({ z, x: vp.width / 2 - group.x * z, y: vp.height / 2 - group.y * z }, true);
+            }} style={[styles.groupNode, { left: group.x - originX - 150, top: group.y - originY - 70, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
+              <Text style={{ color: c.text, fontSize: 42, fontWeight: '500' }}>{group.count}</Text>
+              <Text style={{ color: c.muted, fontSize: 32 }} numberOfLines={1}>{truncate(deriveSummary(group.representative.body).title, 26)}</Text>
+            </Pressable>
+          )) : detail === 'compact' ? visibleNotes.map(note => (
+            <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Acercar nota: ${deriveSummary(note.body).title}`} onPress={() => centerOnNote(note)} style={[styles.compactNode, { left: note.placement.x - originX, top: note.placement.y - originY, width: note.placement.width, height: note.placement.height, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
+              <Text style={{ color: c.text, fontSize: 24, lineHeight: 29 }} numberOfLines={1}>{deriveSummary(note.body).title}</Text>
+            </Pressable>
+          )) : visibleNotes.map((note) => (
             <NoteNode
               key={note.id}
               note={note}
@@ -938,7 +1015,7 @@ export default function CanvasScreen() {
               icon="list"
               label="Conexiones"
               description="Ver o quitar conexiones de esta nota"
-              onPress={() => { setConnectionsNoteId(actionNote.id); setSheet('connections'); }}
+              onPress={() => { setFocusedEdgeId(null); setConnectionsNoteId(actionNote.id); setSheet('connections'); }}
             />
             <RowAction
               icon="sparkle"
@@ -984,6 +1061,7 @@ export default function CanvasScreen() {
         onClose={() => setSheet(null)}
         workspaceId={workspace?.id ?? ''}
         noteId={connectionsNoteId ?? ''}
+        focusedEdgeId={focusedEdgeId}
         notes={notes}
         edges={edges}
         onChanged={refreshGraph}
@@ -1011,6 +1089,8 @@ export default function CanvasScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  groupNode: { position: 'absolute', width: 300, height: 140, borderRadius: 12, borderWidth: 2, padding: 16, justifyContent: 'center' },
+  compactNode: { position: 'absolute', borderRadius: 8, borderWidth: 1.5, padding: 10, justifyContent: 'center', overflow: 'hidden' },
   viewport: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden' },
   world: { position: 'absolute', left: 0, top: 0, transformOrigin: 'top left', overflow: 'visible' },
   hintWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
