@@ -43,7 +43,7 @@ describe('layout del lienzo', () => {
     expect(estimateNodeHeight(long)).toBeGreaterThan(estimateNodeHeight(short));
     expect(estimateNodeHeight(withImage)).toBeGreaterThan(estimateNodeHeight(short));
     expect(rectForNote(short).w).toBe(composeNote(short).width);
-    expect(rectForNote(short, 'compact').h).toBe(composeNote(short).compactHeight);
+    expect(rectForNote(short, 'compact')).toEqual(rectForNote(short, 'detail'));
     expect(rectForNote(long).h).toBe(104);
   });
 
