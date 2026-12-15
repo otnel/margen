@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { placePopover } from '../../src/features/canvas/popover';
 import { buildCanvasRoutes, hitCanvasRoutes } from '../../src/features/canvas/spatial';
 import { composeNote } from '../../src/features/canvas/composition';
 import {
@@ -177,4 +178,12 @@ test('render and selection share the exact routed geometry', () => {
   const point = routes[0].route.samples[Math.floor(routes[0].route.samples.length / 2)];
   expect(hitCanvasRoutes(routes,point.x,point.y,10)?.id).toBe('e');
   expect(hitCanvasRoutes(routes,-500,-500,10)).toBeNull();
+});
+
+test('context menu stays beside its source and inside safe areas', () => {
+  const anchor = {x:100,y:260,w:150,h:80};
+  const result = placePopover(anchor,{w:204,h:150},{width:400,height:800},{top:40,bottom:24});
+  expect(result.y).toBeGreaterThanOrEqual(anchor.y + anchor.h);
+  expect(result.x).toBeGreaterThanOrEqual(12);
+  expect(result.x + 204).toBeLessThanOrEqual(388);
 });
