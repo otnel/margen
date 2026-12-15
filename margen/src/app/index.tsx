@@ -351,7 +351,14 @@ export default function CanvasScreen() {
         const wy = (e.y - camY.value) / z;
         runOnJS(handleBlankTap)(wx, wy);
       });
-    return Gesture.Race(tap, Gesture.Simultaneous(pan, pinch));
+    const longPress = Gesture.LongPress()
+      .minDuration(450)
+      .maxDistance(10)
+      .onStart(() => {
+        'worklet';
+        runOnJS(setSheet)('menu');
+      });
+    return Gesture.Race(tap, longPress, Gesture.Simultaneous(pan, pinch));
   }, [handleBlankTap, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart]);
 
   const zoomBy = useCallback((factor: number) => {
@@ -371,7 +378,7 @@ export default function CanvasScreen() {
       width: vp.width,
       height: vp.height,
       top: insets.top + 64,
-      bottom: insets.bottom + 100,
+      bottom: insets.bottom + 24,
       side: 28,
     });
     applyCamera(cam, true);
@@ -383,7 +390,7 @@ export default function CanvasScreen() {
       width: vp.width,
       height: vp.height,
       top: insets.top + 64,
-      bottom: insets.bottom + 100,
+      bottom: insets.bottom + 24,
     }, camZ.value);
     applyCamera(cam, true);
   }, [applyCamera, insets.top, insets.bottom, camZ]);
@@ -677,7 +684,7 @@ export default function CanvasScreen() {
         ) : null}
       </View>
 
-      {/* Barra superior discreta: espacio, búsqueda y acciones del lienzo */}
+      {/* Solo dos accesos persistentes: espacio y acciones. El lienzo es la interfaz. */}
       <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
@@ -691,41 +698,12 @@ export default function CanvasScreen() {
           <Icon name="chevron-down" size={16} color={c.muted} />
         </Pressable>
         <View style={{ flex: 1 }} />
-        <IconButton icon="search" label="Buscar notas" onPress={() => setSheet('search')} color={c.text} testID="open-search" />
         <IconButton icon="more" label="Acciones del lienzo" onPress={() => setSheet('menu')} color={c.text} testID="open-canvas-menu" />
       </View>
 
-      {/* Controles inferiores: nueva nota y zoom */}
-      {!loading && !loadError && !selectionMode && !movingNoteId ? (
-        <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
-          <IconButton
-            icon="plus"
-            label="Nueva nota"
-            onPress={createNoteCentered}
-            variant="outlined"
-            size={48}
-            iconSize={24}
-            testID="new-note"
-            style={{ backgroundColor: c.surface }}
-          />
-          <View style={[styles.zoomGroup, { backgroundColor: c.surface, borderColor: c.divider }]}>
-            <IconButton icon="minus" label="Alejar" onPress={() => zoomBy(0.8)} size={40} iconSize={18} color={c.text} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Zoom ${zoomLabel} por ciento. Ajustar vista para ver todas las notas`}
-              onPress={fitView}
-              style={styles.zoomLabelButton}
-            >
-              <Text style={[theme.typography.metadata, { color: c.text, fontWeight: '600' }]}>{zoomLabel}%</Text>
-            </Pressable>
-            <IconButton icon="plus" label="Acercar" onPress={() => zoomBy(1.25)} size={40} iconSize={18} color={c.text} />
-          </View>
-        </View>
-      ) : null}
-
       {/* Panel de sugerencia de IA */}
       {suggestionView && !selectionMode && !movingNoteId && !loading ? (
-        <View style={[styles.suggestionWrap, { bottom: Math.max(insets.bottom, 12) + 78 }]} pointerEvents="box-none">
+        <View style={[styles.suggestionWrap, { bottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
           <View style={[styles.suggestionCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
             <View style={styles.suggestionHead}>
               <Icon name="sparkle" size={16} color={c.accent} />
@@ -862,8 +840,8 @@ export default function CanvasScreen() {
 
       <Sheet visible={sheet === 'menu'} title="Acciones del lienzo" onClose={() => setSheet(null)} testID="canvas-menu-sheet">
         <View>
-          <RowAction icon="plus" label="Nueva nota" onPress={() => { setSheet(null); createNoteCentered(); }} />
-          <RowAction icon="search" label="Buscar" description="Buscar por texto en este espacio" onPress={() => setSheet('search')} />
+          <RowAction icon="plus" label="Nueva nota" testID="new-note" onPress={() => { setSheet(null); createNoteCentered(); }} />
+          <RowAction icon="search" label="Buscar" testID="open-search" description="Buscar por texto en este espacio" onPress={() => setSheet('search')} />
           <RowAction icon="list" label="Lista de notas" description="Ver notas y conexiones como lista accesible" onPress={() => setSheet('outline')} />
           <RowAction
             icon="check-square"
@@ -883,6 +861,8 @@ export default function CanvasScreen() {
             description="Restaura un Context Pack como espacio nuevo"
             onPress={() => void handleImport()}
           />
+          <RowAction icon="minus" label="Alejar" description={`Zoom actual: ${zoomLabel}%`} onPress={() => { setSheet(null); zoomBy(0.8); }} />
+          <RowAction icon="plus" label="Acercar" description={`Zoom actual: ${zoomLabel}%`} onPress={() => { setSheet(null); zoomBy(1.25); }} />
           <RowAction icon="fit" label="Ver todas las notas" description="Ajusta el zoom para encuadrar el espacio" onPress={() => { setSheet(null); fitView(); }} />
         </View>
       </Sheet>
@@ -993,12 +973,6 @@ const styles = StyleSheet.create({
   workspaceButton: {
     minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 10,
   },
-  bottomBar: {
-    position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'flex-end',
-    justifyContent: 'space-between', paddingHorizontal: 20, pointerEvents: 'box-none',
-  },
-  zoomGroup: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 24, paddingHorizontal: 2 },
-  zoomLabelButton: { minWidth: 52, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
   suggestionWrap: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 20, alignItems: 'center' },
   suggestionCard: {
     width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6,
