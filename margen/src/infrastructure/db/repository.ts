@@ -996,30 +996,30 @@ function elementFromRow(row: ElementRow): GeometryElement | null {
 export async function getSketchRecord(attachmentId: string): Promise<StoredSketch | null> {
   let result: StoredSketch | null = null;
   await getDb().withExclusiveTransactionAsync(async db => {
-  const attRow = await db.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
-  if (!attRow) return;
-  const sketchRow = await db.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
-  if (!sketchRow) return;
-  const elementRows = await db.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
-  const elements: GeometryElement[] = [];
-  for (const row of elementRows) {
-    const el = elementFromRow(row);
-    if (!el) throw new Error('El boceto contiene geometría dañada.');
-    elements.push(el);
-  }
-  result = {
-    attachment: mapAttachment(attRow),
-    meta: {
-      attachmentId: sketchRow.attachment_id,
-      formatVersion: sketchRow.format_version,
-      sourceUri: sketchRow.source_uri,
-      previewUri: sketchRow.preview_uri,
-      width: sketchRow.width,
-      height: sketchRow.height,
-      updatedAt: sketchRow.updated_at,
-    },
-    elements,
-  };
+    const attRow = await db.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
+    if (!attRow) return;
+    const sketchRow = await db.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
+    if (!sketchRow) return;
+    const elementRows = await db.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
+    const elements: GeometryElement[] = [];
+    for (const row of elementRows) {
+      const el = elementFromRow(row);
+      if (!el) throw new Error('El boceto contiene geometría dañada.');
+      elements.push(el);
+    }
+    result = {
+      attachment: mapAttachment(attRow),
+      meta: {
+        attachmentId: sketchRow.attachment_id,
+        formatVersion: sketchRow.format_version,
+        sourceUri: sketchRow.source_uri,
+        previewUri: sketchRow.preview_uri,
+        width: sketchRow.width,
+        height: sketchRow.height,
+        updatedAt: sketchRow.updated_at,
+      },
+      elements,
+    };
   });
   return result;
 }

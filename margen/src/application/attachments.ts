@@ -62,6 +62,11 @@ export async function addPickedAttachment(
     }
     throw new Error('No se pudo guardar el adjunto. Tu texto sigue guardado; inténtalo de nuevo.');
   }
+  // Pickers may omit size or report stale metadata; enforce the limit on actual bytes.
+  if (written.size > MAX_ATTACHMENT_BYTES) {
+    deleteRelativeFile(rel);
+    throw new Error('El archivo supera el máximo de 25 MB para adjuntos.');
+  }
   const now = new Date().toISOString();
   const attachment: Attachment = {
     id,
@@ -116,44 +121,21 @@ export async function createSketchForNote(
   name?: string,
 ): Promise<{ attachment: Attachment; meta: SketchMeta }> {
   const id = newId('att');
-  const rel = sketchSourceRelativePath(workspaceId, id);
+  const rel = sketchSourceRelativePath(workspaceId, id + '.' + newId('rev'));
   const now = new Date().toISOString();
-  let written: { size: number; sha256: string };
-  try {
-    written = await writeBytes(rel, utf8Encode(sketchSourceJson(doc)));
-  } catch {
-    throw new Error('No se pudo guardar el boceto en el dispositivo.');
-  }
+  const bytes = utf8Encode(sketchSourceJson(doc));
+  const meta: SketchMeta = { attachmentId:id, formatVersion:1, sourceUri:rel, previewUri:null, width:doc.width, height:doc.height, updatedAt:now };
   const attachment: Attachment = {
-    id,
-    workspaceId,
-    noteId,
-    kind: 'sketch',
-    name: name?.trim().slice(0, 120) || defaultSketchName(),
-    mime: SKETCH_MIME,
-    size: written.size,
-    sha256: written.sha256,
-    localUri: rel,
-    altText: '',
-    createdAt: now,
+    id, workspaceId, noteId, kind:'sketch',
+    name: name?.trim().slice(0,120) || defaultSketchName(),
+    mime:SKETCH_MIME, size:bytes.length, sha256:sha256Hex(bytes), localUri:rel, altText:'', createdAt:now,
   };
-  try {
-    await insertSketchAttachment(attachment, {
-      formatVersion: 1,
-      sourceUri: rel,
-      previewUri: null,
-      width: doc.width,
-      height: doc.height,
-      updatedAt: now,
-    }, doc.elements);
-  } catch (e) {
-    deleteRelativeFile(rel);
-    throw e instanceof Error ? e : new Error('No se pudo registrar el boceto.');
-  }
-  return {
-    attachment,
-    meta: { attachmentId: id, formatVersion: 1, sourceUri: rel, previewUri: null, width: doc.width, height: doc.height, updatedAt: now },
-  };
+  await commitSketchRevision(null, rel, bytes, {
+    write:writeBytes, read:readBytes, cleanup:deleteRelativeFile,
+    currentPath:async()=> (await getSketchRecord(id))?.meta.sourceUri ?? null,
+    publish:async()=> insertSketchAttachment(attachment,meta,doc.elements),
+  });
+  return {attachment,meta};
 }
 
 export async function loadSketchForEdit(attachmentId: string): Promise<{ attachment: Attachment; doc: SketchDocument } | null> {

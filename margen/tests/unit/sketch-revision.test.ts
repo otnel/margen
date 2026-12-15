@@ -42,3 +42,11 @@ test('lost acknowledgement after commit does not discard published bytes',async(
   expect(f.current()).toBe('new');
   expect(f.files.has('new')).toBe(true);
 });
+
+test('first revision uses the same verified publish protocol without a prior file',async()=>{
+  const f=fixture();
+  await commitSketchRevision(null,'new',f.bytes,f.storage);
+  expect(f.current()).toBe('new');
+  expect(f.files.get('new')).toEqual(f.bytes);
+  expect(f.files.has('old')).toBe(true);
+});

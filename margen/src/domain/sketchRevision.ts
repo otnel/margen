@@ -9,7 +9,7 @@ export interface SketchRevisionStorage {
 }
 
 /** Keep the previous revision until a verified immutable source is published. */
-export async function commitSketchRevision(previous: string, next: string, bytes: Uint8Array, storage: SketchRevisionStorage) {
+export async function commitSketchRevision(previous: string | null, next: string, bytes: Uint8Array, storage: SketchRevisionStorage) {
   if (previous === next) throw new Error('La revisión necesita una ruta nueva.');
   let info: {size:number; sha256:string};
   try {
@@ -29,10 +29,10 @@ export async function commitSketchRevision(previous: string, next: string, bytes
     // If commit status is ambiguous, never discard a source that may be referenced.
     let path: string | null | undefined;
     try { path = await storage.currentPath(); } catch { /* retain staged bytes */ }
-    if (path === next) { storage.cleanup(previous); return info; }
+    if (path === next) { if (previous !== null) storage.cleanup(previous); return info; }
     if (path !== undefined) storage.cleanup(next);
     throw error;
   }
-  storage.cleanup(previous);
+  if (previous !== null) storage.cleanup(previous);
   return info;
 }
