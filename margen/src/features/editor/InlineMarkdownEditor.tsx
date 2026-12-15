@@ -10,6 +10,7 @@ export interface InlineEditorHandle {
   finish(): void;
   /** Abre un párrafo nuevo al final del documento y enfoca la escritura. */
   focusEnd(): void;
+  insertParagraphAfter(offset: number): void;
 }
 interface Props {
   value: string;
@@ -89,6 +90,19 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
     setAnchors({ prefix: value.slice(0, r.start), suffix: value.slice(r.end) });
   }
 
+  function insertParagraphAfter(offset: number) {
+    const at = Math.max(0, Math.min(value.length, offset));
+    const before = value.slice(0, at), after = value.slice(at);
+    const newline = value.includes('\r\n') ? '\r\n' : '\n';
+    const prefix = before.endsWith(newline + newline) ? '' : before.endsWith(newline) ? newline : newline + newline;
+    const suffix = after.startsWith(newline + newline) ? '' : after.startsWith(newline) ? newline : after.length ? newline + newline : '';
+    const start = at + prefix.length;
+    const next = before + prefix + suffix + after;
+    onChange(next);
+    onSelection({ start, end: start });
+    setAnchors({ prefix: next.slice(0, start), suffix: next.slice(start) });
+  }
+
   function focusEnd() {
     if (!value.length) {
       onSelection({ start: 0, end: 0 });
@@ -118,14 +132,16 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
     onBlur();
   }
 
-  useImperativeHandle(ref, () => ({ focus, finish, focusEnd }));
+  useImperativeHandle(ref, () => ({ focus, finish, focusEnd, insertParagraphAfter }));
 
   function renderFlow(blocks: FlowBlock[]) {
     return blocks.map((block) => {
       if (block.kind === 'media') {
         return (
           <React.Fragment key={block.key}>
-            {renderMedia && block.attachmentId ? renderMedia(block.attachmentId, block.widthScale ?? 1) : null}
+            {(renderMedia && block.attachmentId ? renderMedia(block.attachmentId, block.widthScale ?? 1) : null) ?? (
+              <Text style={[theme.typography.metadata, { color: theme.colors.muted, paddingVertical: 12 }]} accessibilityLabel="Medio no disponible">Medio no disponible</Text>
+            )}
           </React.Fragment>
         );
       }

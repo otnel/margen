@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Icon, type IconName } from '@/components/Icon';
 import type { Theme } from '@/design/theme';
@@ -20,6 +20,7 @@ interface NativeMediaBlockProps {
   onOpen?: () => void;
   onWidthChange?: (scale: number) => void;
   onRemove?: () => void;
+  onContinue?: () => void;
 }
 
 interface ActionProps {
@@ -43,7 +44,7 @@ function MediaAction({ icon, label, onPress, theme, danger, disabled }: ActionPr
       onPress={onPress}
       style={({ pressed }) => [
         styles.action,
-        { backgroundColor: pressed ? c.subtle : c.surface, borderColor: danger ? c.divider : c.divider, opacity: disabled ? 0.4 : 1 },
+        { backgroundColor: pressed ? c.subtle : 'transparent', opacity: disabled ? 0.4 : 1 },
       ]}
     >
       <Icon name={icon} size={15} color={fg} />
@@ -58,18 +59,19 @@ function MediaAction({ icon, label, onPress, theme, danger, disabled }: ActionPr
  */
 export function NativeMediaBlock({
   attachment, sketchDoc, widthScale, mediaWidth, theme, selected, readOnly = false,
-  onSelect, onOpen, onWidthChange, onRemove,
+  onSelect, onOpen, onWidthChange, onRemove, onContinue,
 }: NativeMediaBlockProps) {
   const c = theme.colors;
   const [ratio, setRatio] = useState(1.5);
+  const [imageError, setImageError] = useState(false);
   const lastTapRef = useRef(0);
   const scale = clampWidthScale(widthScale);
-  const width = Math.max(96, Math.round(mediaWidth * scale));
+  const width = Math.min(mediaWidth, Math.max(1, Math.round(mediaWidth * scale)));
 
   const handlePress = () => {
     if (readOnly) return;
     const now = Date.now();
-    if (selected && now - lastTapRef.current < 450) {
+    if (selected && lastTapRef.current > 0 && now - lastTapRef.current < 450) {
       onOpen?.();
     } else {
       onSelect?.();
@@ -103,6 +105,7 @@ export function NativeMediaBlock({
           />
         </>
       ) : null}
+      {onContinue ? <MediaAction icon="edit" label="Escribir debajo" theme={theme} onPress={onContinue} /> : null}
       <MediaAction icon="trash" label="Quitar" theme={theme} danger onPress={() => onRemove?.()} />
     </View>
   ) : null;
@@ -171,11 +174,14 @@ export function NativeMediaBlock({
   }
 
   // Imagen
-  const image = (
+  const image = imageError ? (
+    <View style={{ minHeight: 48, width, justifyContent: 'center' }}><Text style={[theme.typography.metadata, { color: c.muted }]}>Imagen no disponible</Text></View>
+  ) : (
     <Image
       source={{ uri: relativeToUri(attachment.localUri) }}
       style={{ width, aspectRatio: ratio }}
       contentFit="contain"
+      onError={() => setImageError(true)}
       onLoad={(e) => {
         const src = (e as unknown as { source?: { width?: number; height?: number } }).source;
         if (src?.width && src?.height && src.width > 0 && src.height > 0) setRatio(src.width / src.height);
@@ -212,13 +218,12 @@ const styles = StyleSheet.create({
   mediaPress: { alignSelf: 'flex-start' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
   action: {
-    minHeight: 44,
+    minHeight: Platform.OS === 'android' ? 48 : 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
+    borderRadius: 6,
   },
   filePress: { minHeight: 44, justifyContent: 'center' },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6 },
