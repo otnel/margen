@@ -22,10 +22,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTheme, type Theme } from '@/design/theme';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { useTheme } from '@/design/theme';
 import { Button, IconButton, RowAction } from '@/components/buttons';
-import { Icon, type IconName } from '@/components/Icon';
+import { EditorToolbar } from '@/features/editor/EditorToolbar';
+import { editorToolbarMode } from '@/features/editor/toolbarPolicy';
 import { Sheet } from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import { applyMarkdownFormat, type MarkdownFormatAction } from '@/domain/markdown';
@@ -608,6 +608,8 @@ export default function NoteEditorScreen() {
 
   const handleMediaSelect = useCallback((id: string) => {
     blockEditorRef.current?.finish();
+    Keyboard.dismiss();
+    setFormatOpen(false);
     setSelectedMediaId(id);
   }, []);
 
@@ -651,14 +653,9 @@ export default function NoteEditorScreen() {
         onSelect={() => handleMediaSelect(att.id)}
         onOpen={() => openAttachment(att)}
         onWidthChange={(scale) => changeMediaWidth(att.id, scale)}
-        onContinue={() => continueAfterMedia(att.id)}
-        onMove={direction => moveMedia(att.id,direction)}
-        canMoveUp={selectedMediaId === att.id && moveMediaBlock(body,att.id,-1)!==body}
-        canMoveDown={selectedMediaId === att.id && moveMediaBlock(body,att.id,1)!==body}
-        onRemove={() => detachMedia(att)}
       />
     );
-  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth, detachMedia, continueAfterMedia, body, moveMedia]);
+  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth]);
 
   const renderMediaReadOnly = useCallback((attachmentId: string, widthScale: number) => {
     const att = attachments.find((a) => a.id === attachmentId);
@@ -826,20 +823,16 @@ export default function NoteEditorScreen() {
       setForcedSelection(null);
     }
   };
-  const toolsVisible = formatOpen || (inputFocused && (Platform.OS === 'web' || keyboardVisible));
+  const selectedMedia = !previewMode && !sourceMode && selectedMediaId && referencedAttachmentIds(body).has(selectedMediaId)
+    ? attachments.find(a => a.id === selectedMediaId) ?? null : null;
+  const toolbarMode = editorToolbarMode({
+    preview: previewMode, selectedMedia: !!selectedMedia, format: formatOpen,
+    writing: inputFocused && (Platform.OS === 'web' || keyboardVisible),
+  });
   const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'No se guardó' : '';
   const savedColor = saveState === 'error' ? c.danger : c.muted;
   const isNewDraft = isNewParam || !existingNote;
 
-  const formatButtons = useMemo<{ action: MarkdownFormatAction; label: string; a11y: string; textStyle?: object }[]>(() => [
-    { action: 'heading', label: 'H2', a11y: 'Encabezado de nivel 2' },
-    { action: 'bold', label: 'B', a11y: 'Negrita', textStyle: { fontWeight: '700' } },
-    { action: 'italic', label: 'I', a11y: 'Cursiva', textStyle: { fontStyle: 'italic' } },
-    { action: 'list', label: '• Lista', a11y: 'Lista con viñetas' },
-    { action: 'quote', label: '❝ Cita', a11y: 'Cita' },
-    { action: 'code', label: '</> Código', a11y: 'Código en línea' },
-    { action: 'link', label: 'Enlace', a11y: 'Insertar enlace' },
-  ], []);
 
   if (!loaded) {
     return (
@@ -861,13 +854,17 @@ export default function NoteEditorScreen() {
     <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={{ paddingTop: insets.top + 6, flex: 1 }}>
         <View style={styles.header}>
-          <IconButton icon="chevron-down" label="Volver al lienzo" variant="filled" onPress={() => void handleBack()} testID="editor-back" />
+          <IconButton icon="chevron-down" label="Volver al lienzo" onPress={() => void handleBack()} testID="editor-back" />
           <View style={{ flex: 1 }} />
           {savedLabel ? (
-            <Text style={[theme.typography.metadata, { color: savedColor, marginRight: 4 }]} accessibilityLiveRegion="polite">
+            <Text style={[theme.typography.metadata, { color: savedColor, marginRight: 4, flexShrink: 1 }]} numberOfLines={1} accessibilityLiveRegion="polite">
               {savedLabel}
             </Text>
           ) : null}
+          {!previewMode && (canUndo || canRedo) ? <>
+            <IconButton icon="undo" label="Deshacer" iconSize={19} disabled={!canUndo} onPress={performUndo} />
+            <IconButton icon="redo" label="Rehacer" iconSize={19} disabled={!canRedo} onPress={performRedo} />
+          </> : null}
           {previewMode ? (
             <IconButton icon="edit" label="Volver a edición" onPress={() => setPreviewMode(false)} testID="edit-note" />
           ) : null}
@@ -927,38 +924,32 @@ export default function NoteEditorScreen() {
 
         </ScrollView>
 
-        {!previewMode && toolsVisible && !sheet ? (
-          <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: keyboardVisible && keyboardHeight > 120 ? 4 : Math.max(insets.bottom, 8) + 4 }}>
-            {formatOpen ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formatBar} keyboardShouldPersistTaps="always">
-                {formatButtons.map((item) => (
-                  <Pressable
-                    key={item.action}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.a11y}
-                    onPress={() => applyFormat(item.action)}
-                    style={({ pressed }) => [styles.formatChip, { borderColor: c.divider, backgroundColor: pressed ? c.subtle : c.surface }]}
-                  >
-                    <Text style={[theme.typography.label, { color: c.text }, item.textStyle]}>{item.label}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            ) : null}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              contentContainerStyle={styles.toolbar}
-              style={{ flexGrow: 0 }}
-            >
-              <ToolButton label="Aa" active={formatOpen} onPress={() => setFormatOpen((v) => !v)} theme={theme} testID="format-toggle" a11yLabel="Formato de texto" />
-              <ToolButton label="Imagen" icon="image" onPress={() => void handleAttachImage()} theme={theme} testID="image-button" />
-              <ToolButton label="Archivo" icon="file" onPress={() => void handleAttachFile()} theme={theme} testID="file-button" />
-              <ToolButton label="Dibujar" icon="sketch" onPress={() => void openNewSketch()} theme={theme} testID="draw-button" />
-              <ToolButton label="Conectar" icon="link" onPress={() => void openConnect()} theme={theme} testID="connect-button" />
-              {!sourceMode ? <ToolButton label="Listo" icon="check" onPress={() => blockEditorRef.current?.finish()} theme={theme} /> : null}
-            </ScrollView>
-          </View>
+        {toolbarMode !== 'hidden' && !sheet ? (
+          <EditorToolbar
+            mode={toolbarMode}
+            theme={theme}
+            bottomInset={keyboardVisible && keyboardHeight > 120 ? 4 : Math.max(insets.bottom, 8)}
+            onToggleFormat={() => setFormatOpen(v => !v)}
+            onFormat={applyFormat}
+            onImage={() => void handleAttachImage()}
+            onFile={() => void handleAttachFile()}
+            onSketch={() => void openNewSketch()}
+            onConnect={() => void openConnect()}
+            onDone={() => {
+              if (selectedMedia) setSelectedMediaId(null);
+              else { blockEditorRef.current?.finish(); inputRef.current?.blur(); Keyboard.dismiss(); }
+              setFormatOpen(false);
+            }}
+            media={selectedMedia ? {
+              kind: selectedMedia.kind,
+              canMoveUp: moveMediaBlock(body,selectedMedia.id,-1)!==body,
+              canMoveDown: moveMediaBlock(body,selectedMedia.id,1)!==body,
+              onOpen: () => openAttachment(selectedMedia),
+              onMove: direction => moveMedia(selectedMedia.id,direction),
+              onContinue: () => continueAfterMedia(selectedMedia.id),
+              onRemove: () => detachMedia(selectedMedia),
+            } : undefined}
+          />
         ) : null}
       </View>
 
@@ -969,12 +960,12 @@ export default function NoteEditorScreen() {
             icon="eye"
             label={previewMode ? 'Volver a edición' : 'Vista previa'}
             description={previewMode ? 'Seguir escribiendo en Markdown' : 'Leer la nota con formato renderizado'}
-            onPress={() => { Keyboard.dismiss(); setFormatOpen(false); setPreviewMode((v) => !v); setSheet(null); }}
+            onPress={() => { Keyboard.dismiss(); setSelectedMediaId(null); setFormatOpen(false); setPreviewMode((v) => !v); setSheet(null); }}
           />
           {!previewMode ? (
             <>
               <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={() => { setSheet(null); if (!sourceMode) blockEditorRef.current?.focus(); setFormatOpen(true); }} />
-              <RowAction icon="edit" label={sourceMode ? "Edición por bloques" : "Editar Markdown completo"} description="Conserva el texto original y su sintaxis" onPress={() => { Keyboard.dismiss(); setInputFocused(false); setFormatOpen(false); setSourceMode(v => !v); setSheet(null); }} />
+              <RowAction icon="edit" label={sourceMode ? "Edición por bloques" : "Editar Markdown completo"} description="Conserva el texto original y su sintaxis" onPress={() => { Keyboard.dismiss(); setInputFocused(false); setSelectedMediaId(null); setFormatOpen(false); setSourceMode(v => !v); setSheet(null); }} />
               {!sourceMode ? <RowAction icon="check" label="Finalizar edición de bloque" onPress={() => { blockEditorRef.current?.finish(); setSheet(null); }} /> : null}
               <RowAction icon="image" label="Insertar imagen" onPress={() => { setSheet(null); void handleAttachImage(); }} />
               <RowAction icon="file" label="Insertar archivo" onPress={() => { setSheet(null); void handleAttachFile(); }} />
@@ -1036,36 +1027,6 @@ export default function NoteEditorScreen() {
   );
 }
 
-function ToolButton({ label, icon, active, onPress, theme, testID, a11yLabel }: {
-  label: string;
-  icon?: IconName;
-  active?: boolean;
-  onPress: () => void;
-  theme: Theme;
-  testID?: string;
-  a11yLabel?: string;
-}) {
-  const c = theme.colors;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={a11yLabel ?? label}
-      accessibilityState={{ selected: !!active }}
-      onPress={onPress}
-      testID={testID}
-      style={({ pressed }) => [
-        styles.toolButton,
-        { backgroundColor: active ? c.accentSoft : pressed ? c.subtle : 'transparent' },
-      ]}
-    >
-      {icon ? <Icon name={icon} size={18} color={active ? c.accent : c.text} /> : null}
-      <Text style={[theme.typography.label, { color: active ? c.accent : c.text, fontSize: 13 }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const editorTouchTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
@@ -1076,16 +1037,6 @@ const styles = StyleSheet.create({
   },
   editorInner: { maxWidth: 720, width: '100%', flexGrow: 1, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 24 },
   noteInput: { minHeight: 240, padding: 0 },
-  attachments: { marginTop: 28 },
-  attachmentBlock: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 8 },
-  inlineMedia: { borderRadius: 6, alignItems: 'center', overflow: 'hidden' },
-  attRow: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 56 },
-  attMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingRight: 4, borderRadius: 8, minHeight: 56 },
-  thumbBox: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  formatBar: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2, gap: 8 },
-  formatChip: { minHeight: editorTouchTarget, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 6, paddingBottom: 2, gap: 4 },
-  toolButton: { minHeight: editorTouchTarget, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8 },
   imageBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)' },
   imageHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 4 },
   busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },

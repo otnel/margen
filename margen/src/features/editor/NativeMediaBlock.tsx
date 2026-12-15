@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { Icon, type IconName } from '@/components/Icon';
+import { Icon } from '@/components/Icon';
 import type { Theme } from '@/design/theme';
 import type { Attachment, SketchDocument } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
 import { clampWidthScale } from '@/domain/mediaTokens';
-import { resizeMediaScale, type MediaMoveDirection } from './mediaInteraction';
+import { resizeMediaScale } from './mediaInteraction';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
 interface NativeMediaBlockProps {
@@ -20,43 +20,6 @@ interface NativeMediaBlockProps {
   onSelect?: () => void;
   onOpen?: () => void;
   onWidthChange?: (scale: number) => void;
-  onRemove?: () => void;
-  onContinue?: () => void;
-  onMove?: (direction: MediaMoveDirection) => void;
-  canMoveUp?: boolean;
-  canMoveDown?: boolean;
-}
-
-interface ActionProps {
-  icon: IconName;
-  label: string;
-  onPress: () => void;
-  theme: Theme;
-  danger?: boolean;
-  disabled?: boolean;
-  iconOnly?: boolean;
-}
-
-function MediaAction({ icon, label, onPress, theme, danger, disabled, iconOnly }: ActionProps) {
-  const c = theme.colors;
-  const fg = danger ? c.danger : c.text;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.action,
-        iconOnly && styles.iconAction,
-        { backgroundColor: pressed ? c.subtle : 'transparent', opacity: disabled ? 0.4 : 1 },
-      ]}
-    >
-      <Icon name={icon} size={15} color={fg} />
-      {!iconOnly ? <Text style={[theme.typography.caption, { color: fg, fontWeight: '600' }]}>{label}</Text> : null}
-    </Pressable>
-  );
 }
 
 /**
@@ -65,7 +28,7 @@ function MediaAction({ icon, label, onPress, theme, danger, disabled, iconOnly }
  */
 export function NativeMediaBlock({
   attachment, sketchDoc, widthScale, mediaWidth, theme, selected, readOnly = false,
-  onSelect, onOpen, onWidthChange, onRemove, onContinue, onMove, canMoveUp=false, canMoveDown=false,
+  onSelect, onOpen, onWidthChange,
 }: NativeMediaBlockProps) {
   const c = theme.colors;
   const [imageStatus, setImageStatus] = useState<{ uri: string; ratio?: number; error?: boolean } | null>(null);
@@ -138,27 +101,12 @@ export function NativeMediaBlock({
     lastTapRef.current = now;
   };
 
-  const actions = selected && !readOnly ? (
-    <View style={[styles.actions, { maxWidth: mediaWidth }]}>
-      <MediaAction
-        icon={attachment.kind === 'sketch' ? 'edit' : 'eye'}
-        label={attachment.kind === 'sketch' ? 'Editar boceto' : 'Ampliar'}
-        theme={theme}
-        onPress={() => onOpen?.()}
-      />
-      {onMove && canMoveUp ? <MediaAction icon="arrow-up" label="Mover un bloque arriba" iconOnly theme={theme} onPress={() => onMove(-1)} /> : null}
-      {onMove && canMoveDown ? <MediaAction icon="arrow-down" label="Mover un bloque abajo" iconOnly theme={theme} onPress={() => onMove(1)} /> : null}
-      {onContinue ? <MediaAction icon="edit" label="Escribir debajo" theme={theme} onPress={onContinue} /> : null}
-      <MediaAction icon="trash" label="Quitar" theme={theme} danger onPress={() => onRemove?.()} />
-    </View>
-  ) : null;
-
   if (attachment.kind === 'file') {
     const row = (
       <View
         style={[
           styles.fileRow,
-          selected && !readOnly ? { backgroundColor: c.accentSoft, borderRadius: 8, paddingHorizontal: 8 } : null,
+          selected && !readOnly ? { backgroundColor: c.accentSoft, borderRadius: 4 } : null,
         ]}
       >
         <Icon name="file" size={18} color={c.text} />
@@ -174,13 +122,13 @@ export function NativeMediaBlock({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Archivo: ${attachment.name}`}
-          accessibilityHint="Toca para seleccionar; toca dos veces para abrir"
+          accessibilityHint="Toca para seleccionar y mostrar las herramientas"
+          accessibilityState={{ selected }}
           onPress={handlePress}
           style={styles.filePress}
         >
           {row}
         </Pressable>
-        {actions}
       </View>
     );
     return fileBody;
@@ -206,7 +154,8 @@ export function NativeMediaBlock({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Boceto"
-          accessibilityHint="Toca para seleccionar; toca dos veces para editar el boceto"
+          accessibilityHint="Toca para seleccionar y mostrar las herramientas"
+          accessibilityState={{ selected }}
           onPress={handlePress}
           style={styles.mediaPress}
         >
@@ -214,7 +163,6 @@ export function NativeMediaBlock({
         </Pressable>
         {selection}
         </View>
-        {actions}
       </View>
     );
   }
@@ -248,7 +196,8 @@ export function NativeMediaBlock({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={attachment.altText || 'Imagen adjunta'}
-        accessibilityHint="Toca para seleccionar; toca dos veces para ampliar"
+        accessibilityHint="Toca para seleccionar y mostrar las herramientas"
+        accessibilityState={{ selected }}
         onPress={handlePress}
         style={styles.mediaPress}
       >
@@ -256,7 +205,6 @@ export function NativeMediaBlock({
       </Pressable>
       {selection}
       </View>
-      {actions}
     </View>
   );
 }
@@ -266,16 +214,6 @@ const styles = StyleSheet.create({
   mediaWrap: { alignItems: 'flex-start' },
   mediaPress: { alignSelf: 'flex-start' },
   resizeTarget: { position:'absolute', justifyContent:'center', alignItems:'flex-end', zIndex:1 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
-  action: {
-    minHeight: Platform.OS === 'android' ? 48 : 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-  },
-  iconAction: { minWidth: Platform.OS === 'android' ? 48 : 44, paddingHorizontal: 0, justifyContent: 'center' },
-  filePress: { minHeight: 44, justifyContent: 'center' },
+  filePress: { minHeight: Platform.OS === 'android' ? 48 : 44, justifyContent: 'center' },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6 },
 });
