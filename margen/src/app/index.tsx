@@ -103,6 +103,7 @@ export default function CanvasScreen() {
   const edgesRef = useRef<Edge[]>([]);
   const selectedRef = useRef<Set<string>>(new Set());
   const selectionModeRef = useRef(false);
+  const movingNoteIdRef = useRef<string | null>(null);
   const suggestionFlowRef = useRef<{ sourceId: string; items: Suggestion[] } | null>(null);
   const viewportRef = useRef({ width: 0, height: 0 });
   const heightTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -111,6 +112,7 @@ export default function CanvasScreen() {
   useEffect(() => { edgesRef.current = edges; }, [edges]);
   useEffect(() => { selectedRef.current = selectedIds; }, [selectedIds]);
   useEffect(() => { selectionModeRef.current = selectionMode; }, [selectionMode]);
+  useEffect(() => { movingNoteIdRef.current = movingNoteId; }, [movingNoteId]);
   useEffect(() => { suggestionFlowRef.current = suggestionFlow; }, [suggestionFlow]);
 
   // Cámara: mundo -> pantalla: screen = world * z + (x, y)
@@ -148,6 +150,7 @@ export default function CanvasScreen() {
   const loadWorkspaces = useCallback(async () => {
     const list = await listWorkspaces();
     setWorkspaces(list);
+    setWorkspace((current) => current ? list.find((ws) => ws.id === current.id) ?? current : current);
     return list;
   }, []);
 
@@ -279,6 +282,9 @@ export default function CanvasScreen() {
     const wid = workspaceIdRef.current;
     if (!wid || loadingWorkspaceRef.current) return;
     setSuggestionFlow(null);
+    setMovingNoteId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
     setSheet(null);
     const id = newId('note');
     router.push({
@@ -297,7 +303,7 @@ export default function CanvasScreen() {
   }, [openNewNoteAt, camX, camY, camZ]);
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
-    if (loadingWorkspaceRef.current) return;
+    if (loadingWorkspaceRef.current || movingNoteIdRef.current) return;
     const insideNode = notesRef.current.some((n) => {
       const r = n.placement;
       return worldX >= r.x - 4 && worldX <= r.x + r.width + 4 && worldY >= r.y - 4 && worldY <= r.y + r.height + 4;
@@ -326,7 +332,7 @@ export default function CanvasScreen() {
   }, []);
 
   const openCanvasMenuAt = useCallback((x: number, y: number) => {
-    if (loadingWorkspaceRef.current) return;
+    if (loadingWorkspaceRef.current || movingNoteIdRef.current || selectionModeRef.current) return;
     menuPointRef.current = { x, y };
     setSheet('menu');
   }, []);
@@ -474,9 +480,15 @@ export default function CanvasScreen() {
   const startMoving = useCallback((id: string) => {
     setSheet(null);
     setSuggestionFlow(null);
+    movingNoteIdRef.current = id;
     setMovingNoteId(id);
     setSelectionMode(false);
     setSelectedIds(new Set());
+  }, []);
+
+  const finishMoving = useCallback(() => {
+    movingNoteIdRef.current = null;
+    setMovingNoteId(null);
   }, []);
 
   const moveNoteBy = useCallback((dx: number, dy: number) => {
@@ -771,7 +783,7 @@ export default function CanvasScreen() {
                   {truncate(deriveSummary(movingNote.body).title, 34)} · X {Math.round(movingNote.placement.x)} · Y {Math.round(movingNote.placement.y)}
                 </Text>
               </View>
-              <Button label="Listo" variant="primary" onPress={() => setMovingNoteId(null)} />
+              <Button label="Listo" variant="primary" onPress={finishMoving} />
             </View>
             <View style={styles.dpadRow}>
               <IconButton icon="arrow-left" label="Mover a la izquierda" variant="outlined" onPress={() => moveNoteBy(-MOVE_STEP, 0)} />
@@ -1016,11 +1028,11 @@ const styles = StyleSheet.create({
     width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6,
   },
   suggestionHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  suggestionActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  suggestionActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   padWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, alignItems: 'center' },
   padCard: { width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 10 },
   padHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  dpadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  dpadRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 10 },
   selectionActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
   busyCard: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 20, alignItems: 'center', minWidth: 200 },
