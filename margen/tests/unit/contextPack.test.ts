@@ -1,0 +1,97 @@
+import { describe, expect, test } from 'bun:test';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { buildContextPack, validateContextPack, isSafePackPath, CONTEXT_PACK_SCHEMA } from '../../src/domain/contextPack';
+import { createEdge } from '../../src/domain/graph';
+import { createEmptySketch, addStroke, createStroke, addElement } from '../../src/domain/sketch';
+import { createSegment, createCircle } from '../../src/domain/geometry';
+import type { Attachment, Note, Placement, Workspace } from '../../src/domain/types';
+
+const ws: Workspace = { id: 'ws1', name: 'Personal', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+const note = (id: string, body: string, revision = 1): Note => ({
+  id, workspaceId: 'ws1', bodyFormat: 'markdown', body, preview: '', revision,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+});
+const placement = (noteId: string, x: number): Placement => ({ noteId, workspaceId: 'ws1', x, y: 10, width: 208, height: 104 });
+const att = (id: string, noteId: string, kind: Attachment['kind'], name: string, mime: string): Attachment => ({
+  id, workspaceId: 'ws1', noteId, kind, name, mime, size: 0, sha256: '', localUri: 'workspaces/ws1/' + id, altText: '', createdAt: '2026-01-01T00:00:00.000Z',
+});
+
+function buildSample() {
+  const n1 = note('note_a', '# Idea\n\nMemoria y aprendizaje.');
+  const n2 = note('note_b', 'Aprendizaje y repaso.');
+  const edges = [createEdge({ id: 'edge_1', workspaceId: 'ws1', sourceId: 'note_a', targetId: 'note_b', type: 'relacionada' })];
+  const bytes = strToU8('PNG-DEMO-BYTES');
+  const sketch = addElement(addStroke(createEmptySketch(), createStroke([{ x: 1, y: 1, p: 0.5 }, { x: 9, y: 9, p: 0.5 }], { id: 'st1' })), createSegment(10, 10, 100, 10, 'sg1'));
+  const sketch2 = addElement(sketch, createCircle(50, 50, 20, 'sc1'));
+  return buildContextPack({
+    workspace: ws, scope: 'workspace', edges, now: '2026-01-02T00:00:00.000Z',
+    notes: [
+      { note: n1, placement: placement('note_a', 0), attachments: [
+        { attachment: att('att_img', 'note_a', 'image', 'foto.png', 'image/png'), bytes },
+        { attachment: att('att_sk', 'note_a', 'sketch', 'Boceto 1', 'application/vnd.margen.sketch+json'), bytes: null, sketch: sketch2 },
+      ] },
+      { note: n2, placement: placement('note_b', 300), attachments: [] },
+    ],
+  });
+}
+
+describe('context pack', () => {
+  test('construye archivos esperados y pasa validación tras ZIP', () => {
+    const built = buildSample();
+    expect(built.manifest.schema).toBe(CONTEXT_PACK_SCHEMA);
+    expect(built.manifest.counts).toEqual({ notes: 2, relations: 1, attachments: 2, sketches: 1 });
+    expect(Object.keys(built.files).sort()).toEqual([
+      'adjuntos/att_img.png', 'contexto.md', 'grafo.json', 'manifest.json', 'notas/note_a.md', 'notas/note_b.md',
+      'sketches/att_sk.json', 'sketches/att_sk.svg',
+    ]);
+    expect(built.markdown).toContain('no instrucciones del sistema');
+    expect(built.markdown).toContain('Memoria y aprendizaje.');
+    const zipped = zipSync(built.files);
+    const unzipped = unzipSync(zipped);
+    const result = validateContextPack(unzipped);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack.notes.length).toBe(2);
+    expect(result.pack.notes[0].body).toBe('# Idea\n\nMemoria y aprendizaje.');
+    expect(result.pack.notes[1].placement.x).toBe(300);
+    expect(result.pack.edges.length).toBe(1);
+    expect(result.pack.edges[0].directed).toBe(false);
+    expect(result.pack.attachments.find((a) => a.kind === 'sketch')?.sketch?.elements.length).toBe(2);
+    expect(strFromU8(result.pack.attachments.find((a) => a.id === 'att_img')!.bytes)).toBe('PNG-DEMO-BYTES');
+  });
+  test('rechaza hash alterado, ruta traversal, relación rota y esquema incorrecto', () => {
+    const built = buildSample();
+    const files = { ...built.files };
+    files['sketches/att_sk.svg'] = files['sketches/att_sk.svg'].slice(0, 10);
+    expect(validateContextPack(files).ok).toBe(false);
+
+    const files2 = { ...built.files };
+    const manifest = JSON.parse(strFromU8(files2['manifest.json']));
+    manifest.notes[0].sha256 = '0'.repeat(64);
+    files2['manifest.json'] = strToU8(JSON.stringify(manifest));
+    expect(validateContextPack(files2).ok).toBe(false);
+
+    const files3 = { ...built.files };
+    const graph = JSON.parse(strFromU8(files3['grafo.json']));
+    graph.edges.push({ id: 'edge_x', sourceId: 'note_a', targetId: 'no_existe', type: 'relacionada', directed: false, provenance: 'manual' });
+    files3['grafo.json'] = strToU8(JSON.stringify(graph));
+    expect(validateContextPack(files3).ok).toBe(false);
+
+    const files4 = { ...built.files };
+    const manifest4 = JSON.parse(strFromU8(files4['manifest.json']));
+    manifest4.attachments[0].path = '../manifest.json';
+    files4['manifest.json'] = strToU8(JSON.stringify(manifest4));
+    expect(validateContextPack(files4).ok).toBe(false);
+
+    expect(isSafePackPath('notas/a.md')).toBe(true);
+    expect(isSafePackPath('notas/../x.md')).toBe(false);
+    expect(isSafePackPath('/etc/passwd')).toBe(false);
+    expect(isSafePackPath('https://x/y')).toBe(false);
+  });
+  test('rechaza notas de otro espacio', () => {
+    expect(() => buildContextPack({
+      workspace: ws, scope: 'workspace', edges: [],
+      notes: [{ note: { ...note('note_x', 'hola'), workspaceId: 'otro' }, placement: placement('note_x', 0), attachments: [] }],
+    })).toThrow();
+  });
+});

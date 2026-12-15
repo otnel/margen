@@ -1,0 +1,905 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  AppState,
+  BackHandler,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as Sharing from 'expo-sharing';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme, type Theme } from '@/design/theme';
+import { Button, IconButton, RowAction } from '@/components/buttons';
+import { Icon, type IconName } from '@/components/Icon';
+import { Sheet } from '@/components/Sheet';
+import { useToast } from '@/components/Toast';
+import { applyMarkdownFormat, type MarkdownFormatAction } from '@/domain/markdown';
+import { formatBytes, truncate } from '@/domain/text';
+import type { Attachment, Edge, Note, NoteWithPlacement, SketchDocument } from '@/domain/types';
+import {
+  deleteNote,
+  getNoteWithPlacement,
+  listAttachments,
+  loadWorkspaceGraph,
+  noteExists,
+  saveNote,
+} from '@/infrastructure/db/repository';
+import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
+import {
+  addPickedAttachment,
+  loadSketchForEdit,
+  removeAttachment,
+} from '@/application/attachments';
+import { ConnectSheet } from '@/features/graph/ConnectSheet';
+import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
+import { SketchPreview } from '@/features/sketch/SketchPreview';
+
+type SheetName = 'menu' | 'attach' | 'connect' | null;
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+interface TextSelection { start: number; end: number }
+interface HistoryEntry { text: string; sel: TextSelection }
+
+function paramValue(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v[0] : v;
+}
+
+export default function NoteEditorScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const c = theme.colors;
+  const { showToast } = useToast();
+  const params = useLocalSearchParams<{ id: string; workspaceId?: string; nuevo?: string; x?: string; y?: string }>();
+  const noteId = paramValue(params.id) ?? '';
+  const workspaceIdParam = paramValue(params.workspaceId) ?? '';
+  const isNewParam = paramValue(params.nuevo) === '1';
+  const xParam = paramValue(params.x);
+  const yParam = paramValue(params.y);
+
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [workspaceId, setWorkspaceId] = useState(workspaceIdParam);
+  const [existingNote, setExistingNote] = useState<Note | null>(null);
+  const [body, setBody] = useState('');
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [formatOpen, setFormatOpen] = useState(false);
+  const [forcedSelection, setForcedSelection] = useState<TextSelection | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [sketchDocs, setSketchDocs] = useState<Record<string, SketchDocument>>({});
+  const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const [sheet, setSheet] = useState<SheetName>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [connectState, setConnectState] = useState<{ sourceId: string } | null>(null);
+  const [connectData, setConnectData] = useState<{ notes: NoteWithPlacement[]; edges: Edge[] }>({ notes: [], edges: [] });
+
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  const workspaceIdRef = useRef(workspaceIdParam);
+  const bodyRef = useRef('');
+  const savedBodyRef = useRef('');
+  const desiredRef = useRef('');
+  const desiredDirtyRef = useRef(false);
+  const savedExistsRef = useRef(false);
+  const attachmentsCountRef = useRef(0);
+  const placementRef = useRef<{ x: number; y: number } | null>(null);
+  const workerRef = useRef<Promise<boolean> | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leavingRef = useRef(false);
+  const deletedRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const selRef = useRef<TextSelection>({ start: 0, end: 0 });
+  const forcedPendingRef = useRef(false);
+  const undoStackRef = useRef<HistoryEntry[]>([]);
+  const redoStackRef = useRef<HistoryEntry[]>([]);
+  const lastPushRef = useRef(0);
+
+  // -------------------------------------------------------------------------
+  // Carga inicial
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const record = await getNoteWithPlacement(noteId);
+        if (!alive) return;
+        if (record) {
+          workspaceIdRef.current = record.note.workspaceId;
+          setWorkspaceId(record.note.workspaceId);
+          setExistingNote(record.note);
+          bodyRef.current = record.note.body;
+          savedBodyRef.current = record.note.body;
+          desiredRef.current = record.note.body;
+          savedExistsRef.current = true;
+          setBody(record.note.body);
+          setSaveState('saved');
+        } else {
+          const px = Number(xParam);
+          const py = Number(yParam);
+          placementRef.current = xParam !== undefined && yParam !== undefined && Number.isFinite(px) && Number.isFinite(py) ? { x: px, y: py } : null;
+          savedExistsRef.current = false;
+          bodyRef.current = '';
+          savedBodyRef.current = '';
+          desiredRef.current = '';
+          setBody('');
+          setSaveState('idle');
+        }
+        setLoaded(true);
+      } catch (e) {
+        if (alive) setLoadError(e instanceof Error ? e.message : 'No se pudo abrir la nota.');
+      }
+    })();
+    return () => { alive = false; };
+  }, [noteId, xParam, yParam]);
+
+  // -------------------------------------------------------------------------
+  // Guardado durable con debounce, serialización y reintento
+  // -------------------------------------------------------------------------
+  const kickSave = useCallback((): Promise<boolean> => {
+    if (workerRef.current) return workerRef.current;
+    const run = async (): Promise<boolean> => {
+      while (desiredDirtyRef.current && !deletedRef.current) {
+        desiredDirtyRef.current = false;
+        const textToSave = desiredRef.current;
+        const wid = workspaceIdRef.current;
+        if (!wid) {
+          desiredDirtyRef.current = true;
+          setSaveError('No se encontró el espacio de la nota.');
+          setSaveState('error');
+          return false;
+        }
+        if (!savedExistsRef.current && !textToSave.trim() && attachmentsCountRef.current === 0) {
+          setSaveState('idle');
+          continue;
+        }
+        if (!unmountedRef.current) {
+          setSaveState('saving');
+          setSaveError(null);
+        }
+        try {
+          const initialPlacement = !savedExistsRef.current && placementRef.current
+            ? { x: placementRef.current.x, y: placementRef.current.y, width: 208, height: 104 }
+            : undefined;
+          await saveNote({ id: noteId, workspaceId: wid, body: textToSave, initialPlacement });
+          savedExistsRef.current = true;
+          savedBodyRef.current = textToSave;
+          if (!unmountedRef.current && desiredRef.current === textToSave) {
+            setSaveError(null);
+            setSaveState('saved');
+          }
+        } catch (e) {
+          desiredDirtyRef.current = true;
+          if (!unmountedRef.current) {
+            setSaveError(e instanceof Error ? e.message : 'No se pudo guardar la nota. Tu texto sigue aquí.');
+            setSaveState('error');
+          }
+          return false;
+        }
+      }
+      return true;
+    };
+    let p: Promise<boolean>;
+    p = run().finally(() => { if (workerRef.current === p) workerRef.current = null; });
+    workerRef.current = p;
+    return p;
+  }, [noteId]);
+
+  const scheduleSave = useCallback((text: string) => {
+    desiredRef.current = text;
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const equalsSaved = text === savedBodyRef.current;
+    if (equalsSaved && !workerRef.current) {
+      desiredDirtyRef.current = false;
+      setSaveError(null);
+      setSaveState(savedExistsRef.current ? 'saved' : 'idle');
+      return;
+    }
+    desiredDirtyRef.current = true;
+    setSaveError(null);
+    setSaveState('saving');
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      if (!deletedRef.current) void kickSave();
+    }, 260);
+  }, [kickSave]);
+
+  const flushSave = useCallback(async (): Promise<boolean> => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const current = bodyRef.current;
+    desiredRef.current = current;
+    if (!savedExistsRef.current && !current.trim() && attachmentsCountRef.current === 0) {
+      desiredDirtyRef.current = false;
+      return true;
+    }
+    if (current !== savedBodyRef.current || !savedExistsRef.current) desiredDirtyRef.current = true;
+    if (desiredDirtyRef.current || workerRef.current) return await kickSave();
+    return true;
+  }, [kickSave]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') void flushSave();
+    });
+    return () => sub.remove();
+  }, [flushSave]);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (!deletedRef.current) {
+        if (bodyRef.current !== savedBodyRef.current) {
+          desiredRef.current = bodyRef.current;
+          desiredDirtyRef.current = true;
+        }
+        if (desiredDirtyRef.current && !workerRef.current) void kickSave();
+      }
+    };
+  }, [kickSave]);
+
+  // -------------------------------------------------------------------------
+  // Historial: deshacer / rehacer
+  // -------------------------------------------------------------------------
+  const updateHistoryFlags = useCallback(() => {
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, []);
+
+  const pushUndo = useCallback((text: string, sel: TextSelection) => {
+    undoStackRef.current.push({ text, sel });
+    if (undoStackRef.current.length > 100) undoStackRef.current.shift();
+    lastPushRef.current = Date.now();
+  }, []);
+
+  const commitExternalText = useCallback((nextText: string, nextSel: TextSelection) => {
+    bodyRef.current = nextText;
+    selRef.current = nextSel;
+    forcedPendingRef.current = true;
+    setForcedSelection(nextSel);
+    setBody(nextText);
+    scheduleSave(nextText);
+  }, [scheduleSave]);
+
+  const handleChangeText = useCallback((text: string) => {
+    const prev = bodyRef.current;
+    if (text === prev) return;
+    if (Date.now() - lastPushRef.current > 700) {
+      pushUndo(prev, selRef.current);
+      redoStackRef.current = [];
+      updateHistoryFlags();
+    }
+    bodyRef.current = text;
+    setBody(text);
+    scheduleSave(text);
+  }, [pushUndo, scheduleSave, updateHistoryFlags]);
+
+  const performUndo = useCallback(() => {
+    const entry = undoStackRef.current.pop();
+    if (!entry) return;
+    redoStackRef.current.push({ text: bodyRef.current, sel: selRef.current });
+    updateHistoryFlags();
+    lastPushRef.current = Date.now();
+    commitExternalText(entry.text, entry.sel);
+  }, [commitExternalText, updateHistoryFlags]);
+
+  const performRedo = useCallback(() => {
+    const entry = redoStackRef.current.pop();
+    if (!entry) return;
+    undoStackRef.current.push({ text: bodyRef.current, sel: selRef.current });
+    updateHistoryFlags();
+    lastPushRef.current = Date.now();
+    commitExternalText(entry.text, entry.sel);
+  }, [commitExternalText, updateHistoryFlags]);
+
+  const applyFormat = useCallback((action: MarkdownFormatAction) => {
+    const sel = selRef.current;
+    const current = bodyRef.current;
+    const result = applyMarkdownFormat(action, current, sel.start, sel.end);
+    if (result.text === current) return;
+    pushUndo(current, sel);
+    redoStackRef.current = [];
+    updateHistoryFlags();
+    commitExternalText(result.text, result.selection);
+    inputRef.current?.focus();
+  }, [commitExternalText, pushUndo, updateHistoryFlags]);
+
+  // -------------------------------------------------------------------------
+  // Adjuntos
+  // -------------------------------------------------------------------------
+  const refreshAttachments = useCallback(async () => {
+    try {
+      const list = await listAttachments(noteId);
+      if (unmountedRef.current) return;
+      setAttachments(list);
+      attachmentsCountRef.current = list.length;
+      const docs: Record<string, SketchDocument> = {};
+      for (const a of list) {
+        if (a.kind === 'sketch') {
+          const rec = await loadSketchForEdit(a.id);
+          if (rec) docs[a.id] = rec.doc;
+        }
+      }
+      if (!unmountedRef.current) setSketchDocs(docs);
+    } catch {
+      // se reintenta en el siguiente foco
+    }
+  }, [noteId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!loaded) return;
+      void refreshAttachments();
+    }, [loaded, refreshAttachments]),
+  );
+
+  const ensureNoteRow = useCallback(async (): Promise<boolean> => {
+    const wid = workspaceIdRef.current;
+    if (!wid) return false;
+    if (savedExistsRef.current) return true;
+    if (await noteExists(noteId)) {
+      savedExistsRef.current = true;
+      return true;
+    }
+    const placement = placementRef.current ? { x: placementRef.current.x, y: placementRef.current.y, width: 208, height: 104 } : undefined;
+    await saveNote({ id: noteId, workspaceId: wid, body: bodyRef.current, initialPlacement: placement });
+    savedExistsRef.current = true;
+    savedBodyRef.current = bodyRef.current;
+    desiredRef.current = bodyRef.current;
+    desiredDirtyRef.current = false;
+    if (!unmountedRef.current) {
+      setSaveState('saved');
+      setSaveError(null);
+    }
+    return true;
+  }, [noteId]);
+
+  const prepareForAttachment = useCallback(async (): Promise<boolean> => {
+    const ok = await flushSave();
+    if (!ok) return false;
+    return await ensureNoteRow();
+  }, [flushSave, ensureNoteRow]);
+
+  const handleAttachImage = useCallback(async () => {
+    setSheet(null);
+    setActionError(null);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      setBusyLabel('Guardando imagen…');
+      const ready = await prepareForAttachment();
+      if (!ready) return;
+      const wid = workspaceIdRef.current;
+      if (!wid) return;
+      const mime = asset.mimeType || 'image/jpeg';
+      const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '') || 'jpg';
+      const name = asset.fileName || `imagen-${Date.now()}.${ext}`;
+      const created = await addPickedAttachment(wid, noteId, { uri: asset.uri, name, mime, size: asset.fileSize ?? null }, 'image');
+      await refreshAttachments();
+      showToast(`"${truncate(created.name, 28)}" añadido.`);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'No se pudo añadir la imagen.';
+      setActionError(message);
+      showToast(message);
+    } finally {
+      setBusyLabel(null);
+    }
+  }, [noteId, prepareForAttachment, refreshAttachments, showToast]);
+
+  const handleAttachFile = useCallback(async () => {
+    setSheet(null);
+    setActionError(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      setBusyLabel('Guardando archivo…');
+      const ready = await prepareForAttachment();
+      if (!ready) return;
+      const wid = workspaceIdRef.current;
+      if (!wid) return;
+      const mime = asset.mimeType || 'application/octet-stream';
+      const kind: 'image' | 'file' = mime.startsWith('image/') ? 'image' : 'file';
+      const created = await addPickedAttachment(wid, noteId, { uri: asset.uri, name: asset.name || 'Archivo', mime, size: asset.size ?? null }, kind);
+      await refreshAttachments();
+      showToast(`"${truncate(created.name, 28)}" añadido.`);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'No se pudo añadir el archivo.';
+      setActionError(message);
+      showToast(message);
+    } finally {
+      setBusyLabel(null);
+    }
+  }, [noteId, prepareForAttachment, refreshAttachments, showToast]);
+
+  const shareAttachment = useCallback(async (att: Attachment) => {
+    try {
+      const available = await Sharing.isAvailableAsync();
+      if (!available) {
+        showToast('Compartir no está disponible en este dispositivo.');
+        return;
+      }
+      await Sharing.shareAsync(relativeToUri(att.localUri), { mimeType: att.mime, dialogTitle: att.name });
+    } catch {
+      showToast('No se pudo abrir el archivo.');
+    }
+  }, [showToast]);
+
+  const confirmRemoveAttachment = useCallback((att: Attachment) => {
+    const extra = att.kind === 'sketch' ? ' El boceto y su geometría también se eliminarán.' : '';
+    Alert.alert('Quitar adjunto', `¿Quitar "${truncate(att.name, 50)}" de esta nota?${extra}`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Quitar',
+        style: 'destructive',
+        onPress: async () => {
+          const wid = workspaceIdRef.current;
+          if (!wid) return;
+          try {
+            await removeAttachment(att.id, wid);
+            await refreshAttachments();
+            showToast('Adjunto quitado.');
+          } catch (e) {
+            Alert.alert('No se pudo quitar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+          }
+        },
+      },
+    ]);
+  }, [refreshAttachments, showToast]);
+
+  const openAttachment = useCallback((att: Attachment) => {
+    if (att.kind === 'sketch') {
+      router.push({ pathname: '/boceto/[id]', params: { id: att.id } });
+      return;
+    }
+    if (att.kind === 'image') {
+      setPreviewAttachment(att);
+      return;
+    }
+    void shareAttachment(att);
+  }, [router, shareAttachment]);
+
+  // -------------------------------------------------------------------------
+  // Dibujar, conectar y salir
+  // -------------------------------------------------------------------------
+  const openNewSketch = useCallback(async () => {
+    setSheet(null);
+    setActionError(null);
+    const ok = await flushSave();
+    if (!ok) return;
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    // Si la nota es un borrador vacío, la fila se crea solo cuando el boceto tenga contenido.
+    router.push({
+      pathname: '/boceto/[id]',
+      params: {
+        id: 'nuevo',
+        workspaceId: wid,
+        noteId,
+        x: placementRef.current ? String(placementRef.current.x) : '',
+        y: placementRef.current ? String(placementRef.current.y) : '',
+      },
+    });
+  }, [flushSave, noteId, router]);
+
+  const openConnect = useCallback(async () => {
+    setSheet(null);
+    setActionError(null);
+    try {
+      if (!bodyRef.current.trim() && attachmentsCountRef.current === 0) {
+        showToast('Escribe algo primero en la nota.');
+        return;
+      }
+      const ok = await flushSave();
+      if (!ok) return;
+      const ensured = await ensureNoteRow();
+      if (!ensured) return;
+      const wid = workspaceIdRef.current;
+      if (!wid) return;
+      const graph = await loadWorkspaceGraph(wid);
+      setConnectData({ notes: graph.notes, edges: graph.edges });
+      setConnectState({ sourceId: noteId });
+      setSheet('connect');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo abrir las conexiones.');
+    }
+  }, [ensureNoteRow, flushSave, noteId, showToast]);
+
+  const handleBack = useCallback(async () => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    try {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const current = bodyRef.current;
+      const isEmpty = !current.trim() && attachmentsCountRef.current === 0;
+      if (isEmpty) {
+        desiredDirtyRef.current = false;
+        if (workerRef.current) await workerRef.current.catch(() => false);
+        const wid = workspaceIdRef.current;
+        if (wid && (savedExistsRef.current || (await noteExists(noteId)))) {
+          try {
+            const res = await deleteNote(noteId, wid);
+            deleteRelativeFiles(res.localUris);
+          } catch {
+            // si no se puede limpiar el borrador vacío, no bloqueamos la salida
+          }
+        }
+        router.back();
+        return;
+      }
+      const ok = await flushSave();
+      if (!ok) {
+        leavingRef.current = false;
+        return;
+      }
+      router.back();
+    } catch (e) {
+      leavingRef.current = false;
+      setSaveError(e instanceof Error ? e.message : 'No se pudo guardar la nota.');
+      setSaveState('error');
+    }
+  }, [flushSave, noteId, router]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      void handleBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleBack]);
+
+  const handleDeleteFromEditor = useCallback(() => {
+    Alert.alert('Eliminar nota', '¿Eliminar esta nota? Se quitarán sus conexiones y adjuntos. Esta acción no se puede deshacer.', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Eliminar',
+        style: 'destructive',
+        onPress: async () => {
+          const wid = workspaceIdRef.current;
+          if (!wid) return;
+          deletedRef.current = true;
+          if (debounceRef.current) {
+            clearTimeout(debounceRef.current);
+            debounceRef.current = null;
+          }
+          desiredDirtyRef.current = false;
+          try {
+            if (workerRef.current) await workerRef.current.catch(() => false);
+            if (savedExistsRef.current || (await noteExists(noteId))) {
+              const res = await deleteNote(noteId, wid);
+              deleteRelativeFiles(res.localUris);
+            }
+            setSheet(null);
+            router.back();
+          } catch (e) {
+            deletedRef.current = false;
+            Alert.alert('No se pudo eliminar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+          }
+        },
+      },
+    ]);
+  }, [noteId, router]);
+
+  const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'No se guardó' : '';
+  const savedColor = saveState === 'error' ? c.danger : c.muted;
+  const isNewDraft = isNewParam || !existingNote;
+
+  const formatButtons = useMemo<{ action: MarkdownFormatAction; label: string; a11y: string; textStyle?: object }[]>(() => [
+    { action: 'heading', label: 'H2', a11y: 'Encabezado de nivel 2' },
+    { action: 'bold', label: 'B', a11y: 'Negrita', textStyle: { fontWeight: '700' } },
+    { action: 'italic', label: 'I', a11y: 'Cursiva', textStyle: { fontStyle: 'italic' } },
+    { action: 'list', label: '• Lista', a11y: 'Lista con viñetas' },
+    { action: 'quote', label: '❝ Cita', a11y: 'Cita' },
+    { action: 'code', label: '</> Código', a11y: 'Código en línea' },
+    { action: 'link', label: 'Enlace', a11y: 'Insertar enlace' },
+  ], []);
+
+  if (!loaded) {
+    return (
+      <View style={[styles.center, { backgroundColor: c.canvas }]}>
+        {loadError ? (
+          <>
+            <Text style={[theme.typography.noteHeading, { color: c.text, fontSize: 20, textAlign: 'center', marginBottom: 8 }]}>No se pudo abrir la nota</Text>
+            <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: 16 }]}>{loadError}</Text>
+            <Button label="Volver al lienzo" variant="primary" onPress={() => router.back()} />
+          </>
+        ) : (
+          <ActivityIndicator color={c.muted} />
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={{ paddingTop: insets.top + 6, flex: 1 }}>
+        <View style={styles.header}>
+          <IconButton icon="chevron-down" label="Volver al lienzo" variant="filled" onPress={() => void handleBack()} testID="editor-back" />
+          <View style={{ flex: 1 }} />
+          <Text style={[theme.typography.metadata, { color: savedColor, marginRight: 4 }]} accessibilityLiveRegion="polite">
+            {savedLabel}
+          </Text>
+          <IconButton icon="more" label="Acciones de nota" onPress={() => setSheet('menu')} testID="editor-menu" />
+        </View>
+
+        {saveError ? (
+          <View style={[styles.banner, { borderColor: c.danger, backgroundColor: c.surface }]} accessibilityLiveRegion="assertive">
+            <View style={{ flex: 1 }}>
+              <Text style={[theme.typography.label, { color: c.danger }]}>No se pudo guardar</Text>
+              <Text style={[theme.typography.metadata, { color: c.text, marginTop: 2 }]}>{saveError} Tu texto sigue en el editor.</Text>
+            </View>
+            <Button label="Reintentar" onPress={() => void kickSave()} />
+          </View>
+        ) : null}
+
+        {actionError ? (
+          <View style={[styles.banner, { borderColor: c.danger, backgroundColor: c.surface }]} accessibilityLiveRegion="assertive">
+            <Text style={[theme.typography.metadata, { color: c.danger, flex: 1 }]}>{actionError}</Text>
+            <Button label="Cerrar" variant="ghost" onPress={() => setActionError(null)} />
+          </View>
+        ) : null}
+
+        {previewMode ? (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.editorInner} showsVerticalScrollIndicator={false}>
+            <MarkdownPreview markdown={body} theme={theme} />
+          </ScrollView>
+        ) : (
+          <ScrollView
+            ref={scrollRef}
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.editorInner}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <TextInput
+              ref={inputRef}
+              multiline
+              value={body}
+              onChangeText={handleChangeText}
+              onSelectionChange={(e) => {
+                selRef.current = e.nativeEvent.selection;
+                if (forcedPendingRef.current) {
+                  forcedPendingRef.current = false;
+                  setForcedSelection(null);
+                }
+              }}
+              selection={forcedSelection ?? undefined}
+              placeholder="Escribe lo que estás pensando…"
+              placeholderTextColor={c.muted}
+              style={[theme.typography.noteBody, styles.noteInput, { color: c.text }]}
+              autoFocus={isNewDraft}
+              scrollEnabled={false}
+              textAlignVertical="top"
+              accessibilityLabel="Contenido de la nota"
+              accessibilityHint="Escribe en Markdown. Los cambios se guardan automáticamente."
+              testID="editor-input"
+            />
+
+            {attachments.length > 0 ? (
+              <View style={styles.attachments}>
+                <Text style={[theme.typography.metadata, { color: c.muted, marginBottom: 4 }]}>
+                  Adjuntos · {attachments.length}
+                </Text>
+                {attachments.map((att) => {
+                  const isSketch = att.kind === 'sketch';
+                  const isImage = att.kind === 'image';
+                  const doc = sketchDocs[att.id];
+                  const kindLabel = isSketch ? 'Boceto · toca para editar' : isImage ? 'Imagen' : 'Archivo';
+                  return (
+                    <View key={att.id} style={[styles.attRow, { borderBottomColor: c.divider }]}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Abrir ${att.name}${isSketch ? '. Editar boceto' : ''}`}
+                        onPress={() => openAttachment(att)}
+                        style={({ pressed }) => [styles.attMain, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+                      >
+                        <View style={[styles.thumbBox, { borderColor: c.divider, backgroundColor: isSketch ? '#FFFFFF' : c.subtle }]}>
+                          {isSketch && doc ? (
+                            <SketchPreview doc={doc} width={52} height={52} />
+                          ) : isSketch ? (
+                            <Icon name="sketch" size={22} color={c.text} />
+                          ) : isImage ? (
+                            <Image source={{ uri: relativeToUri(att.localUri) }} style={{ width: 52, height: 52 }} contentFit="cover" accessible={false} />
+                          ) : (
+                            <Icon name="file" size={22} color={c.text} />
+                          )}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{att.name}</Text>
+                          <Text style={[theme.typography.caption, { color: c.muted, marginTop: 2 }]} numberOfLines={1}>
+                            {kindLabel}{isSketch ? '' : ` · ${formatBytes(att.size)}`}
+                          </Text>
+                        </View>
+                      </Pressable>
+                      {!isSketch ? (
+                        <IconButton icon="share" label={`Compartir ${att.name}`} onPress={() => void shareAttachment(att)} size={44} iconSize={19} />
+                      ) : null}
+                      <IconButton icon="trash" label={`Quitar ${att.name}`} color={c.danger} onPress={() => confirmRemoveAttachment(att)} size={44} iconSize={19} />
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+          </ScrollView>
+        )}
+
+        {previewMode ? (
+          <View style={[styles.previewFooter, { paddingBottom: Math.max(insets.bottom, 12) + 8, borderTopColor: c.divider }]}>
+            <Button label="Volver a edición" icon="edit" variant="primary" onPress={() => setPreviewMode(false)} />
+          </View>
+        ) : (
+          <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: Math.max(insets.bottom, 8) }}>
+            {formatOpen ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formatBar} keyboardShouldPersistTaps="always">
+                {formatButtons.map((item) => (
+                  <Pressable
+                    key={item.action}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.a11y}
+                    onPress={() => applyFormat(item.action)}
+                    style={({ pressed }) => [styles.formatChip, { borderColor: c.divider, backgroundColor: pressed ? c.subtle : c.surface }]}
+                  >
+                    <Text style={[theme.typography.label, { color: c.text }, item.textStyle]}>{item.label}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              contentContainerStyle={styles.toolbar}
+              style={{ flexGrow: 0 }}
+            >
+              <ToolButton label="Aa" active={formatOpen} onPress={() => setFormatOpen((v) => !v)} theme={theme} testID="format-toggle" a11yLabel="Formato de texto" />
+              <ToolButton label="Adjuntar" icon="paperclip" onPress={() => setSheet('attach')} theme={theme} testID="attach-button" />
+              <ToolButton label="Dibujar" icon="sketch" onPress={() => void openNewSketch()} theme={theme} testID="draw-button" />
+              <ToolButton label="Conectar" icon="link" onPress={() => void openConnect()} theme={theme} testID="connect-button" />
+            </ScrollView>
+          </View>
+        )}
+      </View>
+
+      {/* Menú de nota */}
+      <Sheet visible={sheet === 'menu'} title="Nota" onClose={() => setSheet(null)}>
+        <View>
+          <RowAction
+            icon="eye"
+            label={previewMode ? 'Volver a edición' : 'Vista previa'}
+            description={previewMode ? 'Seguir escribiendo en Markdown' : 'Leer la nota con formato renderizado'}
+            onPress={() => { setPreviewMode((v) => !v); setSheet(null); }}
+          />
+          <RowAction icon="undo" label="Deshacer" description="Revierte el último cambio de texto" disabled={!canUndo} onPress={() => { performUndo(); setSheet(null); }} />
+          <RowAction icon="redo" label="Rehacer" description="Reaplica el último cambio deshecho" disabled={!canRedo} onPress={() => { performRedo(); setSheet(null); }} />
+          <RowAction icon="trash" label="Eliminar nota" description="Quita también sus conexiones y adjuntos" destructive onPress={handleDeleteFromEditor} />
+        </View>
+      </Sheet>
+
+      {/* Elegir tipo de adjunto */}
+      <Sheet visible={sheet === 'attach'} title="Adjuntar" onClose={() => setSheet(null)}>
+        <View>
+          <RowAction icon="image" label="Imagen" description="Elegir una imagen de la galería" onPress={() => void handleAttachImage()} />
+          <RowAction icon="file" label="Archivo" description="Elegir un documento del dispositivo (máx. 25 MB)" onPress={() => void handleAttachFile()} />
+          <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 12 }]}>
+            Los adjuntos se guardan en este dispositivo. Si no hay espacio suficiente, tu texto permanece intacto.
+          </Text>
+        </View>
+      </Sheet>
+
+      <ConnectSheet
+        visible={sheet === 'connect' && !!connectState}
+        onClose={() => setSheet(null)}
+        workspaceId={workspaceId}
+        sourceId={connectState?.sourceId ?? noteId}
+        notes={connectData.notes}
+        edges={connectData.edges}
+        onConnected={() => showToast('Conexión guardada.')}
+      />
+
+      {/* Vista previa de imagen */}
+      <Modal visible={!!previewAttachment} transparent animationType="fade" onRequestClose={() => setPreviewAttachment(null)} statusBarTranslucent>
+        <View style={styles.imageBackdrop}>
+          <View style={[styles.imageHeader, { paddingTop: insets.top + 8 }]}>
+            <Text style={[theme.typography.label, { color: '#FFFFFF', flex: 1 }]} numberOfLines={1}>{previewAttachment?.name ?? ''}</Text>
+            {previewAttachment && previewAttachment.kind === 'image' ? (
+              <IconButton icon="share" label="Compartir imagen" color="#FFFFFF" onPress={() => void shareAttachment(previewAttachment)} />
+            ) : null}
+            <IconButton icon="close" label="Cerrar vista previa" color="#FFFFFF" onPress={() => setPreviewAttachment(null)} />
+          </View>
+          {previewAttachment ? (
+            <Image source={{ uri: relativeToUri(previewAttachment.localUri) }} style={{ flex: 1 }} contentFit="contain" accessible accessibilityLabel={previewAttachment.name} />
+          ) : null}
+        </View>
+      </Modal>
+
+      {busyLabel ? (
+        <View style={[styles.busyOverlay, { backgroundColor: c.backdrop }]}>
+          <View style={[styles.busyCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
+            <ActivityIndicator color={c.muted} />
+            <Text style={[theme.typography.label, { color: c.text, marginTop: 10 }]}>{busyLabel}</Text>
+          </View>
+        </View>
+      ) : null}
+    </KeyboardAvoidingView>
+  );
+}
+
+function ToolButton({ label, icon, active, onPress, theme, testID, a11yLabel }: {
+  label: string;
+  icon?: IconName;
+  active?: boolean;
+  onPress: () => void;
+  theme: Theme;
+  testID?: string;
+  a11yLabel?: string;
+}) {
+  const c = theme.colors;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={a11yLabel ?? label}
+      accessibilityState={{ selected: !!active }}
+      onPress={onPress}
+      testID={testID}
+      style={({ pressed }) => [
+        styles.toolButton,
+        { backgroundColor: active ? c.accentSoft : pressed ? c.subtle : 'transparent' },
+      ]}
+    >
+      {icon ? <Icon name={icon} size={18} color={active ? c.accent : c.text} /> : null}
+      <Text style={[theme.typography.label, { color: active ? c.accent : c.text, fontSize: 13 }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 6, minHeight: 52 },
+  banner: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginBottom: 8,
+    borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10,
+  },
+  editorInner: { maxWidth: 720, width: '100%', alignSelf: 'center', paddingHorizontal: 24, paddingTop: 26, paddingBottom: 120 },
+  noteInput: { fontSize: 18, lineHeight: 28, minHeight: 240, padding: 0 },
+  attachments: { marginTop: 28 },
+  attRow: { flexDirection: 'row', alignItems: 'center', gap: 2, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 64 },
+  attMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingRight: 4, borderRadius: 8, minHeight: 56 },
+  thumbBox: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  previewFooter: { paddingHorizontal: 24, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, alignItems: 'center' },
+  formatBar: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2, gap: 8 },
+  formatChip: { minHeight: 44, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 6, paddingBottom: 2, gap: 4 },
+  toolButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8 },
+  imageBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)' },
+  imageHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 4 },
+  busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
+  busyCard: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 20, alignItems: 'center', minWidth: 200 },
+});

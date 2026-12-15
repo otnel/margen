@@ -1,0 +1,1015 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { File } from 'expo-file-system';
+import * as DocumentPicker from 'expo-document-picker';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '@/design/theme';
+import { nodeMetrics } from '@/design/tokens';
+import { Button, IconButton, RowAction } from '@/components/buttons';
+import { Icon } from '@/components/Icon';
+import { Sheet } from '@/components/Sheet';
+import { useToast } from '@/components/Toast';
+import { newId } from '@/domain/ids';
+import { connectionCounts, isConnected } from '@/domain/graph';
+import { deriveSummary, truncate } from '@/domain/text';
+import type { CameraState, Edge, NoteWithPlacement, Suggestion, Workspace } from '@/domain/types';
+import type { PackScope } from '@/domain/contextPack';
+import {
+  createSuggestionsForNote,
+  deleteNote,
+  getCamera,
+  getSetting,
+  listWorkspaces,
+  loadWorkspaceGraph,
+  saveCamera,
+  setSetting,
+  setSuggestionStatus,
+  updatePlacement,
+} from '@/infrastructure/db/repository';
+import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
+import { importContextPack } from '@/infrastructure/export/packService';
+import { NoteNode } from '@/features/canvas/NoteNode';
+import { EdgesLayer } from '@/features/canvas/EdgesLayer';
+import {
+  cameraCenteredOnNote,
+  clampZoom,
+  computeFitCamera,
+  edgeBounds,
+  estimateNodeHeight,
+  findFreeSpot,
+  MAX_ZOOM,
+  MIN_ZOOM,
+} from '@/features/canvas/layout';
+import { WorkspaceSheet } from '@/features/workspaces/WorkspaceSheet';
+import { SearchSheet } from '@/features/search/SearchSheet';
+import { OutlineSheet } from '@/features/outline/OutlineSheet';
+import { ExportSheet } from '@/features/export/ExportSheet';
+import { ConnectSheet } from '@/features/graph/ConnectSheet';
+import { ConnectionsSheet } from '@/features/graph/ConnectionsSheet';
+
+type SheetName = 'workspace' | 'search' | 'outline' | 'menu' | 'actions' | 'export' | 'connect' | 'connections' | null;
+
+const MOVE_STEP = 24;
+
+function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
+  return list.map((n) => {
+    let uri = n.imageUri ?? null;
+    if (uri && !/^(file|content|https?):/i.test(uri)) {
+      try {
+        uri = relativeToUri(uri);
+      } catch {
+        uri = null;
+      }
+    }
+    return { ...n, placement: { ...n.placement, height: n.placement.height > 20 ? n.placement.height : estimateNodeHeight(n) }, imageUri: uri };
+  });
+}
+
+export default function CanvasScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const c = theme.colors;
+  const { showToast } = useToast();
+
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [notes, setNotes] = useState<NoteWithPlacement[]>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [zoomLabel, setZoomLabel] = useState(100);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [movingNoteId, setMovingNoteId] = useState<string | null>(null);
+  const [suggestionFlow, setSuggestionFlow] = useState<{ sourceId: string; items: Suggestion[] } | null>(null);
+  const [suggestBusy, setSuggestBusy] = useState(false);
+
+  const [sheet, setSheet] = useState<SheetName>(null);
+  const [actionNoteId, setActionNoteId] = useState<string | null>(null);
+  const [connectionsNoteId, setConnectionsNoteId] = useState<string | null>(null);
+  const [connectState, setConnectState] = useState<{ sourceId: string; presetTargetId?: string | null } | null>(null);
+  const [exportConfig, setExportConfig] = useState<{ scope: PackScope; baseIds: string[] } | null>(null);
+
+  const workspaceIdRef = useRef<string | null>(null);
+  const notesRef = useRef<NoteWithPlacement[]>([]);
+  const edgesRef = useRef<Edge[]>([]);
+  const selectedRef = useRef<Set<string>>(new Set());
+  const selectionModeRef = useRef(false);
+  const suggestionFlowRef = useRef<{ sourceId: string; items: Suggestion[] } | null>(null);
+  const viewportRef = useRef({ width: 0, height: 0 });
+  const heightTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => { notesRef.current = notes; }, [notes]);
+  useEffect(() => { edgesRef.current = edges; }, [edges]);
+  useEffect(() => { selectedRef.current = selectedIds; }, [selectedIds]);
+  useEffect(() => { selectionModeRef.current = selectionMode; }, [selectionMode]);
+  useEffect(() => { suggestionFlowRef.current = suggestionFlow; }, [suggestionFlow]);
+
+  // Cámara: mundo -> pantalla: screen = world * z + (x, y)
+  const camX = useSharedValue(0);
+  const camY = useSharedValue(0);
+  const camZ = useSharedValue(1);
+  const panStartX = useSharedValue(0);
+  const panStartY = useSharedValue(0);
+  const pinchStart = useSharedValue({ fx: 0, fy: 0, x: 0, y: 0, z: 1 });
+  const dragId = useSharedValue('');
+  const dragX = useSharedValue(0);
+  const dragY = useSharedValue(0);
+
+  const applyCamera = useCallback((cam: CameraState, persist: boolean) => {
+    const next: CameraState = {
+      x: Number.isFinite(cam.x) ? cam.x : 0,
+      y: Number.isFinite(cam.y) ? cam.y : 0,
+      z: clampZoom(Number.isFinite(cam.z) && cam.z > 0 ? cam.z : 1),
+    };
+    camX.value = next.x;
+    camY.value = next.y;
+    camZ.value = next.z;
+    setZoomLabel(Math.round(next.z * 100));
+    const wid = workspaceIdRef.current;
+    if (persist && wid) saveCamera(wid, next).catch(() => {});
+  }, [camX, camY, camZ]);
+
+  const persistCameraFromShared = useCallback(() => {
+    const next: CameraState = { x: camX.value, y: camY.value, z: camZ.value };
+    setZoomLabel(Math.round(next.z * 100));
+    const wid = workspaceIdRef.current;
+    if (wid) saveCamera(wid, next).catch(() => {});
+  }, [camX, camY, camZ]);
+
+  const loadWorkspaces = useCallback(async () => {
+    const list = await listWorkspaces();
+    setWorkspaces(list);
+    return list;
+  }, []);
+
+  const loadWorkspace = useCallback(async (ws: Workspace) => {
+    setLoading(true);
+    setLoadError(null);
+    workspaceIdRef.current = ws.id;
+    try {
+      const [graph, cam] = await Promise.all([loadWorkspaceGraph(ws.id), getCamera(ws.id)]);
+      setWorkspace(ws);
+      setNotes(hydrateNotes(graph.notes));
+      setEdges(graph.edges);
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+      setMovingNoteId(null);
+      setSuggestionFlow(null);
+      applyCamera(cam, false);
+      await setSetting('activeWorkspaceId', ws.id);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : 'No se pudo abrir el espacio.');
+    } finally {
+      setLoading(false);
+    }
+  }, [applyCamera]);
+
+  const refreshGraph = useCallback(async () => {
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    try {
+      const graph = await loadWorkspaceGraph(wid);
+      const hydrated = hydrateNotes(graph.notes);
+      setNotes(hydrated);
+      setEdges(graph.edges);
+      setSelectedIds((prev) => {
+        const existing = new Set(hydrated.map((n) => n.id));
+        const next = new Set([...prev].filter((id) => existing.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo actualizar el lienzo.');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const list = await loadWorkspaces();
+        const saved = await getSetting('activeWorkspaceId');
+        const active = list.find((w) => w.id === saved) ?? list[0];
+        if (!alive) return;
+        if (active) await loadWorkspace(active);
+        else setLoading(false);
+      } catch (e) {
+        if (!alive) return;
+        setLoadError(e instanceof Error ? e.message : 'No se pudo abrir el almacenamiento local.');
+        setLoading(false);
+      }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      const wid = workspaceIdRef.current;
+      if (!wid) return;
+      (async () => {
+        try {
+          const graph = await loadWorkspaceGraph(wid);
+          if (!alive) return;
+          const hydrated = hydrateNotes(graph.notes);
+          setNotes(hydrated);
+          setEdges(graph.edges);
+        } catch {
+          // se reintenta en el siguiente foco
+        }
+      })();
+      return () => { alive = false; };
+    }, []),
+  );
+
+  useEffect(() => {
+    const timers = heightTimers.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
+
+  const handleLayout = useCallback((e: { nativeEvent: { layout: { width: number; height: number } } }) => {
+    const { width, height } = e.nativeEvent.layout;
+    viewportRef.current = { width, height };
+  }, []);
+
+  const worldBounds = useMemo(() => edgeBounds(notes) ?? { x: -1000, y: -1000, w: 2000, h: 2000 }, [notes]);
+  const originX = worldBounds.x;
+  const originY = worldBounds.y;
+
+  const worldStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: camX.value + originX * camZ.value },
+      { translateY: camY.value + originY * camZ.value },
+      { scale: camZ.value },
+    ],
+  }));
+
+  const openNote = useCallback((id: string) => {
+    setSuggestionFlow(null);
+    setSheet(null);
+    router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
+  }, [router]);
+
+  const openNewNoteAt = useCallback((x: number, y: number) => {
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    setSuggestionFlow(null);
+    setSheet(null);
+    const id = newId('note');
+    router.push({
+      pathname: '/nota/[id]',
+      params: { id, workspaceId: wid, nuevo: '1', x: String(x), y: String(y) },
+    });
+  }, [router]);
+
+  const createNoteCentered = useCallback(() => {
+    const vp = viewportRef.current;
+    const z = camZ.value;
+    const wx = (vp.width / 2 - camX.value) / z;
+    const wy = (vp.height / 2 - camY.value) / z;
+    const spot = findFreeSpot(notesRef.current, wx - nodeMetrics.width / 2, wy - 52);
+    openNewNoteAt(spot.x, spot.y);
+  }, [openNewNoteAt, camX, camY, camZ]);
+
+  const handleBlankTap = useCallback((worldX: number, worldY: number) => {
+    const insideNode = notesRef.current.some((n) => {
+      const r = n.placement;
+      return worldX >= r.x - 4 && worldX <= r.x + r.width + 4 && worldY >= r.y - 4 && worldY <= r.y + r.height + 4;
+    });
+    if (insideNode) return;
+    if (selectionModeRef.current) {
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      return;
+    }
+    if (selectedRef.current.size > 0) {
+      setSelectedIds(new Set());
+      return;
+    }
+    if (suggestionFlowRef.current) {
+      setSuggestionFlow(null);
+      return;
+    }
+    const spot = findFreeSpot(notesRef.current, worldX - nodeMetrics.width / 2, worldY - 44);
+    openNewNoteAt(spot.x, spot.y);
+  }, [openNewNoteAt]);
+
+  const canvasGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .maxPointers(1)
+      .minDistance(8)
+      .onStart(() => {
+        'worklet';
+        panStartX.value = camX.value;
+        panStartY.value = camY.value;
+      })
+      .onUpdate((e) => {
+        'worklet';
+        camX.value = panStartX.value + e.translationX;
+        camY.value = panStartY.value + e.translationY;
+      })
+      .onEnd(() => {
+        'worklet';
+        runOnJS(persistCameraFromShared)();
+      });
+    const pinch = Gesture.Pinch()
+      .onStart((e) => {
+        'worklet';
+        pinchStart.value = { fx: e.focalX, fy: e.focalY, x: camX.value, y: camY.value, z: camZ.value };
+      })
+      .onUpdate((e) => {
+        'worklet';
+        const s = pinchStart.value;
+        const nextZ = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, s.z * e.scale));
+        const k = nextZ / s.z;
+        camZ.value = nextZ;
+        camX.value = e.focalX - (s.fx - s.x) * k;
+        camY.value = e.focalY - (s.fy - s.y) * k;
+      })
+      .onEnd(() => {
+        'worklet';
+        runOnJS(persistCameraFromShared)();
+      });
+    const tap = Gesture.Tap()
+      .maxDuration(280)
+      .maxDistance(10)
+      .onEnd((e, success) => {
+        'worklet';
+        if (!success) return;
+        const z = camZ.value;
+        const wx = (e.x - camX.value) / z;
+        const wy = (e.y - camY.value) / z;
+        runOnJS(handleBlankTap)(wx, wy);
+      });
+    return Gesture.Race(tap, Gesture.Simultaneous(pan, pinch));
+  }, [handleBlankTap, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart]);
+
+  const zoomBy = useCallback((factor: number) => {
+    const vp = viewportRef.current;
+    const cx = vp.width / 2;
+    const cy = vp.height / 2;
+    const z0 = camZ.value;
+    const z = clampZoom(z0 * factor);
+    const k = z / z0;
+    applyCamera({ z, x: cx - (cx - camX.value) * k, y: cy - (cy - camY.value) * k }, true);
+  }, [applyCamera, camX, camY, camZ]);
+
+  const fitView = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp.width || !vp.height) return;
+    const cam = computeFitCamera(notesRef.current, {
+      width: vp.width,
+      height: vp.height,
+      top: insets.top + 64,
+      bottom: insets.bottom + 100,
+      side: 28,
+    });
+    applyCamera(cam, true);
+  }, [applyCamera, insets.top, insets.bottom]);
+
+  const centerOnNote = useCallback((note: Pick<NoteWithPlacement, 'placement'>) => {
+    const vp = viewportRef.current;
+    const cam = cameraCenteredOnNote(note, {
+      width: vp.width,
+      height: vp.height,
+      top: insets.top + 64,
+      bottom: insets.bottom + 100,
+    }, camZ.value);
+    applyCamera(cam, true);
+  }, [applyCamera, insets.top, insets.bottom, camZ]);
+
+  const handleDragEnd = useCallback((id: string, x: number, y: number) => {
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    const nx = Math.round(x * 10) / 10;
+    const ny = Math.round(y * 10) / 10;
+    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n)));
+    updatePlacement(id, wid, { x: nx, y: ny }).catch((e) => showToast(e instanceof Error ? e.message : 'No se pudo guardar la posición.'));
+  }, [showToast]);
+
+  const handleNodeHeight = useCallback((id: string, height: number) => {
+    const rounded = Math.round(height);
+    const target = notesRef.current.find((n) => n.id === id);
+    if (!target || Math.abs(target.placement.height - rounded) < 2.5) return;
+    const updated = notesRef.current.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, height: rounded } } : n));
+    notesRef.current = updated;
+    setNotes(updated);
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    const existing = heightTimers.current.get(id);
+    if (existing) clearTimeout(existing);
+    heightTimers.current.set(id, setTimeout(() => {
+      const latest = notesRef.current.find((n) => n.id === id);
+      if (latest) updatePlacement(id, wid, { height: latest.placement.height }).catch(() => {});
+    }, 700));
+  }, []);
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const exitSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  }, []);
+
+  const startMoving = useCallback((id: string) => {
+    setSheet(null);
+    setSuggestionFlow(null);
+    setMovingNoteId(id);
+  }, []);
+
+  const moveNoteBy = useCallback((dx: number, dy: number) => {
+    const wid = workspaceIdRef.current;
+    const note = notesRef.current.find((n) => n.id === movingNoteId);
+    if (!wid || !note) return;
+    const nx = note.placement.x + dx;
+    const ny = note.placement.y + dy;
+    setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n)));
+    updatePlacement(note.id, wid, { x: nx, y: ny }).catch((e) => showToast(e instanceof Error ? e.message : 'No se pudo guardar la posición.'));
+  }, [movingNoteId, showToast]);
+
+  const confirmDeleteNote = useCallback((noteId: string) => {
+    const target = notesRef.current.find((n) => n.id === noteId);
+    const title = target ? truncate(deriveSummary(target.body).title, 60) : 'esta nota';
+    Alert.alert('Eliminar nota', `¿Eliminar "${title}"? Se quitarán sus conexiones y adjuntos. Esta acción no se puede deshacer.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Eliminar',
+        style: 'destructive',
+        onPress: async () => {
+          const wid = workspaceIdRef.current;
+          if (!wid) return;
+          try {
+            const { localUris } = await deleteNote(noteId, wid);
+            deleteRelativeFiles(localUris);
+            setSheet(null);
+            setActionNoteId(null);
+            setMovingNoteId((cur) => (cur === noteId ? null : cur));
+            setSelectedIds((prev) => { const next = new Set(prev); next.delete(noteId); return next; });
+            setSuggestionFlow((prev) => (prev && prev.sourceId === noteId ? null : prev));
+            await refreshGraph();
+            showToast('Nota eliminada.');
+          } catch (e) {
+            Alert.alert('No se pudo eliminar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+          }
+        },
+      },
+    ]);
+  }, [refreshGraph, showToast]);
+
+  const runSuggestions = useCallback(async (sourceId: string) => {
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    const source = notesRef.current.find((n) => n.id === sourceId);
+    if (!source) return;
+    if (!source.body.trim()) {
+      showToast('Escribe algo primero en la nota.');
+      return;
+    }
+    setSheet(null);
+    setMovingNoteId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setSuggestBusy(true);
+    try {
+      const items = await createSuggestionsForNote(wid, sourceId, 5);
+      if (!items.length) {
+        showToast('No hay coincidencias suficientes por ahora.');
+        return;
+      }
+      setSuggestionFlow({ sourceId, items });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudieron generar sugerencias.');
+    } finally {
+      setSuggestBusy(false);
+    }
+  }, [showToast]);
+
+  const handleSuggestionDecision = useCallback(async (accept: boolean) => {
+    const flow = suggestionFlowRef.current;
+    if (!flow) return;
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    const edgesNow = edgesRef.current;
+    const valid = flow.items.filter((s) => notesRef.current.some((n) => n.id === s.targetId) && !isConnected(edgesNow, flow.sourceId, s.targetId));
+    const current = valid[0];
+    if (!current) {
+      setSuggestionFlow(null);
+      return;
+    }
+    setSuggestBusy(true);
+    try {
+      const result = await setSuggestionStatus(current.id, wid, accept ? 'accepted' : 'rejected');
+      if (result.edge) {
+        setEdges((prev) => (prev.some((e) => e.id === result.edge!.id) ? prev : [...prev, result.edge!]));
+        showToast('Conexión guardada.');
+      } else {
+        showToast('Sugerencia descartada.');
+      }
+      setSuggestionFlow((prev) => {
+        if (!prev) return null;
+        const items = prev.items.filter((s) => s.id !== current.id);
+        return items.length ? { ...prev, items } : null;
+      });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo actualizar la sugerencia.');
+      setSuggestionFlow((prev) => {
+        if (!prev) return null;
+        const items = prev.items.filter((s) => s.id !== current.id);
+        return items.length ? { ...prev, items } : null;
+      });
+    } finally {
+      setSuggestBusy(false);
+    }
+  }, [showToast]);
+
+  const handleImport = useCallback(async () => {
+    setSheet(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/zip', 'application/x-zip-compressed', '*/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      setBusyLabel('Restaurando paquete…');
+      const file = new File(asset.uri);
+      const bytes = new Uint8Array(await file.bytes());
+      const imported = await importContextPack(bytes);
+      await loadWorkspaces();
+      const ws: Workspace = {
+        id: imported.workspace.id,
+        name: imported.workspace.name,
+        createdAt: imported.workspace.createdAt,
+        updatedAt: imported.workspace.updatedAt,
+      };
+      await loadWorkspace(ws);
+      showToast(`Espacio restaurado: ${imported.notes} ${imported.notes === 1 ? 'nota' : 'notas'}.`);
+    } catch (e) {
+      Alert.alert('No se pudo restaurar el paquete', e instanceof Error ? e.message : 'El archivo no es un Context Pack válido de Margen.');
+    } finally {
+      setBusyLabel(null);
+    }
+  }, [loadWorkspaces, loadWorkspace, showToast]);
+
+  // Derivados de UI
+  const counts = useMemo(() => connectionCounts(edges), [edges]);
+  const actionNote = actionNoteId ? notes.find((n) => n.id === actionNoteId) ?? null : null;
+  const movingNote = movingNoteId ? notes.find((n) => n.id === movingNoteId) ?? null : null;
+  const suggestionView = useMemo(() => {
+    if (!suggestionFlow) return null;
+    if (!notes.some((n) => n.id === suggestionFlow.sourceId)) return null;
+    const valid = suggestionFlow.items.filter(
+      (s) => notes.some((n) => n.id === s.targetId) && !isConnected(edges, suggestionFlow.sourceId, s.targetId),
+    );
+    if (!valid.length) return null;
+    const current = valid[0];
+    const target = notes.find((n) => n.id === current.targetId)!;
+    return {
+      sourceId: suggestionFlow.sourceId,
+      targetId: target.id,
+      current,
+      total: valid.length,
+      targetTitle: truncate(deriveSummary(target.body).title, 80),
+    };
+  }, [suggestionFlow, notes, edges]);
+
+  const suggestionLine = suggestionView ? { sourceId: suggestionView.sourceId, targetId: suggestionView.targetId } : null;
+
+  const retry = useCallback(async () => {
+    if (workspace) {
+      await loadWorkspace(workspace);
+    } else {
+      try {
+        const list = await loadWorkspaces();
+        if (list[0]) await loadWorkspace(list[0]);
+      } catch (e) {
+        setLoadError(e instanceof Error ? e.message : 'No se pudo abrir el espacio.');
+      }
+    }
+  }, [workspace, loadWorkspace, loadWorkspaces]);
+
+  return (
+    <View style={[styles.root, { backgroundColor: c.canvas }]}>
+      <View style={[styles.viewport, { backgroundColor: c.canvas }]} onLayout={handleLayout}>
+        <GestureDetector gesture={canvasGesture}>
+          <View style={StyleSheet.absoluteFill} accessible={false} />
+        </GestureDetector>
+        <Animated.View
+          pointerEvents="box-none"
+          style={[styles.world, { width: worldBounds.w, height: worldBounds.h }, worldStyle]}
+        >
+          <EdgesLayer
+            notes={notes}
+            edges={edges}
+            suggestion={suggestionLine}
+            origin={{ x: originX, y: originY }}
+            dragId={dragId}
+            dragX={dragX}
+            dragY={dragY}
+            theme={theme}
+          />
+          {notes.map((note) => (
+            <NoteNode
+              key={note.id}
+              note={note}
+              originX={originX}
+              originY={originY}
+              selected={selectedIds.has(note.id)}
+              selectionMode={selectionMode}
+              connections={counts.get(note.id) ?? 0}
+              theme={theme}
+              camZ={camZ}
+              dragId={dragId}
+              dragX={dragX}
+              dragY={dragY}
+              onOpen={openNote}
+              onLongPress={(id) => { setActionNoteId(id); setSheet('actions'); }}
+              onToggleSelect={toggleSelect}
+              onDragEnd={handleDragEnd}
+              onHeight={handleNodeHeight}
+            />
+          ))}
+        </Animated.View>
+
+        {!loading && !loadError && notes.length === 0 ? (
+          <View style={styles.hintWrap} pointerEvents="box-none">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Toca para escribir. Crear nueva nota"
+              onPress={createNoteCentered}
+              style={({ pressed }) => [styles.hintButton, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+            >
+              <Text style={[theme.typography.noteBody, { color: c.muted, fontSize: 16 }]}>Toca para escribir</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {loading ? (
+          <View style={styles.centerOverlay} pointerEvents="none">
+            <ActivityIndicator color={c.muted} />
+          </View>
+        ) : null}
+
+        {loadError ? (
+          <View style={[styles.centerOverlay, { backgroundColor: c.canvas, padding: 24 }]}>
+            <Text style={[theme.typography.noteHeading, { color: c.text, textAlign: 'center', marginBottom: 8, fontSize: 21 }]}>No se pudo abrir el espacio</Text>
+            <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: 16 }]}>{loadError}</Text>
+            <Button label="Reintentar" variant="primary" onPress={() => void retry()} />
+          </View>
+        ) : null}
+      </View>
+
+      {/* Barra superior discreta: espacio, búsqueda y acciones del lienzo */}
+      <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Espacio activo: ${workspace?.name ?? 'Personal'}. Cambiar espacio`}
+          onPress={() => setSheet('workspace')}
+          style={({ pressed }) => [styles.workspaceButton, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+        >
+          <Text style={[theme.typography.label, { color: c.text, fontWeight: '600', maxWidth: 190 }]} numberOfLines={1}>
+            {workspace?.name ?? ''}
+          </Text>
+          <Icon name="chevron-down" size={16} color={c.muted} />
+        </Pressable>
+        <View style={{ flex: 1 }} />
+        <IconButton icon="search" label="Buscar notas" onPress={() => setSheet('search')} color={c.text} testID="open-search" />
+        <IconButton icon="more" label="Acciones del lienzo" onPress={() => setSheet('menu')} color={c.text} testID="open-canvas-menu" />
+      </View>
+
+      {/* Controles inferiores: nueva nota y zoom */}
+      {!loading && !loadError && !selectionMode && !movingNoteId ? (
+        <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
+          <IconButton
+            icon="plus"
+            label="Nueva nota"
+            onPress={createNoteCentered}
+            variant="outlined"
+            size={48}
+            iconSize={24}
+            testID="new-note"
+            style={{ backgroundColor: c.surface }}
+          />
+          <View style={[styles.zoomGroup, { backgroundColor: c.surface, borderColor: c.divider }]}>
+            <IconButton icon="minus" label="Alejar" onPress={() => zoomBy(0.8)} size={40} iconSize={18} color={c.text} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Zoom ${zoomLabel} por ciento. Ajustar vista para ver todas las notas`}
+              onPress={fitView}
+              style={styles.zoomLabelButton}
+            >
+              <Text style={[theme.typography.metadata, { color: c.text, fontWeight: '600' }]}>{zoomLabel}%</Text>
+            </Pressable>
+            <IconButton icon="plus" label="Acercar" onPress={() => zoomBy(1.25)} size={40} iconSize={18} color={c.text} />
+          </View>
+        </View>
+      ) : null}
+
+      {/* Panel de sugerencia de IA */}
+      {suggestionView && !selectionMode && !movingNoteId && !loading ? (
+        <View style={[styles.suggestionWrap, { bottom: Math.max(insets.bottom, 12) + 78 }]} pointerEvents="box-none">
+          <View style={[styles.suggestionCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
+            <View style={styles.suggestionHead}>
+              <Icon name="sparkle" size={16} color={c.accent} />
+              <Text style={[theme.typography.caption, { color: c.accent, fontWeight: '700', flex: 1 }]}>
+                Sugerencia de IA · {suggestionView.total === 1 ? '1 de 1' : `1 de ${suggestionView.total}`}
+              </Text>
+              <IconButton icon="close" label="Ignorar sugerencias" onPress={() => setSuggestionFlow(null)} size={36} iconSize={18} disabled={suggestBusy} />
+            </View>
+            <Text style={[theme.typography.label, { color: c.text, fontSize: 15 }]} numberOfLines={2}>{suggestionView.targetTitle}</Text>
+            <Text style={[theme.typography.metadata, { color: c.muted }]}>{suggestionView.current.reason} Motor local por palabras clave; revisa antes de aceptar.</Text>
+            <View style={styles.suggestionActions}>
+              <Button label="Rechazar" onPress={() => void handleSuggestionDecision(false)} disabled={suggestBusy} style={{ flex: 1 }} />
+              <Button label="Aceptar" icon="check" variant="primary" onPress={() => void handleSuggestionDecision(true)} disabled={suggestBusy} loading={suggestBusy} style={{ flex: 1 }} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Modo mover sin arrastre */}
+      {movingNote && !selectionMode ? (
+        <View style={[styles.padWrap, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
+          <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.divider }]}>
+            <View style={styles.padHead}>
+              <View style={{ flex: 1 }}>
+                <Text style={[theme.typography.label, { color: c.text }]}>Mover nota</Text>
+                <Text style={[theme.typography.metadata, { color: c.muted }]} numberOfLines={1}>
+                  {truncate(deriveSummary(movingNote.body).title, 34)} · X {Math.round(movingNote.placement.x)} · Y {Math.round(movingNote.placement.y)}
+                </Text>
+              </View>
+              <Button label="Listo" variant="primary" onPress={() => setMovingNoteId(null)} />
+            </View>
+            <View style={styles.dpadRow}>
+              <IconButton icon="arrow-left" label="Mover a la izquierda" variant="outlined" onPress={() => moveNoteBy(-MOVE_STEP, 0)} />
+              <IconButton icon="arrow-up" label="Mover hacia arriba" variant="outlined" onPress={() => moveNoteBy(0, -MOVE_STEP)} />
+              <IconButton icon="arrow-down" label="Mover hacia abajo" variant="outlined" onPress={() => moveNoteBy(0, MOVE_STEP)} />
+              <IconButton icon="arrow-right" label="Mover a la derecha" variant="outlined" onPress={() => moveNoteBy(MOVE_STEP, 0)} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Barra de selección múltiple */}
+      {selectionMode && !movingNote ? (
+        <View style={[styles.padWrap, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
+          <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.divider }]}>
+            <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
+              {selectedIds.size === 0 ? 'Toca notas para seleccionarlas' : `${selectedIds.size} ${selectedIds.size === 1 ? 'seleccionada' : 'seleccionadas'}`}
+            </Text>
+            <View style={styles.selectionActions}>
+              {selectedIds.size === 1 ? (
+                <Button label="Mover" icon="move" onPress={() => startMoving([...selectedIds][0])} />
+              ) : null}
+              {selectedIds.size === 2 ? (
+                <Button
+                  label="Conectar"
+                  icon="link"
+                  onPress={() => {
+                    const ids = [...selectedIds];
+                    setConnectState({ sourceId: ids[0], presetTargetId: ids[1] });
+                    setSheet('connect');
+                  }}
+                />
+              ) : null}
+              <Button
+                label="Exportar"
+                icon="share"
+                disabled={selectedIds.size === 0}
+                onPress={() => {
+                  setExportConfig({ scope: 'selection', baseIds: [...selectedIds] });
+                  setSheet('export');
+                }}
+              />
+              <Button label="Listo" variant="primary" onPress={exitSelection} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Indicador de trabajo en curso */}
+      {busyLabel ? (
+        <View style={[styles.busyOverlay, { backgroundColor: c.backdrop }]}>
+          <View style={[styles.busyCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
+            <ActivityIndicator color={c.muted} />
+            <Text style={[theme.typography.label, { color: c.text, marginTop: 10 }]}>{busyLabel}</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Hojas modales */}
+      <WorkspaceSheet
+        visible={sheet === 'workspace'}
+        onClose={() => setSheet(null)}
+        workspaces={workspaces}
+        activeId={workspace?.id ?? ''}
+        onRefresh={async () => { await loadWorkspaces(); }}
+        onSwitch={async (id) => {
+          const list = await listWorkspaces();
+          setWorkspaces(list);
+          const ws = list.find((w) => w.id === id);
+          if (ws) await loadWorkspace(ws);
+        }}
+      />
+
+      <SearchSheet
+        visible={sheet === 'search'}
+        onClose={() => setSheet(null)}
+        workspaceId={workspace?.id ?? ''}
+        onPick={(note) => {
+          setSheet(null);
+          centerOnNote(note);
+          openNote(note.id);
+        }}
+      />
+
+      <OutlineSheet
+        visible={sheet === 'outline'}
+        onClose={() => setSheet(null)}
+        workspaceId={workspace?.id ?? ''}
+        notes={notes}
+        edges={edges}
+        selected={selectedIds}
+        onToggleSelect={(id) => {
+          setSelectionMode(true);
+          setSuggestionFlow(null);
+          toggleSelect(id);
+        }}
+        onOpen={(note) => {
+          setSheet(null);
+          centerOnNote(note);
+          openNote(note.id);
+        }}
+        onChanged={refreshGraph}
+      />
+
+      <Sheet visible={sheet === 'menu'} title="Acciones del lienzo" onClose={() => setSheet(null)} testID="canvas-menu-sheet">
+        <View>
+          <RowAction icon="plus" label="Nueva nota" onPress={() => { setSheet(null); createNoteCentered(); }} />
+          <RowAction icon="search" label="Buscar" description="Buscar por texto en este espacio" onPress={() => setSheet('search')} />
+          <RowAction icon="list" label="Lista de notas" description="Ver notas y conexiones como lista accesible" onPress={() => setSheet('outline')} />
+          <RowAction
+            icon="check-square"
+            label="Seleccionar notas"
+            description="Elige varias notas para conectar o exportar"
+            onPress={() => { setSelectionMode(true); setSelectedIds(new Set()); setSuggestionFlow(null); setSheet(null); }}
+          />
+          <RowAction
+            icon="share"
+            label="Exportar contexto…"
+            description="Revisa y comparte notas, adjuntos y relaciones"
+            onPress={() => { setExportConfig({ scope: 'workspace', baseIds: [] }); setSheet('export'); }}
+          />
+          <RowAction
+            icon="import"
+            label="Importar / restaurar paquete…"
+            description="Restaura un Context Pack como espacio nuevo"
+            onPress={() => void handleImport()}
+          />
+          <RowAction icon="fit" label="Ver todas las notas" description="Ajusta el zoom para encuadrar el espacio" onPress={() => { setSheet(null); fitView(); }} />
+        </View>
+      </Sheet>
+
+      <Sheet visible={sheet === 'actions' && !!actionNote} title="Nota" onClose={() => setSheet(null)} testID="note-actions-sheet">
+        {actionNote ? (
+          <View>
+            <Text style={[theme.typography.label, { color: c.text, fontSize: 16, marginBottom: 4 }]} numberOfLines={2}>
+              {truncate(deriveSummary(actionNote.body).title, 90)}
+            </Text>
+            <Text style={[theme.typography.metadata, { color: c.muted, marginBottom: 8 }]}>
+              {counts.get(actionNote.id) ?? 0} {(counts.get(actionNote.id) ?? 0) === 1 ? 'conexión' : 'conexiones'}
+              {actionNote.attachmentCount ? ` · ${actionNote.attachmentCount} ${actionNote.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}` : ''}
+            </Text>
+            <RowAction icon="doc" label="Abrir nota" onPress={() => { const id = actionNote.id; setSheet(null); openNote(id); }} />
+            <RowAction
+              icon="link"
+              label="Conectar…"
+              description="Elige tipo de relación y nota destino"
+              onPress={() => { setConnectState({ sourceId: actionNote.id }); setSheet('connect'); }}
+            />
+            <RowAction
+              icon="list"
+              label="Conexiones"
+              description="Ver o quitar conexiones de esta nota"
+              onPress={() => { setConnectionsNoteId(actionNote.id); setSheet('connections'); }}
+            />
+            <RowAction
+              icon="sparkle"
+              label="Sugerir conexiones"
+              description="Propuestas locales con notas de este espacio"
+              disabled={suggestBusy}
+              onPress={() => void runSuggestions(actionNote.id)}
+            />
+            <RowAction icon="move" label="Mover" description="Ajustar posición con flechas, sin arrastrar" onPress={() => startMoving(actionNote.id)} />
+            <RowAction
+              icon="check-square"
+              label="Seleccionar"
+              description="Entrar en modo de selección múltiple"
+              onPress={() => { setSelectionMode(true); setSelectedIds(new Set([actionNote.id])); setSuggestionFlow(null); setSheet(null); }}
+            />
+            <RowAction
+              icon="share"
+              label="Exportar nota y vecinas"
+              description="Revisar y compartir esta nota con sus conexiones directas"
+              onPress={() => { setExportConfig({ scope: 'neighbors', baseIds: [actionNote.id] }); setSheet('export'); }}
+            />
+            <RowAction icon="trash" label="Eliminar nota" description="Quita también sus conexiones y adjuntos" destructive onPress={() => confirmDeleteNote(actionNote.id)} />
+          </View>
+        ) : null}
+      </Sheet>
+
+      <ConnectSheet
+        visible={sheet === 'connect' && !!connectState}
+        onClose={() => setSheet(null)}
+        workspaceId={workspace?.id ?? ''}
+        sourceId={connectState?.sourceId ?? ''}
+        presetTargetId={connectState?.presetTargetId ?? null}
+        notes={notes}
+        edges={edges}
+        onConnected={(edge) => {
+          setEdges((prev) => (prev.some((e) => e.id === edge.id) ? prev : [...prev, edge]));
+          showToast('Conexión guardada.');
+        }}
+      />
+
+      <ConnectionsSheet
+        visible={sheet === 'connections' && !!connectionsNoteId}
+        onClose={() => setSheet(null)}
+        workspaceId={workspace?.id ?? ''}
+        noteId={connectionsNoteId ?? ''}
+        notes={notes}
+        edges={edges}
+        onChanged={refreshGraph}
+        onAdd={() => {
+          if (!connectionsNoteId) return;
+          setConnectState({ sourceId: connectionsNoteId });
+          setSheet('connect');
+        }}
+      />
+
+      {workspace && exportConfig ? (
+        <ExportSheet
+          visible={sheet === 'export'}
+          onClose={() => setSheet(null)}
+          workspace={workspace}
+          notes={notes}
+          edges={edges}
+          initialScope={exportConfig.scope}
+          initialBaseIds={exportConfig.baseIds}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  viewport: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden' },
+  world: { position: 'absolute', left: 0, top: 0, transformOrigin: 'top left', overflow: 'visible' },
+  hintWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  hintButton: { minHeight: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  centerOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  topBar: {
+    position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center',
+    paddingLeft: 12, paddingRight: 8, gap: 2,
+  },
+  workspaceButton: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 10,
+  },
+  bottomBar: {
+    position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'flex-end',
+    justifyContent: 'space-between', paddingHorizontal: 20, pointerEvents: 'box-none',
+  },
+  zoomGroup: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 24, paddingHorizontal: 2 },
+  zoomLabelButton: { minWidth: 52, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
+  suggestionWrap: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 20, alignItems: 'center' },
+  suggestionCard: {
+    width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6,
+  },
+  suggestionHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  suggestionActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  padWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, alignItems: 'center' },
+  padCard: { width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 10 },
+  padHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dpadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  selectionActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
+  busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
+  busyCard: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 20, alignItems: 'center', minWidth: 200 },
+});
