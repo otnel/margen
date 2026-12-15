@@ -77,6 +77,7 @@ export default function NoteEditorScreen() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const [forcedSelection, setForcedSelection] = useState<TextSelection | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -607,7 +608,7 @@ export default function NoteEditorScreen() {
     ]);
   }, [noteId, router]);
 
-  const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'No se guardó' : '';
+  const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'No se guardó' : '';
   const savedColor = saveState === 'error' ? c.danger : c.muted;
   const isNewDraft = isNewParam || !existingNote;
 
@@ -643,9 +644,11 @@ export default function NoteEditorScreen() {
         <View style={styles.header}>
           <IconButton icon="chevron-down" label="Volver al lienzo" variant="filled" onPress={() => void handleBack()} testID="editor-back" />
           <View style={{ flex: 1 }} />
-          <Text style={[theme.typography.metadata, { color: savedColor, marginRight: 4 }]} accessibilityLiveRegion="polite">
-            {savedLabel}
-          </Text>
+          {savedLabel ? (
+            <Text style={[theme.typography.metadata, { color: savedColor, marginRight: 4 }]} accessibilityLiveRegion="polite">
+              {savedLabel}
+            </Text>
+          ) : null}
           <IconButton icon="more" label="Acciones de nota" onPress={() => setSheet('menu')} testID="editor-menu" />
         </View>
 
@@ -683,6 +686,8 @@ export default function NoteEditorScreen() {
               multiline
               value={body}
               onChangeText={handleChangeText}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => { setInputFocused(false); setFormatOpen(false); }}
               onSelectionChange={(e) => {
                 selRef.current = e.nativeEvent.selection;
                 if (forcedPendingRef.current) {
@@ -691,7 +696,7 @@ export default function NoteEditorScreen() {
                 }
               }}
               selection={forcedSelection ?? undefined}
-              placeholder="Escribe lo que estás pensando…"
+              placeholder="Escribe…"
               placeholderTextColor={c.muted}
               style={[theme.typography.noteBody, styles.noteInput, { color: c.text }]}
               autoFocus={isNewDraft}
@@ -754,7 +759,7 @@ export default function NoteEditorScreen() {
           <View style={[styles.previewFooter, { paddingBottom: Math.max(insets.bottom, 12) + 8, borderTopColor: c.divider }]}>
             <Button label="Volver a edición" icon="edit" variant="primary" onPress={() => setPreviewMode(false)} />
           </View>
-        ) : (
+        ) : (inputFocused || formatOpen) ? (
           <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: Math.max(insets.bottom, 8) }}>
             {formatOpen ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formatBar} keyboardShouldPersistTaps="always">
@@ -784,7 +789,7 @@ export default function NoteEditorScreen() {
               <ToolButton label="Conectar" icon="link" onPress={() => void openConnect()} theme={theme} testID="connect-button" />
             </ScrollView>
           </View>
-        )}
+        ) : null}
       </View>
 
       {/* Menú de nota */}
@@ -796,6 +801,14 @@ export default function NoteEditorScreen() {
             description={previewMode ? 'Seguir escribiendo en Markdown' : 'Leer la nota con formato renderizado'}
             onPress={() => { setPreviewMode((v) => !v); setSheet(null); }}
           />
+          {!previewMode ? (
+            <>
+              <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={() => { setSheet(null); setFormatOpen(true); }} />
+              <RowAction icon="paperclip" label="Adjuntar" onPress={() => setSheet('attach')} />
+              <RowAction icon="sketch" label="Dibujar" onPress={() => void openNewSketch()} />
+              <RowAction icon="link" label="Conectar" onPress={() => void openConnect()} />
+            </>
+          ) : null}
           <RowAction icon="undo" label="Deshacer" description="Revierte el último cambio de texto" disabled={!canUndo} onPress={() => { performUndo(); setSheet(null); }} />
           <RowAction icon="redo" label="Rehacer" description="Reaplica el último cambio deshecho" disabled={!canRedo} onPress={() => { performRedo(); setSheet(null); }} />
           <RowAction icon="trash" label="Eliminar nota" description="Quita también sus conexiones y adjuntos" destructive onPress={handleDeleteFromEditor} />
@@ -888,7 +901,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10,
   },
   editorInner: { maxWidth: 720, width: '100%', alignSelf: 'center', paddingHorizontal: 24, paddingTop: 26, paddingBottom: 120 },
-  noteInput: { fontSize: 18, lineHeight: 28, minHeight: 240, padding: 0 },
+  noteInput: { minHeight: 240, padding: 0 },
   attachments: { marginTop: 28 },
   attRow: { flexDirection: 'row', alignItems: 'center', gap: 2, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 64 },
   attMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingRight: 4, borderRadius: 8, minHeight: 56 },
