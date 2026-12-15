@@ -1,6 +1,7 @@
 import { getDb, isFtsAvailable } from './database';
 import { deriveSummary, normalizeText } from '@/domain/text';
-import { findMediaRanges, stripMediaTokens } from '@/domain/mediaTokens';
+import { findMediaRanges, referencedAttachmentIds, stripMediaTokens } from '@/domain/mediaTokens';
+import { nextAttachmentDocumentState } from '@/domain/documentHistory';
 import { newId } from '@/domain/ids';
 import { createEdge, type CreateEdgeInput } from '@/domain/graph';
 import {
@@ -101,6 +102,7 @@ interface AttachmentRow {
   size: number;
   sha256: string;
   local_uri: string;
+  document_state: NonNullable<Attachment['documentState']>;
   alt_text: string;
   created_at: string;
 }
@@ -205,6 +207,7 @@ function mapAttachment(row: AttachmentRow): Attachment {
     size: row.size,
     sha256: row.sha256,
     localUri: row.local_uri,
+    documentState: row.document_state,
     altText: row.alt_text,
     createdAt: row.created_at,
   };
@@ -329,11 +332,11 @@ export async function saveCamera(workspaceId: string, camera: CameraState): Prom
 const GRAPH_NOTE_SELECT = `
   SELECT n.id, n.workspace_id, n.body_format, n.body, n.preview, n.revision, n.created_at, n.updated_at, n.deleted_at,
          p.x, p.y, p.width, p.height,
-         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id) AS attachment_count,
-         (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count,
-         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
-         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
+         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached') AS attachment_count,
+         (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
+         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch') AS sketch_count,
+         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
+         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
   FROM notes n
   JOIN placements p ON p.note_id = n.id
 `;
@@ -388,6 +391,8 @@ export async function noteExists(noteId: string): Promise<boolean> {
 }
 
 export interface SaveNoteInput {
+  /** Files seen by this editor even if the user undid an insertion before the save worker ran. */
+  managedMediaIds?: readonly string[];
   id: string;
   workspaceId: string;
   body: string;
@@ -457,6 +462,17 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
         createdAt: now,
         updatedAt: now,
       };
+    }
+
+    // Text and attachment visibility are committed together. Retained bytes are not deleted by undo.
+    const currentRefs = referencedAttachmentIds(input.body);
+    const previousRefs = referencedAttachmentIds(existing?.body ?? '');
+    const managed = new Set(input.managedMediaIds ?? []);
+    const media = await txn.getAllAsync<{ id:string; document_state:NonNullable<Attachment['documentState']> }>(
+      'SELECT id, document_state FROM attachments WHERE note_id = ? AND workspace_id = ?', [input.id,input.workspaceId]);
+    for (const item of media) {
+      const state = nextAttachmentDocumentState(item.document_state, currentRefs.has(item.id), previousRefs.has(item.id) || managed.has(item.id));
+      if (state !== item.document_state) await txn.runAsync('UPDATE attachments SET document_state = ? WHERE id = ? AND note_id = ? AND workspace_id = ?', [state,item.id,input.id,input.workspaceId]);
     }
 
     const placement = await txn.getFirstAsync<{ note_id: string }>('SELECT note_id FROM placements WHERE note_id = ?', [input.id]);
@@ -561,11 +577,11 @@ export async function searchNotes(workspaceId: string, query: string, limit = 20
       const rows = await db.getAllAsync<GraphNoteRow>(
         `SELECT n.id, n.workspace_id, n.body_format, n.body, n.preview, n.revision, n.created_at, n.updated_at, n.deleted_at,
                 p.x, p.y, p.width, p.height,
-                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id) AS attachment_count,
-                (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count,
-         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
-         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
+                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached') AS attachment_count,
+                (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
+                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch') AS sketch_count,
+         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
+         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
          FROM notes_fts
          JOIN notes n ON n.id = notes_fts.note_id
          JOIN placements p ON p.note_id = n.id
@@ -906,6 +922,8 @@ export async function deleteAttachment(attachmentId: string, workspaceId: string
       if (row.note_id !== document.noteId) throw new Error('El medio no pertenece a esta nota.');
       const note = await txn.getFirstAsync<NoteRow>('SELECT * FROM notes WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL', [document.noteId, workspaceId]);
       if (!note || note.body !== document.expectedBody) throw new Error('La nota cambió. Vuelve a intentar quitar el medio.');
+      // Physical deletion must never remove a currently referenced object.
+      if (referencedAttachmentIds(note.body).has(attachmentId)) throw new Error('Retira el medio del documento antes de eliminarlo definitivamente.');
       // Do not normalize unrelated whitespace or fenced content during removal.
       let next = note.body;
       const ranges = findMediaRanges(next).filter(token => token.attachmentId === attachmentId);
@@ -932,7 +950,7 @@ export async function deleteAttachment(attachmentId: string, workspaceId: string
 }
 
 export async function listAllAttachmentsForWorkspace(workspaceId: string): Promise<Attachment[]> {
-  const rows = await getDb().getAllAsync<AttachmentRow>('SELECT * FROM attachments WHERE workspace_id = ? ORDER BY created_at ASC', [workspaceId]);
+  const rows = await getDb().getAllAsync<AttachmentRow>("SELECT * FROM attachments WHERE workspace_id = ? AND document_state <> 'detached' ORDER BY created_at ASC", [workspaceId]);
   return rows.map(mapAttachment);
 }
 
@@ -1127,12 +1145,14 @@ export async function restorePackData(input: RestorePackInput): Promise<void> {
         ],
       );
     }
+    const restoredRefs = new Map(input.notes.map(({note}) => [note.id,referencedAttachmentIds(note.body)]));
     for (const item of input.attachments) {
       const a = item.attachment;
       await txn.runAsync(
         'INSERT INTO attachments (id, workspace_id, note_id, kind, name, mime, size, sha256, local_uri, alt_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [a.id, input.workspace.id, a.noteId, a.kind, a.name, a.mime, a.size, a.sha256, a.localUri, a.altText, a.createdAt],
       );
+      if (restoredRefs.get(a.noteId)?.has(a.id)) await txn.runAsync("UPDATE attachments SET document_state = 'active' WHERE id = ?", [a.id]);
       if (a.kind === 'sketch' && item.sketch) {
         const now = nowIso();
         await txn.runAsync(

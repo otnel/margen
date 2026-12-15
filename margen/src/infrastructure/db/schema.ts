@@ -1,4 +1,10 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+/** Pending = legacy/new file awaiting a token. Detached = retained for undo or explicit recovery. */
+export const SCHEMA_V2_SQL = `
+ALTER TABLE attachments ADD COLUMN document_state TEXT NOT NULL DEFAULT 'pending' CHECK (document_state IN ('pending','active','detached'));
+CREATE INDEX IF NOT EXISTS idx_attachments_document_state ON attachments(note_id, document_state);
+`;
 
 export const SCHEMA_V1_SQL = `
 CREATE TABLE IF NOT EXISTS app_settings (

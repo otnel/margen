@@ -108,7 +108,7 @@ export function insertMediaTokenAt(
   return { text, tokenStart, tokenEnd: tokenStart + token.length };
 }
 
-/** Quita las líneas de medio de un adjunto y normaliza los huecos dejados. */
+/** Retira únicamente las líneas del medio; conserva todos los demás bytes. */
 export function removeAttachmentToken(body: string, attachmentId: string): string {
   const ranges = findMediaRanges(body).filter((r) => r.attachmentId === attachmentId);
   if (!ranges.length) return body;
@@ -119,7 +119,7 @@ export function removeAttachmentToken(body: string, attachmentId: string): strin
     cursor = r.end;
   }
   out += body.slice(cursor);
-  return out.replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+  return out;
 }
 
 export function updateMediaTokenWidth(body: string, attachmentId: string, widthScale: number): string {

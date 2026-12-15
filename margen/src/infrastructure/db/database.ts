@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { FTS_SQL, SCHEMA_V1_SQL, SCHEMA_VERSION } from './schema';
+import { FTS_SQL, SCHEMA_V1_SQL, SCHEMA_V2_SQL, SCHEMA_VERSION } from './schema';
 
 let db: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -13,11 +13,13 @@ async function openAndMigrate(): Promise<SQLite.SQLiteDatabase> {
 
   const row = await database.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const version = row?.user_version ?? 0;
+  if (version > SCHEMA_VERSION) throw new Error('Esta base de datos requiere una versión más reciente de Margen.');
   if (version < SCHEMA_VERSION) {
     await database.withExclusiveTransactionAsync(async (txn) => {
-      await txn.execAsync(SCHEMA_V1_SQL);
+      if (version < 1) await txn.execAsync(SCHEMA_V1_SQL);
+      if (version < 2) await txn.execAsync(SCHEMA_V2_SQL);
+      await txn.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
     });
-    await database.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   }
 
   try {
