@@ -85,12 +85,14 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
   );
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pendingParagraph = useRef(false);
+  const [editSession, setEditSession] = useState(0);
   const flow = useMemo(() => buildFlow(value), [value]);
   const active = anchors ? rangeFromAnchors(value, anchors.prefix, anchors.suffix) : null;
   const range = active;
 
   function activate(r: SourceRange) {
     pendingParagraph.current = false;
+    setEditSession(v => v + 1);
     onSelection({ start: r.end, end: r.end });
     setAnchors({ prefix: value.slice(0, r.start), suffix: value.slice(r.end) });
   }
@@ -101,6 +103,7 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
     onSelection({ start: at, end: at });
     setAnchors({ prefix: value.slice(0, at), suffix: value.slice(at) });
     pendingParagraph.current = true;
+    setEditSession(v => v + 1);
   }
 
   function focusEnd() {
@@ -163,7 +166,7 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
         <>
           {renderFlow(before)}
           <TextInput
-            key={`edit-${range.start}`}
+            key={`edit-${editSession}`}
             ref={input}
             multiline
             autoFocus
