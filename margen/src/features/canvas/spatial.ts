@@ -178,12 +178,12 @@ export function allocateConnectorPorts(rects: ReadonlyMap<string, Rect>, edges: 
   return offsets;
 }
 
-export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], level: NoteRenderLevel, portOffsets?: ReadonlyMap<string, number>): CanvasRoute[] {
+export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], level: NoteRenderLevel, portOffsets?: ReadonlyMap<string, number>, endpointRects?: ReadonlyMap<string, Rect>): CanvasRoute[] {
   const rects = new Map(notes.map(n => [n.id, rectForNote(n, level)]));
   const result: CanvasRoute[] = [];
   const offsets = portOffsets ?? allocateConnectorPorts(rects, edges);
   for (const edge of edges) {
-    const sourceRect = rects.get(edge.sourceId), targetRect = rects.get(edge.targetId);
+    const sourceRect = rects.get(edge.sourceId) ?? endpointRects?.get(edge.sourceId), targetRect = rects.get(edge.targetId) ?? endpointRects?.get(edge.targetId);
     if (!sourceRect || !targetRect) continue;
     const obstacles = [...rects].filter(([id]) => id !== edge.sourceId && id !== edge.targetId).map(([, rect]) => rect);
     result.push({ edge, sourceRect, targetRect, route: routeEdge(sourceRect, targetRect, obstacles, { clearance: 10, cornerRadius: 10, sourceOffset: offsets.get(edge.id+':source'), targetOffset: offsets.get(edge.id+':target') }) });

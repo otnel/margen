@@ -322,13 +322,14 @@ export default function CanvasScreen() {
   const visibleEdges = useMemo(() => {
     const found = new Map<string, Edge>();
     for (const id of visibleIds) for (const e of edgeIndex.get(id) ?? []) {
-      if (visibleIds.has(e.sourceId) && visibleIds.has(e.targetId)) found.set(e.id, e);
+      // Keep incident edges even when their other endpoint is outside the viewport.
+      found.set(e.id, e);
     }
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
   const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
   const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, edges), [spatialIndex, edges]);
-  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets]);
+  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets, spatialIndex.rects), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets, spatialIndex]);
   const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
   useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
@@ -340,7 +341,8 @@ export default function CanvasScreen() {
     // Keep the native view bounded to the mounted content, not the entire workspace.
     const b = edgeBounds(visibleNotes, renderLevel);
     if (!b || detail === 'overview') return viewRect;
-    return b;
+    const x = Math.min(b.x, viewRect.x), y = Math.min(b.y, viewRect.y);
+    return { x, y, w: Math.max(b.x+b.w,viewRect.x+viewRect.w)-x, h: Math.max(b.y+b.h,viewRect.y+viewRect.h)-y };
   }, [visibleNotes, viewRect, detail, renderLevel]);
   const originX = worldBounds.x;
   const originY = worldBounds.y;
@@ -1036,6 +1038,7 @@ export default function CanvasScreen() {
           {detail !== 'overview' ? (
             <EdgesLayer
               notes={visibleNotes}
+              clipBounds={viewRect}
               routes={routes}
               camZ={camZ}
               zoom={renderCamera.z}

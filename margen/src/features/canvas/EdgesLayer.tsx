@@ -10,7 +10,6 @@ import type { NoteRenderLevel } from './composition';
 import {
   arrowPathFromBase,
   edgeArrowD,
-  edgeBounds,
   edgePathD,
   rectForNote,
   routeEdge,
@@ -88,6 +87,7 @@ function AnimatedEdge({
 
 interface EdgesLayerProps {
   notes: NoteWithPlacement[];
+  clipBounds: Rect;
   routes: CanvasRoute[];
   suggestion: { sourceId: string; targetId: string } | null;
   /** Origen local del contenedor de mundo (coordenadas locales = mundo - origen). */
@@ -110,10 +110,11 @@ interface EdgesLayerProps {
 
 /** Capa de conectores arquitectónicos, sugerencias discontinuas y etiqueta de relación enfocada. */
 export function EdgesLayer({
-  notes, routes, suggestion, origin, dragId, dragX, dragY, camZ, theme, level = 'detail', zoom = 1, highlightIds, focusedEdgeId, connectPreview,
+  notes, clipBounds, routes, suggestion, origin, dragId, dragX, dragY, camZ, theme, level = 'detail', zoom = 1, highlightIds, focusedEdgeId, connectPreview,
 }: EdgesLayerProps) {
   const c = theme.colors;
-  const bounds = edgeBounds(notes, level);
+  // Clip to a viewport-sized SVG; never allocate a surface spanning distant endpoints.
+  const bounds = clipBounds;
   const z = Math.max(0.15, zoom);
 
   const computed = useMemo(() => {
@@ -142,7 +143,7 @@ export function EdgesLayer({
     return { d: edgePathD(a, { x: x - 5, y: y - 5, w: 10, h: 10 }), x, y };
   }, [computed.rectMap, connectPreview]);
 
-  if (!bounds) return null;
+  if (bounds.w <= 0 || bounds.h <= 0) return null;
 
   const localLeft = bounds.x - origin.x;
   const localTop = bounds.y - origin.y;

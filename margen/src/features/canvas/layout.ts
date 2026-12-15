@@ -25,7 +25,7 @@ export function clampZoom(z: number): number {
 // ---------------------------------------------------------------------------
 
 /** Altura estimada por el sistema de composición; onLayout la corrige en detalle. */
-export function estimateNodeHeight(note: Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch'>): number {
+export function estimateNodeHeight(note: Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch' | 'sketchAttachmentId'>): number {
   return composeNote(note).estimatedHeight;
 }
 
@@ -41,7 +41,7 @@ export function rectForNote(note: NoteWithPlacement, level: NoteRenderLevel = 'd
   return { x: note.placement.x, y: note.placement.y, w: comp.width, h };
 }
 
-type SpotNote = Pick<NoteWithPlacement, 'placement'> & Partial<Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch'>>;
+type SpotNote = Pick<NoteWithPlacement, 'placement'> & Partial<Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch' | 'sketchAttachmentId'>>;
 
 /** Busca una posición libre (sin solapar notas) cerca del punto deseado. */
 export function findFreeSpot(
@@ -51,34 +51,33 @@ export function findFreeSpot(
   width = 236,
   estimatedHeight = 96,
 ): { x: number; y: number } {
-  const sizeOf = (n: SpotNote) => {
-    if (typeof n.body === 'string') {
-      const comp = composeNote({
-        body: n.body,
-        attachmentCount: n.attachmentCount ?? 0,
-        imageUri: n.imageUri ?? null,
-        hasSketch: !!n.hasSketch,
-      });
-      return { w: comp.width, h: comp.estimatedHeight };
-    }
-    return { w: n.placement.width, h: n.placement.height };
-  };
-  const overlap = (px: number, py: number) =>
-    notes.some((n) => {
-      const s = sizeOf(n);
-      return (
-        px < n.placement.x + s.w + 24 &&
-        px + width + 24 > n.placement.x &&
-        py < n.placement.y + s.h + 24 &&
-        py + estimatedHeight + 24 > n.placement.y
-      );
-    });
-  let cx = x;
-  let cy = y;
-  for (let i = 0; i < 24 && overlap(cx, cy); i += 1) {
-    cy += estimatedHeight + 36;
+  const gap = 24;
+  // At the requested x, each existing footprint forbids a vertical interval
+  // for the new note's top edge. Merge intervals once, then pick the nearest
+  // legal position. No arbitrary retry limit, no rearrangement of other notes.
+  const forbidden: {start:number; end:number}[] = [];
+  for (const note of notes) {
+    const comp = typeof note.body === 'string' ? composeNote({
+      body: note.body, attachmentCount: note.attachmentCount ?? 0,
+      imageUri: note.imageUri ?? null, hasSketch: note.hasSketch,
+      sketchAttachmentId: note.sketchAttachmentId,
+    }) : null;
+    const w = comp?.width ?? note.placement.width;
+    const h = Math.max(note.placement.height, comp?.estimatedHeight ?? 0);
+    if (x >= note.placement.x+w+gap || x+width+gap <= note.placement.x) continue;
+    forbidden.push({start:note.placement.y-estimatedHeight-gap,end:note.placement.y+h+gap});
   }
-  return { x: cx, y: cy };
+  forbidden.sort((a,b)=>a.start-b.start || a.end-b.end);
+  const merged: typeof forbidden = [];
+  for (const interval of forbidden) {
+    const last = merged[merged.length-1];
+    if (last && interval.start < last.end) last.end = Math.max(last.end,interval.end);
+    else merged.push({...interval});
+  }
+  const occupied = merged.find(interval=>y>interval.start && y<interval.end);
+  if (!occupied) return {x,y};
+  // Prefer downward in a tie; otherwise preserve proximity to the touch.
+  return {x,y:y-occupied.start < occupied.end-y ? occupied.start : occupied.end};
 }
 
 export interface FitViewport {

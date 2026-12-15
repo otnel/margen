@@ -227,3 +227,14 @@ test('connector ports remain stable when another neighbor leaves the viewport', 
   expect(subset[0].route.samples[0]).toEqual(all[0].route.samples[0]);
   expect(subset[0].route.arrowBase).toEqual(all[0].route.arrowBase);
 });
+
+test('an incident connector retains its offscreen endpoint without mounting the other note', () => {
+  const a=note('A',{id:'a'}), b=note('B',{id:'b'});
+  b.placement.x=12000;
+  const edge={id:'edge',workspaceId:'w',sourceId:'a',targetId:'b',type:'relacionada',directed:false,provenance:'manual',createdAt:''} as const;
+  const rects=new Map([a,b].map(n=>[n.id,rectForNote(n)]));
+  const route=buildCanvasRoutes([a],[edge],'detail',allocateConnectorPorts(rects,[edge]),rects);
+  expect(route.length).toBe(1);
+  expect(route[0].targetRect).toEqual(rects.get('b')!);
+  expect(route[0].route.samples.at(-1)?.x).toBeGreaterThan(10000);
+});
