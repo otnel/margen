@@ -124,6 +124,7 @@ export default function CanvasScreen() {
   const camY = useSharedValue(0);
   const camZ = useSharedValue(1);
   const pinching = useSharedValue(false);
+  const panActive = useSharedValue(false);
   const panInterrupted = useSharedValue(false);
   const panStartX = useSharedValue(0);
   const panStartY = useSharedValue(0);
@@ -322,6 +323,8 @@ export default function CanvasScreen() {
     ],
   }));
 
+  const openNoteActions = useCallback((id: string) => { setActionNoteId(id); setSheet('actions'); }, []);
+
   const openNote = useCallback((id: string) => {
     if (loadingWorkspaceRef.current || !notesRef.current.some((note) => note.id === id)) return;
     setSuggestionFlow(null);
@@ -412,6 +415,7 @@ export default function CanvasScreen() {
       .minDistance(8)
       .onStart(() => {
         'worklet';
+        panActive.value = true;
         panInterrupted.value = pinching.value;
         panStartX.value = camX.value;
         panStartY.value = camY.value;
@@ -425,7 +429,8 @@ export default function CanvasScreen() {
       })
       .onFinalize(() => {
         'worklet';
-        if (!pinching.value) runOnJS(persistCameraFromShared)();
+        if (panActive.value && !pinching.value) runOnJS(persistCameraFromShared)();
+        panActive.value = false;
       });
     const pinch = Gesture.Pinch()
       .onStart((e) => {
@@ -445,8 +450,10 @@ export default function CanvasScreen() {
       })
       .onFinalize(() => {
         'worklet';
-        pinching.value = false;
-        runOnJS(persistCameraFromShared)();
+        if (pinching.value) {
+          pinching.value = false;
+          runOnJS(persistCameraFromShared)();
+        }
       });
     const tap = Gesture.Tap()
       .maxDuration(280)
@@ -467,7 +474,7 @@ export default function CanvasScreen() {
         runOnJS(openCanvasMenuAt)((e.x - camX.value) / camZ.value, (e.y - camY.value) / camZ.value);
       });
     return Gesture.Race(tap, longPress, Gesture.Simultaneous(pan, pinch));
-  }, [handleBlankTap, openCanvasMenuAt, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart, pinching, panInterrupted]);
+  }, [handleBlankTap, openCanvasMenuAt, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart, pinching, panInterrupted, panActive]);
 
   const zoomBy = useCallback((factor: number) => {
     const vp = viewportRef.current;
@@ -776,7 +783,7 @@ export default function CanvasScreen() {
               dragX={dragX}
               dragY={dragY}
               onOpen={openNote}
-              onLongPress={(id) => { setActionNoteId(id); setSheet('actions'); }}
+              onLongPress={openNoteActions}
               onToggleSelect={toggleSelect}
               onDragEnd={handleDragEnd}
               onHeight={handleNodeHeight}
