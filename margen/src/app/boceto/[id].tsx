@@ -27,6 +27,8 @@ import { useToast } from '@/components/Toast';
 import { newId } from '@/domain/ids';
 import {
   clamp,
+  advanceCompassSweep,
+  translateRuler,
   compassGuideToElement,
   compassHandleAt,
   compassHandles,
@@ -73,7 +75,7 @@ import {
 } from '@/application/attachments';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
-type Tool = 'pen' | 'eraser' | 'ruler' | 'compass' | 'select';
+type Tool = 'pen' | 'eraser' | 'ruler' | 'compass' | 'select' | 'hand';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 const INK = '#171717';
@@ -82,6 +84,7 @@ const PAPER_BORDER = '#D4D4D4';
 const MAX_HISTORY = 40;
 
 const TOOL_META: Record<Tool, { label: string; icon: IconName; description: string }> = {
+  hand: { label: 'Mover lienzo', icon: 'hand', description: 'Desplaza la hoja con un dedo sin modificar el dibujo.' },
   pen: { label: 'Lápiz', icon: 'pen', description: 'Trazo libre con presión si el dispositivo la reporta.' },
   eraser: { label: 'Borrador', icon: 'eraser', description: 'Borra trazos u objetos geométricos completos.' },
   ruler: { label: 'Regla', icon: 'ruler', description: 'Guía recta: traza segmentos alineados o ajusta longitud y ángulo.' },
@@ -99,10 +102,12 @@ type TouchInfo = { x: number; y: number; p: number };
 type GestureState =
   | { kind: 'pen'; strokeId: string; points: StrokePoint[] }
   | { kind: 'eraser'; before: SketchDocument; changed: boolean }
-  | { kind: 'ruler-handle'; handle: 'p1' | 'p2' }
+  | { kind: 'hand'; start: Point; before: ViewState }
+  | { kind: 'ruler-handle'; handle: 'p1' | 'p2'; before: RulerGuide }
+  | { kind: 'ruler-move'; start: Point; before: RulerGuide }
   | { kind: 'ruler-draw'; start: Point; end: Point }
-  | { kind: 'compass-handle'; handle: 'center' | 'radius' | 'start' | 'end' }
-  | { kind: 'compass-draw' }
+  | { kind: 'compass-handle'; handle: 'center' | 'radius' | 'start' | 'end'; before: CompassGuide; lastAngle: number }
+  | { kind: 'compass-draw'; before: CompassGuide }
   | null;
 
 function paramValue(v: string | string[] | undefined): string | undefined {
@@ -123,14 +128,6 @@ function parseNum(text: string): number | null {
 
 function angleDegOf(center: Point, p: Point): number {
   return normalizeDeg(radToDeg(Math.atan2(p.y - center.y, p.x - center.x)));
-}
-
-/** Normaliza a (-180, 180]. */
-function normalizeSignedDeg(deg: number): number {
-  let d = ((deg % 360) + 540) % 360 - 180;
-  if (Object.is(d, -0)) d = 0;
-  if (d === -180) d = 180;
-  return d;
 }
 
 function elementToForm(el: GeometryElement): ElementForm {
@@ -160,6 +157,7 @@ export default function SketchEditorScreen() {
   const routeId = paramValue(params.id) ?? 'nuevo';
   const isNew = routeId === 'nuevo';
 
+  const [precisionOpen, setPrecisionOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [doc, setDoc] = useState<SketchDocument>(() => createEmptySketch());
@@ -454,6 +452,7 @@ export default function SketchEditorScreen() {
 
   const selectTool = useCallback((next: Tool) => {
     setToolsOpen(false);
+    setPrecisionOpen(false);
     toolRef.current = next;
     setTool(next);
     gestureRef.current = null;
@@ -673,10 +672,23 @@ export default function SketchEditorScreen() {
     return { x: (local.x - v.tx) / v.scale, y: (local.y - v.ty) / v.scale };
   };
 
-  const beginTwoFinger = (touches: TouchInfo[]) => {
-    if (gestureRef.current?.kind === 'pen') setLiveStroke(null);
-    if (gestureRef.current?.kind === 'ruler-draw') setRulerPreview(null);
+  const cancelGesture = () => {
+    const g = gestureRef.current;
+    if (g?.kind === 'eraser' && g.changed) {
+      docRef.current = g.before;
+      setDoc(g.before);
+    } else if ((g?.kind === 'ruler-handle' || g?.kind === 'ruler-move')) {
+      updateRulerGuide(g.before);
+    } else if (g?.kind === 'compass-handle' || g?.kind === 'compass-draw') {
+      updateCompassGuide(g.before);
+    }
     gestureRef.current = null;
+    setLiveStroke(null);
+    setRulerPreview(null);
+  };
+
+  const beginTwoFinger = (touches: TouchInfo[]) => {
+    cancelGesture();
     ignoreTouchesRef.current = true;
     const [a, b] = touches;
     if (!a || !b) return;
@@ -712,7 +724,9 @@ export default function SketchEditorScreen() {
     const currentTool = toolRef.current;
     const docPoint = toDocPoint(touch);
     const v = viewRef.current;
-    if (currentTool === 'pen') {
+    if (currentTool === 'hand') {
+      gestureRef.current = { kind: 'hand', start: { x: touch.x, y: touch.y }, before: v };
+    } else if (currentTool === 'pen') {
       const strokeId = newId('stroke');
       const points: StrokePoint[] = [{ x: docPoint.x, y: docPoint.y, p: touch.p }];
       gestureRef.current = { kind: 'pen', strokeId, points };
@@ -724,10 +738,15 @@ export default function SketchEditorScreen() {
       const guide = rulerRef.current;
       if (!guide) return;
       const handle = rulerHandleAt(docPoint, guide, 26 / v.scale);
+      const middle = { x: (guide.p1.x + guide.p2.x) / 2, y: (guide.p1.y + guide.p2.y) / 2 };
       if (handle) {
-        gestureRef.current = { kind: 'ruler-handle', handle };
+        gestureRef.current = { kind: 'ruler-handle', handle, before: guide };
+      } else if (distance(docPoint, middle) * v.scale <= 18) {
+        gestureRef.current = { kind: 'ruler-move', start: docPoint, before: guide };
       } else {
         const start = projectOnRuler(docPoint, guide);
+        // Touches far from the guide are not accidental straight strokes.
+        if (distance(docPoint, start) * v.scale > 24) return;
         gestureRef.current = { kind: 'ruler-draw', start, end: start };
         setRulerPreview({ start, end: start });
       }
@@ -736,9 +755,9 @@ export default function SketchEditorScreen() {
       if (!guide) return;
       const handle = compassHandleAt(docPoint, guide, 28 / v.scale);
       if (handle) {
-        gestureRef.current = { kind: 'compass-handle', handle };
+        gestureRef.current = { kind: 'compass-handle', handle, before: guide, lastAngle: angleDegOf({ x: guide.cx, y: guide.cy }, docPoint) };
       } else {
-        gestureRef.current = { kind: 'compass-draw' };
+        gestureRef.current = { kind: 'compass-draw', before: guide };
         updateCompassGuide({ ...guide, cx: docPoint.x, cy: docPoint.y, r: MIN_RADIUS });
       }
     } else if (currentTool === 'select') {
@@ -788,13 +807,17 @@ export default function SketchEditorScreen() {
     if (!g || !touch) return;
     const docPoint = toDocPoint(touch);
     const v = viewRef.current;
-    if (g.kind === 'pen') {
+    if (g.kind === 'hand') {
+      applyView({ ...g.before, tx: g.before.tx + touch.x - g.start.x, ty: g.before.ty + touch.y - g.start.y });
+    } else if (g.kind === 'pen') {
       const last = g.points[g.points.length - 1];
       if (Math.hypot(docPoint.x - last.x, docPoint.y - last.y) < 0.8) return;
       g.points.push({ x: docPoint.x, y: docPoint.y, p: touch.p });
       setLiveStroke({ id: g.strokeId, color: INK, width: 2.6, points: [...g.points] });
     } else if (g.kind === 'eraser') {
       eraseAtPoint(docPoint, v.scale);
+    } else if (g.kind === 'ruler-move') {
+      updateRulerGuide(translateRuler(g.before, docPoint.x - g.start.x, docPoint.y - g.start.y));
     } else if (g.kind === 'ruler-handle') {
       const cur = rulerRef.current;
       if (!cur) return;
@@ -817,8 +840,9 @@ export default function SketchEditorScreen() {
       } else if (g.handle === 'start') {
         updateCompassGuide({ ...cur, startDeg: angleDegOf({ x: cur.cx, y: cur.cy }, docPoint) });
       } else if (g.handle === 'end') {
-        let sweep = normalizeSignedDeg(angleDegOf({ x: cur.cx, y: cur.cy }, docPoint) - cur.startDeg);
-        if (Math.abs(sweep) < 1) sweep = cur.sweepDeg >= 0 ? 1 : -1;
+        const angle = angleDegOf({ x: cur.cx, y: cur.cy }, docPoint);
+        const sweep = advanceCompassSweep(cur.sweepDeg, g.lastAngle, angle);
+        g.lastAngle = angle;
         updateCompassGuide({ ...cur, sweepDeg: sweep });
       }
     } else if (g.kind === 'compass-draw') {
@@ -908,7 +932,7 @@ export default function SketchEditorScreen() {
     [doc.elements, selectedElementId],
   );
   const guideColor = c.accent;
-  const handleRadius = 7 / view.scale;
+  const handleRadius = 9 / view.scale;
   const handleStroke = 2 / view.scale;
 
   const renderGuides = () => {
@@ -929,6 +953,7 @@ export default function SketchEditorScreen() {
       parts.push(
         <SvgCircle key="ruler-p1" cx={rulerGuide.p1.x} cy={rulerGuide.p1.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
         <SvgCircle key="ruler-p2" cx={rulerGuide.p2.x} cy={rulerGuide.p2.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
+        <SvgCircle key="ruler-center" cx={(rulerGuide.p1.x + rulerGuide.p2.x) / 2} cy={(rulerGuide.p1.y + rulerGuide.p2.y) / 2} r={handleRadius} fill={guideColor} stroke={PAPER} strokeWidth={handleStroke} />,
       );
     }
     if (tool === 'compass' && compassGuide) {
@@ -981,7 +1006,7 @@ export default function SketchEditorScreen() {
     );
   }
 
-  const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'No se guardó' : '';
+  const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'No se guardó' : '';
 
   return (
     <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -996,7 +1021,7 @@ export default function SketchEditorScreen() {
         onResponderStart={handleResponderStart}
         onResponderMove={handleResponderMove}
         onResponderRelease={finishGesture}
-        onResponderTerminate={finishGesture}
+        onResponderTerminate={() => { cancelGesture(); twoFingerRef.current = null; ignoreTouchesRef.current = false; }}
       >
         {canvasSize.w > 0 && canvasSize.h > 0 ? (
           <Svg width={canvasSize.w} height={canvasSize.h} pointerEvents="none">
@@ -1058,7 +1083,7 @@ export default function SketchEditorScreen() {
           <View style={{ flex: 1, alignItems: 'center' }}>
             <Text style={[theme.typography.metadata, { color: c.text, fontWeight: '600' }]}>Boceto</Text>
             <Text style={[theme.typography.caption, { color: saveState === 'error' ? c.danger : c.muted }]} accessibilityLiveRegion="polite">
-              {savedLabel || 'Sin cambios'}
+              {savedLabel}
             </Text>
           </View>
           <IconButton icon="undo" label="Deshacer" variant="outlined" onPress={performUndo} disabled={!canUndo} style={{ backgroundColor: c.surface }} testID="sketch-undo" />
@@ -1083,11 +1108,14 @@ export default function SketchEditorScreen() {
       {/* Panel contextual de instrumentos geométricos */}
       {tool === 'ruler' && rulerGuide ? (
         <View style={[styles.panelWrap, { borderTopColor: c.divider, backgroundColor: c.canvas }]}>
-          <Text style={[theme.typography.label, { color: c.text }]}>Regla</Text>
+          <View style={styles.panelTitleRow}>
+            <Text style={[theme.typography.label, { color: c.text, flex: 1 }]}>Regla · {fmt(rulerParams(rulerGuide).length)} u · {fmt(rulerParams(rulerGuide).angleDeg)}°</Text>
+            <Button label={precisionOpen ? "Ocultar valores" : "Valores"} variant="ghost" onPress={() => setPrecisionOpen(v => !v)} />
+          </View>
           <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 6 }]}>
-            Arrastra los extremos de la guía o desliza sobre ella para trazar un segmento alineado. Ajusta los valores con exactitud.
+            Mueve el centro, ajusta los extremos o traza sobre la guía. Las medidas son unidades del documento.
           </Text>
-          <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          {precisionOpen ? <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
             <View style={styles.fieldsRow}>
               <NumField label="X" value={rulerForm.x} onChange={(v) => updateRulerField('x', v)} theme={theme} />
               <NumField label="Y" value={rulerForm.y} onChange={(v) => updateRulerField('y', v)} theme={theme} />
@@ -1096,9 +1124,11 @@ export default function SketchEditorScreen() {
             </View>
             {rulerError ? <Text style={[theme.typography.caption, { color: c.danger, marginTop: 6 }]} accessibilityLiveRegion="polite">{rulerError}</Text> : null}
             <View style={styles.panelActions}>
-              <Button label="Añadir segmento" icon="plus" variant="primary" onPress={addRulerSegment} testID="ruler-add" />
+              <Button label="Añadir segmento" icon="plus" variant="primary" onPress={addRulerSegment} disabled={!!rulerError} testID="ruler-add" />
             </View>
-          </ScrollView>
+          </ScrollView> : null}
+          {!precisionOpen && rulerError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{rulerError}</Text> : null}
+          {!precisionOpen ? <Button label="Añadir segmento" variant="secondary" onPress={addRulerSegment} disabled={!!rulerError} /> : null}
         </View>
       ) : null}
 
@@ -1125,7 +1155,11 @@ export default function SketchEditorScreen() {
               </Pressable>
             </View>
           </View>
-          <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={styles.panelTitleRow}>
+            <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}>Radio {fmt(compassGuide.r)} u{compassGuide.arc ? ` · ${fmt(compassGuide.sweepDeg)}°` : ""}</Text>
+            <Button label={precisionOpen ? "Ocultar valores" : "Valores"} variant="ghost" onPress={() => setPrecisionOpen(v => !v)} />
+          </View>
+          {precisionOpen ? <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="handled">
             <View style={styles.fieldsRow}>
               <NumField label="Centro X" value={compassForm.x} onChange={(v) => updateCompassField('x', v)} theme={theme} />
               <NumField label="Centro Y" value={compassForm.y} onChange={(v) => updateCompassField('y', v)} theme={theme} />
@@ -1149,7 +1183,11 @@ export default function SketchEditorScreen() {
               />
               <Button label="Confirmar" icon="check" variant="primary" onPress={confirmCompass} disabled={!!compassError} testID="compass-confirm" />
             </View>
-          </ScrollView>
+          </ScrollView> : null}
+          {!precisionOpen && compassError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{compassError}</Text> : null}
+          {!precisionOpen ? <View style={styles.panelActions}>
+            <Button label="Confirmar" icon="check" variant="primary" onPress={confirmCompass} disabled={!!compassError} />
+          </View> : null}
         </View>
       ) : null}
 
@@ -1289,19 +1327,19 @@ const styles = StyleSheet.create({
   panelWrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
   panelTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   segment: { flexDirection: 'row', borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
-  segmentBtn: { minHeight: 36, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
+  segmentBtn: { minHeight: 48, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   fieldsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   field: { minWidth: 88, flexGrow: 1, flexBasis: '28%' },
-  fieldInput: { minHeight: 42, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15 },
+  fieldInput: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15 },
   panelActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 10 },
   bottomBar: {
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   activeTool: {
-    minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1,
   },
   zoomGroup: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 24, paddingHorizontal: 2 },
-  zoomLabelButton: { minWidth: 56, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  zoomLabelButton: { minWidth: 56, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   exportHidden: { position: 'absolute', left: -3000, top: 0, width: 1000, height: 1000 },
 });
