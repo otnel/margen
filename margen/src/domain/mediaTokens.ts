@@ -34,11 +34,12 @@ export function isMediaTokenLine(line: string): boolean {
 
 /** Elimina tokens de medio del texto usado para títulos, extractos o búsqueda. */
 export function stripMediaTokens(input: string): string {
-  return input
-    .split(/\r?\n/)
-    .filter((line) => !isMediaTokenLine(line))
-    .join('\n')
-    .replace(/!\[margen\]\(adjunto:\/\/[^)]+\)/g, '');
+  let result = '', cursor = 0;
+  for (const range of findMediaRanges(input)) {
+    result += input.slice(cursor, range.start);
+    cursor = range.end;
+  }
+  return result + input.slice(cursor);
 }
 
 export interface DocumentMediaRange {
@@ -62,10 +63,14 @@ export function referencedAttachmentIds(body: string): Set<string> {
   return new Set(findMediaRanges(body).map((r) => r.attachmentId));
 }
 
+export function documentNewline(body: string): string {
+  return body.includes('\r\n') ? '\r\n' : body.includes('\n') ? '\n' : body.includes('\r') ? '\r' : '\n';
+}
+
 function appendToken(body: string, token: string): string {
-  if (!body) return `${token}\n`;
-  const sep = body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
-  return `${body}${sep}${token}\n`;
+  const newline = documentNewline(body);
+  const result = insertMediaTokenAt(body, body.length, parseMediaTokenLine(token)!.attachmentId);
+  return result.tokenEnd === result.text.length ? result.text + newline : result.text;
 }
 
 /** Añade tokens al final para adjuntos existentes sin token (migración y bocetos nuevos). */
@@ -91,11 +96,12 @@ export function insertMediaTokenAt(
   attachmentId: string,
   widthScale = 1,
 ): { text: string; tokenStart: number; tokenEnd: number } {
-  const pos = Math.max(0, Math.min(body.length, Math.floor(offset)));
+  const pos = safeMediaOffset(body, offset);
+  const newline = documentNewline(body);
   const before = body.slice(0, pos);
   const after = body.slice(pos);
-  const prefix = before.length === 0 || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-  const suffix = after.length === 0 || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+  const prefix = before.length === 0 || before.endsWith(newline + newline) ? '' : before.endsWith(newline) ? newline : newline + newline;
+  const suffix = after.length === 0 || after.startsWith(newline + newline) ? '' : after.startsWith(newline) ? newline : newline + newline;
   const token = mediaToken(attachmentId, widthScale);
   const text = before + prefix + token + suffix + after;
   const tokenStart = before.length + prefix.length;
@@ -156,6 +162,18 @@ export function restoreLegacyMediaLinks(body: string, links: ReadonlyMap<string,
 
 /** Preserve literal examples in fenced Markdown code, and exact source line endings. */
 export function visitDocumentLines(body: string, visitor: (line: string, start: number, end: number, newline: string) => void): void {
+  scanDocumentLines(body, item => {
+    if (item.kind === 'text') visitor(item.line, item.start, item.end, item.newline);
+  });
+}
+
+export interface DocumentLine {
+  line: string; start: number; end: number; newline: string;
+  kind: 'text' | 'fence-open' | 'fence-close' | 'code';
+}
+
+/** Shared lexical rules for preview, source ranges, search and media operations. */
+export function scanDocumentLines(body: string, visitor: (item: DocumentLine) => void): void {
   let fence: { char: string; size: number } | null = null;
   const re = /[^\r\n]*(?:\r\n|\n|\r|$)/g;
   for (const match of body.matchAll(re)) {
@@ -163,11 +181,34 @@ export function visitDocumentLines(body: string, visitor: (line: string, start: 
     const newline = /(?:\r\n|\n|\r)$/.exec(match[0])?.[0] ?? '';
     const line = match[0].slice(0, match[0].length - newline.length);
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    let kind: DocumentLine['kind'] = 'text';
     if (fence) {
-      if (marker && marker[1][0] === fence.char && marker[1].length >= fence.size && !marker[2].trim()) fence = null;
-      continue;
+      kind = 'code';
+      if (marker && marker[1][0] === fence.char && marker[1].length >= fence.size && !marker[2].trim()) { fence = null; kind = 'fence-close'; }
+    } else if (marker && (marker[1][0] !== '`' || !marker[2].includes('`'))) {
+      fence = { char: marker[1][0], size: marker[1].length }; kind = 'fence-open';
     }
-    if (marker) { fence = { char: marker[1][0], size: marker[1].length }; continue; }
-    visitor(line, match.index!, match.index! + match[0].length, newline);
+    visitor({line,start:match.index!,end:match.index!+match[0].length,newline,kind});
   }
+}
+
+/** Inserting media inside a code block would make it literal text.
+ * Move insertion to the end of a closed fence, or before an unclosed fence.
+ */
+export function safeMediaOffset(body: string, offset: number): number {
+  let pos = Math.max(0, Math.min(body.length, Number.isFinite(offset) ? Math.floor(offset) : body.length));
+  // Never split a CRLF or a UTF-16 surrogate pair.
+  if (pos > 0 && pos < body.length && ((body[pos-1] === '\r' && body[pos] === '\n') ||
+    (/[\uD800-\uDBFF]/.test(body[pos-1]) && /[\uDC00-\uDFFF]/.test(body[pos])))) pos++;
+  let opening: number | null = null;
+  let result = pos;
+  scanDocumentLines(body, item => {
+    if (item.kind === 'fence-open') opening = item.start;
+    if (item.kind === 'fence-close' && opening !== null) {
+      if (pos > opening && pos < item.end) result = item.end;
+      opening = null;
+    }
+  });
+  if (opening !== null && pos > opening) result = opening;
+  return result;
 }

@@ -11,6 +11,7 @@ import {
   referencedAttachmentIds,
   remapMediaReferences,
   restoreLegacyMediaLinks,
+  stripMediaTokens,
 } from '../../src/domain/mediaTokens';
 import { deriveSummary } from '../../src/domain/text';
 import { parseMarkdown } from '../../src/domain/markdown';
@@ -136,4 +137,24 @@ test('literal media examples in fenced code never become attachments', () => {
   expect(findMediaRanges(body).length).toBe(1);
   expect(remapMediaReferences(body, new Map([['example','new']]))).toBe('~~~md\r\n' + literal + '\r\n~~~\r\n\r\n' + literal.replace('example','new'));
   expect(updateMediaTokenWidth(body,'example',0.5)).toBe('~~~md\r\n' + literal + '\r\n~~~\r\n\r\n' + literal.replace('0.75','0.5'));
+});
+
+test('preview and search agree about fenced media examples', () => {
+  const literal = mediaToken('example');
+  const source = '~~~~md\r\n'+literal+'\r\n~~~\r\n~~~~\r\n'+mediaToken('real');
+  const blocks = parseMarkdown(source);
+  expect(blocks).toEqual([{type:'code',text:literal+'\n~~~'},{type:'media',attachmentId:'real',widthScale:1}]);
+  expect(stripMediaTokens(source)).toBe('~~~~md\r\n'+literal+'\r\n~~~\r\n~~~~\r\n');
+});
+test('media insertion preserves CRLF, code fences and surrogate pairs', () => {
+  const code='~~~\r\ncode\r\n~~~\r\n';
+  const inserted=insertMediaTokenAt(code+'Tail',6,'real');
+  expect(inserted.text.startsWith(code)).toBe(true);
+  expect(findMediaRanges(inserted.text).map(x=>x.attachmentId)).toEqual(['real']);
+  expect(inserted.text).not.toMatch(/(?<!\r)\n/);
+  const open='~~~\ncode';
+  const migrated=appendMissingAttachmentTokens(open,[{id:'real',createdAt:''}]);
+  expect(migrated.endsWith(open)).toBe(true);
+  expect(appendMissingAttachmentTokens(migrated,[{id:'real',createdAt:''}])).toBe(migrated);
+  expect(insertMediaTokenAt('A😀B',2,'real').text.startsWith('A😀')).toBe(true);
 });
