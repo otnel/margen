@@ -26,6 +26,7 @@ interface NoteNodeProps {
   dragId: SharedValue<string>;
   dragX: SharedValue<number>;
   dragY: SharedValue<number>;
+  dragPending: SharedValue<boolean>;
   /** 'detail' muestra la composición completa; 'compact' conserva la identidad y retira lo secundario. */
   level?: NoteRenderLevel;
   onOpen: (id: string) => void;
@@ -36,7 +37,7 @@ interface NoteNodeProps {
 }
 
 export const NoteNode = memo(function NoteNode({
-  note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY,
+  note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY, dragPending,
   level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
 }: NoteNodeProps) {
   const c = theme.colors;
@@ -68,33 +69,34 @@ export const NoteNode = memo(function NoteNode({
         'worklet';
         startX.value = note.placement.x;
         startY.value = note.placement.y;
+        dragPending.value = false;
+        dragX.value = startX.value;
+        dragY.value = startY.value;
         dragId.value = note.id;
-        dragX.value = 0;
-        dragY.value = 0;
       })
       .onUpdate((e) => {
         'worklet';
         if (dragId.value !== note.id || e.numberOfPointers > 1) return;
-        dragX.value = e.translationX / camZ.value;
-        dragY.value = e.translationY / camZ.value;
+        dragX.value = startX.value + e.translationX / camZ.value;
+        dragY.value = startY.value + e.translationY / camZ.value;
       })
-      .onEnd((e) => {
+      .onEnd((e, success) => {
         'worklet';
-        if (dragId.value !== note.id) return;
-        if (e.numberOfPointers > 1) { dragId.value = ''; dragX.value = 0; dragY.value = 0; return; }
-        const nx = startX.value + e.translationX / camZ.value;
-        const ny = startY.value + e.translationY / camZ.value;
-        dragId.value = '';
-        dragX.value = 0;
-        dragY.value = 0;
+        if (!success || dragId.value !== note.id) return;
+        if (e.numberOfPointers > 1) { dragId.value = ''; dragPending.value = false; return; }
+        const nx = Math.round((startX.value + e.translationX / camZ.value) * 10) / 10;
+        const ny = Math.round((startY.value + e.translationY / camZ.value) * 10) / 10;
+        // Keep the absolute visual position until the parent acknowledges it.
+        dragX.value = nx;
+        dragY.value = ny;
+        dragPending.value = true;
         runOnJS(commitDrag)(nx, ny);
       })
       .onFinalize((_e, success) => {
         'worklet';
         if (!success && dragId.value === note.id) {
           dragId.value = '';
-          dragX.value = 0;
-          dragY.value = 0;
+          dragPending.value = false;
         }
       });
     const longPress = Gesture.LongPress()
@@ -112,12 +114,12 @@ export const NoteNode = memo(function NoteNode({
         if (success) runOnJS(handleTap)();
       });
     return Gesture.Race(pan, longPress, tap);
-  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, startX, startY, commitDrag, handleLongPress, handleTap, selectionMode]);
+  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, dragPending, startX, startY, commitDrag, handleLongPress, handleTap, selectionMode]);
 
   const animatedStyle = useAnimatedStyle(() => {
     const dragging = dragId.value === note.id;
     return {
-      transform: dragging ? [{ translateX: dragX.value }, { translateY: dragY.value }] : [{ translateX: 0 }, { translateY: 0 }],
+      transform: dragging ? [{ translateX: dragX.value - note.placement.x }, { translateY: dragY.value - note.placement.y }] : [{ translateX: 0 }, { translateY: 0 }],
     };
   });
 
@@ -156,8 +158,8 @@ export const NoteNode = memo(function NoteNode({
             top: note.placement.y - originY,
             width: comp.width,
             borderRadius: comp.radius,
-            backgroundColor: selected || targeted ? c.accentSoft : c.noteSurface,
-            borderColor: selected || targeted ? c.accent : c.noteHairline,
+            backgroundColor: selected || targeted ? c.accentSoft : comp.surface === 'paper' ? c.noteSurface : c.canvas,
+            borderColor: selected || targeted ? c.accent : comp.surface === 'paper' ? c.noteHairline : 'transparent',
           },
           level === 'compact' ? { height: noteHeight(note, level) } : null,
           animatedStyle,

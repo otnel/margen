@@ -149,6 +149,15 @@ export default function CanvasScreen() {
   const dragId = useSharedValue('');
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
+  const dragPending = useSharedValue(false);
+  useEffect(() => {
+    if (!dragPending.value) return;
+    const placed = notes.find(n => n.id === dragId.value);
+    if (!placed || (placed.placement.x === dragX.value && placed.placement.y === dragY.value)) {
+      dragPending.value = false;
+      dragId.value = '';
+    }
+  }, [notes, dragId, dragPending, dragX, dragY]);
 
   useAnimatedReaction(
     () => ({ x: camX.value, y: camY.value, z: camZ.value }),
@@ -208,6 +217,8 @@ export default function CanvasScreen() {
     menuPointRef.current = null;
     workspaceIdRef.current = ws.id;
     setWorkspace(ws);
+    dragPending.value = false;
+    dragId.value = '';
     notesRef.current = [];
     edgesRef.current = [];
     setNotes([]);
@@ -231,7 +242,7 @@ export default function CanvasScreen() {
       loadingWorkspaceRef.current = false;
       setLoading(false);
     }
-  }, [applyCamera]);
+  }, [applyCamera, dragId, dragPending]);
 
   const refreshGraph = useCallback(async () => {
     const wid = workspaceIdRef.current;
@@ -322,13 +333,14 @@ export default function CanvasScreen() {
   const visibleEdges = useMemo(() => {
     const found = new Map<string, Edge>();
     for (const id of visibleIds) for (const e of edgeIndex.get(id) ?? []) {
-      if (visibleIds.has(e.sourceId) && visibleIds.has(e.targetId)) found.set(e.id, e);
+      // Keep incident edges even when their other endpoint is outside the viewport.
+      found.set(e.id, e);
     }
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
   const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
   const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, edges), [spatialIndex, edges]);
-  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets]);
+  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets, spatialIndex.rects), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets, spatialIndex]);
   const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
   useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
@@ -340,7 +352,8 @@ export default function CanvasScreen() {
     // Keep the native view bounded to the mounted content, not the entire workspace.
     const b = edgeBounds(visibleNotes, renderLevel);
     if (!b || detail === 'overview') return viewRect;
-    return b;
+    const x = Math.min(b.x, viewRect.x), y = Math.min(b.y, viewRect.y);
+    return { x, y, w: Math.max(b.x+b.w,viewRect.x+viewRect.w)-x, h: Math.max(b.y+b.h,viewRect.y+viewRect.h)-y };
   }, [visibleNotes, viewRect, detail, renderLevel]);
   const originX = worldBounds.x;
   const originY = worldBounds.y;
@@ -752,9 +765,14 @@ export default function CanvasScreen() {
     if (!wid) return;
     const nx = Math.round(x * 10) / 10;
     const ny = Math.round(y * 10) / 10;
-    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n)));
-    updatePlacement(id, wid, { x: nx, y: ny }).catch((e) => showToast(e instanceof Error ? e.message : 'No se pudo guardar la posición.'));
-  }, [showToast]);
+    const next = notesRef.current.map(n => n.id === id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n);
+    notesRef.current = next;
+    setNotes(next);
+    updatePlacement(id, wid, { x: nx, y: ny }).catch((error) => {
+      showToast(error instanceof Error ? error.message : 'No se pudo guardar la posición.');
+      if (workspaceIdRef.current === wid) void refreshGraph();
+    });
+  }, [refreshGraph, showToast]);
 
   const handleNodeHeight = useCallback((id: string, height: number) => {
     const rounded = Math.round(height);
@@ -1036,6 +1054,7 @@ export default function CanvasScreen() {
           {detail !== 'overview' ? (
             <EdgesLayer
               notes={visibleNotes}
+              clipBounds={viewRect}
               routes={routes}
               camZ={camZ}
               zoom={renderCamera.z}
@@ -1102,6 +1121,7 @@ export default function CanvasScreen() {
                   dragId={dragId}
                   dragX={dragX}
                   dragY={dragY}
+                  dragPending={dragPending}
                   level={detail === 'compact' ? 'compact' : 'detail'}
                   onOpen={handleNoteOpen}
                   onLongPress={handleNoteLongPress}

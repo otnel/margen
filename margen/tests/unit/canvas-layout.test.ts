@@ -95,7 +95,7 @@ describe('layout del lienzo', () => {
   test('findFreeSpot evita solapamientos con el ancho compuesto', () => {
     const existing = [makeNote('a', 0, 0, 'A')];
     const spot = findFreeSpot(existing, 10, 10, 236, 96);
-    expect(spot.y).toBeGreaterThanOrEqual(estimateNodeHeight(existing[0]) + 24);
+    expect(spot.y + 96 + 24 <= 0 || spot.y >= 104 + 24).toBe(true);
     const freeSpot = findFreeSpot(existing, 600, 10, 236, 96);
     expect(freeSpot).toEqual({ x: 600, y: 10 });
   });
@@ -124,4 +124,11 @@ describe('layout del lienzo', () => {
     expect((tr.x + tr.w / 2) * centered.z + centered.x).toBeCloseTo(200);
     expect((tr.y + tr.h / 2) * centered.z + centered.y).toBeCloseTo(80 + 600 / 2);
   });
+});
+
+test('free placement honors measured tall notes and dense columns beyond 24 attempts', () => {
+  const notes=Array.from({length:80},(_,j)=>makeNote('n'+j,0,j*180,'A',{placement:{noteId:'n'+j,workspaceId:'w',x:0,y:j*180,width:208,height:160}}));
+  const spot=findFreeSpot(notes,0,7000,236,96);
+  expect(notes.every(n=>spot.y+96+24<=n.placement.y || spot.y>=n.placement.y+160+24)).toBe(true);
+  expect(findFreeSpot([], -700, -300)).toEqual({x:-700,y:-300});
 });

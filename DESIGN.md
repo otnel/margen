@@ -174,7 +174,7 @@ El lienzo ocupa toda el área segura. En estado vacío, una sola indicación ten
 
 En edición: márgenes iniciales 24, botón de regreso de 44 pt iOS/48 dp Android, texto en flujo vertical, teclado nativo. No se muestran el mapa ni los paneles de IA. Los controles de formato, adjunto, lápiz y dictado aparecen al editar o a petición del usuario; desaparecen al leer. En iPad se preserva un editor cómodo, no se fuerza una vista de dos columnas.
 
-Los bloques son rectángulos simples, ancho inicial de 160–240 unidades de lienzo, altura según contenido, separación mínima sugerida de 24. Las coordenadas pertenecen al mundo, no al viewport. Zoom anclado al gesto y pan sin mover los nodos accidentalmente. La posición del usuario no se reorganiza sin solicitud. Reservar área para safe areas, teclado, texto ampliado y ventanas pequeñas.
+Los bloques tienen una huella rectangular estable para interacción y geometría, pero no todos necesitan una tarjeta visible. Los fragmentos breves y medios independientes se apoyan directamente en el fondo de la hoja; la prosa, encabezados y código conservan una superficie editorial. La selección revela el contorno sin alterar dimensiones. Separación mínima sugerida de 24. Las coordenadas pertenecen al mundo, no al viewport. Zoom anclado al gesto y pan sin mover los nodos accidentalmente. La posición del usuario no se reorganiza sin solicitud. Reservar área para safe areas, teclado, texto ampliado y ventanas pequeñas.
 
 ### Revelación progresiva (diseño objetivo)
 
@@ -260,7 +260,7 @@ Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no
 ### 3. Zoom semántico — misma identidad en todos los niveles
 
 - **Detalle (≥65%)**: composición completa.
-- **Compacto (34–65%)**: se usa el **mismo `NoteNode`** con `level="compact"`: conserva superficie, radio, tipografía y alineación; retira extracto, metadatos e imagen y colapsa la altura a `paddingY·2 + lineHeight` del título. No existe una tarjeta alternativa centrada.
+- **Compacto**: usa el mismo `NoteNode`, conserva la huella medida, mantiene los medios y retira información secundaria; tipografía ajustada a legibilidad. Histéresis entre 60–70% (detalle) y 30–38% (resumen). No existe una tarjeta alternativa centrada.
 - **Resumen (<34%)**: agrupaciones espaciales estables por celda de 768 u, dibujadas como pilas de hojas con conteo y título representativo; las conexiones entre regiones se agregan y enrutan con el mismo motor.
 - Tocar una nota compacta acerca la cámara a ella; la selección, el modo mover y las sugerencias fuerzan el nivel de detalle.
 
