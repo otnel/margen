@@ -1,6 +1,7 @@
 import React from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useTheme } from '@/design/theme';
 import { IconButton } from './buttons';
 
@@ -19,14 +20,16 @@ export function Sheet({ visible, title, onClose, children, footer, scroll = true
   const theme = useTheme();
   const c = theme.colors;
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} transparent animationType={reduceMotion ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={[styles.backdrop, { backgroundColor: c.backdrop }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Cerrar" accessibilityRole="button" />
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} importantForAccessibility="no" />
           <View
             testID={testID}
             accessibilityViewIsModal
+            onAccessibilityEscape={onClose}
             style={[styles.panel, { backgroundColor: c.surface, paddingBottom: Math.max(insets.bottom, 12) }]}
           >
             <View style={[styles.header, { borderBottomColor: c.divider }]}>
@@ -37,7 +40,7 @@ export function Sheet({ visible, title, onClose, children, footer, scroll = true
             </View>
             {scroll ? (
               <ScrollView
-                style={styles.flex}
+                style={styles.scroll}
                 contentContainerStyle={styles.content}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
@@ -57,6 +60,7 @@ export function Sheet({ visible, title, onClose, children, footer, scroll = true
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   backdrop: { flex: 1, justifyContent: 'flex-end' },
   panel: {
     maxHeight: '88%', minHeight: 180, borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden',
