@@ -1,7 +1,10 @@
 import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Pressable, TextInput, View, Text } from 'react-native';
+import { Platform, Pressable, TextInput, View, Text } from 'react-native';
 import type { Theme } from '@/design/theme';
 import { findMediaRanges } from '@/domain/mediaTokens';
+import { parseMarkdown } from '@/domain/markdown';
+import { documentBlockGap, headingMetrics } from './documentPresentation';
+import { touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { MarkdownPreview } from './MarkdownPreview';
 import { markdownRanges, paragraphInsertion, rangeFromAnchors, replaceSourceRange, type SourceRange } from './sourceRanges';
 
@@ -24,6 +27,9 @@ interface Props {
   /** Renderiza un bloque de medio nativo (imagen, boceto o archivo) en su posición del documento. */
   renderMedia?: (attachmentId: string, widthScale: number) => React.ReactNode;
 }
+
+const blockTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+const blockFrame = { minHeight: blockTarget, paddingBottom: documentBlockGap };
 
 interface FlowBlock {
   key: string;
@@ -147,10 +153,10 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
           accessibilityLabel={block.markdown}
           accessibilityHint="Toca para editar este bloque"
           onPress={() => activate({ start: block.start, end: block.end })}
-          style={({ pressed }) => ({ backgroundColor: pressed ? theme.colors.subtle : 'transparent', minHeight: 44 })}
+          style={({ pressed }) => [blockFrame, { backgroundColor: pressed ? theme.colors.subtle : 'transparent' }]}
         >
           <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
-            <MarkdownPreview markdown={block.markdown ?? ''} theme={theme} interactive={false} />
+            <MarkdownPreview markdown={block.markdown ?? ''} theme={theme} interactive={false} embedded />
           </View>
         </Pressable>
       );
@@ -160,17 +166,22 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
   const before = range ? flow.filter((b) => b.end <= range.start) : [];
   const after = range ? flow.filter((b) => b.start >= range.end) : [];
 
-  return (
-    <View style={{ flexGrow: 1 }}>
-      {range ? (
-        <>
-          {renderFlow(before)}
+  const activeText = range ? value.slice(range.start, range.end) : '';
+  const presentation = range ? parseMarkdown(activeText) : [];
+  const only = presentation.length === 1 ? presentation[0] : undefined;
+  // Keep a heading/code block's visual scale while editing its original source.
+  // Mixed blocks stay in body typography; no Markdown is stripped or reserialized.
+  const activeTypography = only?.type === 'heading'
+    ? [theme.typography.noteHeading, headingMetrics(only.level)]
+    : only?.type === 'code' ? [theme.typography.code] : [theme.typography.noteBody];
+  const activeEditor = range ? (
+          <View key="active-editor" style={blockFrame}>
           <TextInput
             key={`edit-${editSession}`}
             ref={input}
             multiline
             autoFocus
-            value={value.slice(range.start, range.end)}
+            value={activeText}
             onChangeText={(text) => {
               if (pendingParagraph.current && range.start === range.end) {
                 if (!text) return;
@@ -205,16 +216,18 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             accessibilityHint="Markdown del bloque activo"
             testID="editor-input"
             style={[
-              theme.typography.noteBody,
-              { color: theme.colors.text, padding: 0, minHeight: range.start === 0 && range.end === 0 ? 160 : 48 },
+              ...activeTypography,
+              { color: theme.colors.text, padding: 0, minHeight: range.start === 0 && range.end === 0 ? 160 : blockTarget - documentBlockGap },
             ]}
           />
-          {renderFlow(after)}
-        </>
-      ) : (
-        <>
-          {renderFlow(flow)}
-          <Pressable
+          </View>
+  ) : null;
+  // A flat sibling list preserves media identity when switching the active block.
+  // Previously the before/after branches remounted images and reset loaded ratios.
+  return (
+    <View style={{ flexGrow: 1 }}>
+      {range ? [...renderFlow(before), activeEditor, ...renderFlow(after)] : [...renderFlow(flow),
+          <Pressable key="write-end"
             accessibilityRole="button"
             accessibilityLabel="Continuar escribiendo"
             onPress={focusEnd}
@@ -224,8 +237,7 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
               <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Escribe…</Text>
             ) : null}
           </Pressable>
-        </>
-      )}
+      ]}
     </View>
   );
 });

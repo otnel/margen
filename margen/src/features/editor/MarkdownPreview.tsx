@@ -2,11 +2,12 @@ import React from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { parseMarkdown, type InlineSpan, type MarkdownBlock } from '@/domain/markdown';
 import type { Theme } from '@/design/theme';
+import { headingMetrics } from './documentPresentation';
 
 function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string, interactive: boolean) {
   const c = theme.colors;
   return spans.map((span, index) => {
-    const style: object[] = [{ color: c.text }];
+    const style: object[] = [];
     if (span.bold) style.push({ fontWeight: '700' });
     if (span.italic) style.push({ fontStyle: 'italic' });
     if (span.code) style.push({ fontFamily: 'monospace', fontSize: 15, backgroundColor: c.subtle });
@@ -35,31 +36,32 @@ interface BlockProps {
   index: number;
   theme: Theme;
   interactive: boolean;
+  flushEnd?: boolean;
   renderMedia?: (attachmentId: string, widthScale: number) => React.ReactNode;
 }
 
-function Block({ block, index, theme, interactive, renderMedia }: BlockProps) {
+function Block({ block, index, theme, interactive, flushEnd, renderMedia }: BlockProps) {
   const c = theme.colors;
   const key = `b${index}`;
+  const bottom = (space: number) => flushEnd ? 0 : space;
   switch (block.type) {
     case 'heading': {
-      const fontSize = block.level === 1 ? 26 : block.level === 2 ? 22 : 19;
-      const lineHeight = fontSize + 8;
+      const { fontSize, lineHeight } = headingMetrics(block.level);
       return (
-        <Text style={[theme.typography.noteHeading, { color: c.text, fontSize, lineHeight, marginTop: index === 0 ? 0 : 8, marginBottom: 10 }]} accessibilityRole="header">
+        <Text style={[theme.typography.noteHeading, { color: c.text, fontSize, lineHeight, marginTop: index === 0 ? 0 : 8, marginBottom: bottom(10) }]} accessibilityRole="header">
           {renderSpans(block.spans, theme, key, interactive)}
         </Text>
       );
     }
     case 'paragraph':
       return (
-        <Text style={[theme.typography.noteBody, { color: c.text, marginBottom: 14 }]} selectable={interactive}>
+        <Text style={[theme.typography.noteBody, { color: c.text, marginBottom: bottom(14) }]} selectable={interactive}>
           {renderSpans(block.spans, theme, key, interactive)}
         </Text>
       );
     case 'quote':
       return (
-        <View style={{ borderLeftWidth: 2, borderLeftColor: c.divider, paddingLeft: 12, marginBottom: 14 }}>
+        <View style={{ borderLeftWidth: 2, borderLeftColor: c.divider, paddingLeft: 12, marginBottom: bottom(14) }}>
           <Text style={[theme.typography.noteBody, { color: c.muted, fontStyle: 'italic' }]} selectable={interactive}>
             {renderSpans(block.spans, theme, key, interactive)}
           </Text>
@@ -67,7 +69,7 @@ function Block({ block, index, theme, interactive, renderMedia }: BlockProps) {
       );
     case 'list':
       return (
-        <View style={{ marginBottom: 12, gap: 4 }}>
+        <View style={{ marginBottom: bottom(12), gap: 4 }}>
           {block.items.map((item, itemIndex) => (
             <View key={`${key}-${itemIndex}`} style={styles.listRow}>
               <Text style={[theme.typography.noteBody, { color: c.muted, width: 16 }]}>•</Text>
@@ -80,7 +82,7 @@ function Block({ block, index, theme, interactive, renderMedia }: BlockProps) {
       );
     case 'code':
       return (
-        <View style={{ backgroundColor: c.subtle, borderRadius: 6, padding: 12, marginBottom: 14 }}>
+        <View style={{ backgroundColor: c.subtle, borderRadius: 6, padding: 12, marginBottom: bottom(14) }}>
           <Text style={[theme.typography.code, { color: c.text }]} selectable={interactive}>{block.text}</Text>
         </View>
       );
@@ -96,11 +98,14 @@ export function MarkdownPreview({
   markdown,
   theme,
   interactive = true,
+  embedded = false,
   renderMedia,
 }: {
   markdown: string;
   theme: Theme;
   interactive?: boolean;
+  /** The surrounding editor block owns the trailing gap. */
+  embedded?: boolean;
   renderMedia?: (attachmentId: string, widthScale: number) => React.ReactNode;
 }) {
   const blocks = parseMarkdown(markdown);
@@ -110,7 +115,7 @@ export function MarkdownPreview({
   return (
     <View>
       {blocks.map((block, index) => (
-        <Block key={index} block={block} index={index} theme={theme} interactive={interactive} renderMedia={renderMedia} />
+        <Block key={index} block={block} index={index} theme={theme} interactive={interactive} flushEnd={embedded && index === blocks.length - 1} renderMedia={renderMedia} />
       ))}
     </View>
   );
