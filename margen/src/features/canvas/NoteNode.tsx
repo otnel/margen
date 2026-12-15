@@ -1,12 +1,13 @@
 import React, { useCallback, useMemo } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { Icon } from '@/components/Icon';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import type { NoteWithPlacement } from '@/domain/types';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
-import { nodeMetrics } from '@/design/tokens';
+import { nodeMetrics, radius } from '@/design/tokens';
 
 interface NoteNodeProps {
   note: NoteWithPlacement;
@@ -33,6 +34,7 @@ export function NoteNode({
 }: NoteNodeProps) {
   const c = theme.colors;
   const summary = useMemo(() => deriveSummary(note.body), [note.body]);
+  const explicitHeading = /^\s{0,3}#{1,6}\s+/.test(note.body.trimStart());
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
 
@@ -53,6 +55,7 @@ export function NoteNode({
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .enabled(!selectionMode)
+      .maxPointers(1)
       .minDistance(8)
       .onStart(() => {
         'worklet';
@@ -127,7 +130,7 @@ export function NoteNode({
             top: note.placement.y - originY,
             width: note.placement.width,
             backgroundColor: selected ? c.accentSoft : c.surface,
-            borderColor: selected ? c.accent : c.divider,
+            borderColor: selected ? c.accent : c.controlBorder,
           },
           animatedStyle,
         ]}
@@ -137,8 +140,8 @@ export function NoteNode({
         accessibilityHint={selectionMode ? 'Toca para seleccionar o deseleccionar' : 'Toca para abrir la nota; mantén presionado para ver acciones'}
         accessibilityState={{ selected }}
         accessibilityActions={[
-          { name: 'activate', label: selectionMode ? 'Seleccionar' : 'Abrir nota' },
-          { name: 'longpress', label: 'Acciones de nota' },
+          { name: 'activate', label: selectionMode ? (selected ? 'Deseleccionar' : 'Seleccionar') : 'Abrir nota' },
+          ...(!selectionMode ? [{ name: 'longpress', label: 'Acciones de nota' }] : []),
         ]}
         onAccessibilityTap={handleTap}
         onAccessibilityAction={(event) => {
@@ -147,11 +150,16 @@ export function NoteNode({
         }}
         onLayout={onLayout}
       >
-        <Text style={[theme.typography.nodeTitle, { color: c.text }]} numberOfLines={nodeMetrics.maxTitleLines}>
+        {selected ? (
+          <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionMark, { backgroundColor: c.accent, borderColor: c.canvas }]}>
+            <Icon name="check" size={12} color={c.onAccent} strokeWidth={2.4} />
+          </View>
+        ) : null}
+        <Text style={[explicitHeading ? theme.typography.nodeTitle : theme.typography.nodeText, { color: c.text }]} numberOfLines={nodeMetrics.maxTitleLines}>
           {summary.title}
         </Text>
         {summary.excerpt ? (
-          <Text style={[theme.typography.nodeExcerpt, { color: c.muted, fontSize: 14, lineHeight: 19 }]} numberOfLines={nodeMetrics.maxExcerptLines}>
+          <Text style={[theme.typography.nodeExcerpt, { color: c.muted }]} numberOfLines={nodeMetrics.maxExcerptLines}>
             {summary.excerpt}
           </Text>
         ) : null}
@@ -174,10 +182,12 @@ export function NoteNode({
 const styles = StyleSheet.create({
   node: {
     position: 'absolute',
-    borderRadius: 8,
+    borderRadius: radius.md,
     borderWidth: 1,
+    minHeight: nodeMetrics.minHeight,
     padding: nodeMetrics.padding,
-    gap: 4,
+    gap: nodeMetrics.gap,
   },
-  thumb: { borderRadius: 6, marginTop: 4 },
+  thumb: { borderRadius: radius.sm, marginTop: 4 },
+  selectionMark: { position: 'absolute', top: -8, right: -8, width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
 });
