@@ -47,6 +47,7 @@ import {
 } from '@/application/attachments';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
+import { InlineMarkdownEditor, type InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
 import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
@@ -82,6 +83,7 @@ export default function NoteEditorScreen() {
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
+  const [sourceMode, setSourceMode] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -98,6 +100,7 @@ export default function NoteEditorScreen() {
   const [connectData, setConnectData] = useState<{ notes: NoteWithPlacement[]; edges: Edge[] }>({ notes: [], edges: [] });
 
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const blockEditorRef = useRef<InlineEditorHandle>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const workspaceIdRef = useRef(workspaceIdParam);
@@ -332,8 +335,8 @@ export default function NoteEditorScreen() {
     redoStackRef.current = [];
     updateHistoryFlags();
     commitExternalText(result.text, result.selection);
-    inputRef.current?.focus();
-  }, [commitExternalText, pushUndo, updateHistoryFlags]);
+    if (sourceMode) inputRef.current?.focus(); else blockEditorRef.current?.focus();
+  }, [commitExternalText, pushUndo, updateHistoryFlags, sourceMode]);
 
   // -------------------------------------------------------------------------
   // Adjuntos
@@ -619,6 +622,13 @@ export default function NoteEditorScreen() {
     ]);
   }, [noteId, router]);
 
+  const handleSelection = (selection: TextSelection) => {
+    selRef.current = selection;
+    if (forcedPendingRef.current) {
+      forcedPendingRef.current = false;
+      setForcedSelection(null);
+    }
+  };
   const toolsVisible = formatOpen || (inputFocused && (Platform.OS === 'web' || keyboardVisible));
   const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'No se guardó' : '';
   const savedColor = saveState === 'error' ? c.danger : c.muted;
@@ -690,7 +700,11 @@ export default function NoteEditorScreen() {
           contentContainerStyle={[styles.editorInner, { paddingBottom: Math.max(insets.bottom, 24) + 24 }]}
           keyboardShouldPersistTaps="handled"
         >
-          {previewMode ? <MarkdownPreview markdown={body} theme={theme} /> : (
+          {previewMode ? <MarkdownPreview markdown={body} theme={theme} /> : !sourceMode ? (
+            <InlineMarkdownEditor ref={blockEditorRef} value={body} theme={theme} autoFocus={isNewDraft && !body}
+              selection={forcedSelection ?? undefined} onChange={handleChangeText} onSelection={handleSelection}
+              onFocus={() => setInputFocused(true)} onBlur={() => { setInputFocused(false); setFormatOpen(false); }} />
+          ) : (
             <TextInput
               ref={inputRef}
               multiline
@@ -698,13 +712,7 @@ export default function NoteEditorScreen() {
               onChangeText={handleChangeText}
               onFocus={() => setInputFocused(true)}
               onBlur={() => { setInputFocused(false); setFormatOpen(false); }}
-              onSelectionChange={(e) => {
-                selRef.current = e.nativeEvent.selection;
-                if (forcedPendingRef.current) {
-                  forcedPendingRef.current = false;
-                  setForcedSelection(null);
-                }
-              }}
+              onSelectionChange={(e) => handleSelection(e.nativeEvent.selection)}
               selection={forcedSelection ?? undefined}
               placeholder="Escribe…"
               placeholderTextColor={c.muted}
@@ -807,6 +815,7 @@ export default function NoteEditorScreen() {
               <ToolButton label="Adjuntar" icon="paperclip" onPress={() => setSheet('attach')} theme={theme} testID="attach-button" />
               <ToolButton label="Dibujar" icon="sketch" onPress={() => void openNewSketch()} theme={theme} testID="draw-button" />
               <ToolButton label="Conectar" icon="link" onPress={() => void openConnect()} theme={theme} testID="connect-button" />
+              {!sourceMode ? <ToolButton label="Listo" icon="check" onPress={() => blockEditorRef.current?.finish()} theme={theme} /> : null}
             </ScrollView>
           </View>
         ) : null}
@@ -823,7 +832,9 @@ export default function NoteEditorScreen() {
           />
           {!previewMode ? (
             <>
-              <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={() => { setSheet(null); setFormatOpen(true); }} />
+              <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={() => { setSheet(null); if (!sourceMode) blockEditorRef.current?.focus(); setFormatOpen(true); }} />
+              <RowAction icon="edit" label={sourceMode ? "Edición por bloques" : "Editar Markdown completo"} description="Conserva el texto original y su sintaxis" onPress={() => { Keyboard.dismiss(); setInputFocused(false); setFormatOpen(false); setSourceMode(v => !v); setSheet(null); }} />
+              {!sourceMode ? <RowAction icon="check" label="Finalizar edición de bloque" onPress={() => { blockEditorRef.current?.finish(); setSheet(null); }} /> : null}
               <RowAction icon="paperclip" label="Adjuntar" onPress={() => setSheet('attach')} />
               <RowAction icon="sketch" label="Dibujar" onPress={() => void openNewSketch()} />
               <RowAction icon="link" label="Conectar" onPress={() => void openConnect()} />
