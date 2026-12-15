@@ -96,7 +96,8 @@ export default function RootLayout() {
             }}
           >
             <Stack.Screen name="index" options={{ animation: 'fade' }} />
-            <Stack.Screen name="nota/[id]" options={{ animation: 'slide_from_bottom' }} />
+            {/* Use the explicit exit action until native swipe-back can await durable save. */}
+            <Stack.Screen name="nota/[id]" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
             <Stack.Screen name="boceto/[id]" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
           </Stack>
         </ToastProvider>
