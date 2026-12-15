@@ -302,7 +302,7 @@ export default function SketchEditorScreen() {
             att = created.attachment;
             attachmentRef.current = att;
           } else {
-            await persistSketch(att, target);
+            attachmentRef.current = await persistSketch(att, target);
           }
           if (!unmountedRef.current && !persistDesiredRef.current) {
             setSaveError(null);

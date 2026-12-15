@@ -1,6 +1,7 @@
 import { newId } from '@/domain/ids';
 import { safeExtension } from '@/domain/contextPack';
-import { utf8Encode } from '@/domain/sha256';
+import { sha256Hex, utf8Encode } from '@/domain/sha256';
+import { commitSketchRevision } from '@/domain/sketchRevision';
 import { decodeStoredSketch } from '@/domain/sketch';
 import type { Attachment, SketchDocument, SketchMeta } from '@/domain/types';
 import {
@@ -15,7 +16,7 @@ import {
   availableDiskSpace,
   copyPickedFile,
   deleteRelativeFile,
-  readText,
+  readBytes,
   sketchSourceRelativePath,
   writeBytes,
 } from '@/infrastructure/files/fileStore';
@@ -144,10 +145,7 @@ export async function createSketchForNote(
       width: doc.width,
       height: doc.height,
       updatedAt: now,
-    });
-    if (doc.elements.length) {
-      await saveSketchElements(id, workspaceId, { width: doc.width, height: doc.height }, doc.elements, written.size);
-    }
+    }, doc.elements);
   } catch (e) {
     deleteRelativeFile(rel);
     throw e instanceof Error ? e : new Error('No se pudo registrar el boceto.');
@@ -162,16 +160,26 @@ export async function loadSketchForEdit(attachmentId: string): Promise<{ attachm
   const record = await getSketchRecord(attachmentId);
   if (!record) return null;
   try {
-    const doc = decodeStoredSketch(await readText(record.meta.sourceUri), record.elements, record.meta.width, record.meta.height);
+    const bytes = await readBytes(record.meta.sourceUri);
+    // Legacy edits did not update the hash; enforce it for versioned sources.
+    if (record.meta.sourceUri.includes('.rev_') && sha256Hex(bytes) !== record.attachment.sha256) throw new Error('Integridad del boceto inválida.');
+    const doc = decodeStoredSketch(new TextDecoder().decode(bytes), record.elements, record.meta.width, record.meta.height);
     return { attachment: record.attachment, doc };
   } catch {
     throw new Error('No se pudo leer el boceto sin riesgo de pérdida. El archivo original no se ha modificado.');
   }
 }
 
-/** Persiste trazos (archivo JSON) y elementos geométricos (SQLite) de forma coordinada. */
-export async function persistSketch(attachment: Attachment, doc: SketchDocument): Promise<void> {
+/** Writes a new source instead of overwriting the currently referenced file. */
+export async function persistSketch(attachment: Attachment, doc: SketchDocument): Promise<Attachment> {
   const bytes = utf8Encode(sketchSourceJson(doc));
-  const written = await writeBytes(attachment.localUri, bytes);
-  await saveSketchElements(attachment.id, attachment.workspaceId, { width: doc.width, height: doc.height }, doc.elements, written.size);
+  const next = sketchSourceRelativePath(attachment.workspaceId, attachment.id + '.' + newId('rev'));
+  const written = await commitSketchRevision(attachment.localUri, next, bytes, {
+    write: writeBytes, read: readBytes, cleanup: deleteRelativeFile,
+    currentPath: async () => (await getSketchRecord(attachment.id))?.meta.sourceUri ?? null,
+    publish: (sourceUri, info) => saveSketchElements(attachment.id, attachment.workspaceId,
+      { width: doc.width, height: doc.height }, doc.elements,
+      { previousUri: attachment.localUri, sourceUri, size: info.size, sha256: info.sha256 }),
+  });
+  return { ...attachment, localUri: next, size: written.size, sha256: written.sha256 };
 }
