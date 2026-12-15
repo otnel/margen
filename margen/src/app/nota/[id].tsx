@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -60,6 +61,8 @@ function paramValue(v: string | string[] | undefined): string | undefined {
 export default function NoteEditorScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const mediaWidth = Math.max(1, Math.min(720, screenWidth) - 48);
   const theme = useTheme();
   const c = theme.colors;
   const { showToast } = useToast();
@@ -704,7 +707,7 @@ export default function NoteEditorScreen() {
               selection={forcedSelection ?? undefined}
               placeholder="Escribe…"
               placeholderTextColor={c.muted}
-              style={[theme.typography.noteBody, styles.noteInput, { color: c.text }]}
+              style={[theme.typography.noteBody, styles.noteInput, { color: c.text, flexGrow: attachments.length === 0 ? 1 : 0 }]}
               autoFocus={isNewDraft && !body}
               scrollEnabled={false}
               textAlignVertical="top"
@@ -724,25 +727,38 @@ export default function NoteEditorScreen() {
                   const isImage = att.kind === 'image';
                   const doc = sketchDocs[att.id];
                   const kindLabel = isSketch ? 'Boceto · toca para editar' : isImage ? 'Imagen' : 'Archivo';
+                  const inlineMedia = isImage || (isSketch && !!doc);
+                  const previewHeight = doc && isSketch
+                    ? Math.max(72, Math.min(320, mediaWidth * doc.height / Math.max(1, doc.width)))
+                    : Math.min(280, mediaWidth * 0.75);
                   return (
-                    <View key={att.id} style={[styles.attRow, { borderBottomColor: c.divider }]}>
+                    <View key={att.id} style={[styles.attachmentBlock, { borderBottomColor: c.divider }]}>
+                      {inlineMedia ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${isSketch ? 'Editar boceto' : 'Abrir imagen'}: ${att.altText || att.name}`}
+                          onPress={() => openAttachment(att)}
+                          style={[styles.inlineMedia, { backgroundColor: isSketch ? '#FFFFFF' : c.subtle }]}
+                        >
+                          {isSketch && doc ? (
+                            <SketchPreview doc={doc} width={mediaWidth} height={previewHeight} />
+                          ) : (
+                            <Image source={{ uri: relativeToUri(att.localUri) }} style={{ width: '100%', height: previewHeight }} contentFit="contain" accessible={false} />
+                          )}
+                        </Pressable>
+                      ) : null}
+                      <View style={styles.attRow}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Abrir ${att.name}${isSketch ? '. Editar boceto' : ''}`}
                         onPress={() => openAttachment(att)}
                         style={({ pressed }) => [styles.attMain, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
                       >
-                        <View style={[styles.thumbBox, { borderColor: c.divider, backgroundColor: isSketch ? '#FFFFFF' : c.subtle }]}>
-                          {isSketch && doc ? (
-                            <SketchPreview doc={doc} width={52} height={52} />
-                          ) : isSketch ? (
-                            <Icon name="sketch" size={22} color={c.text} />
-                          ) : isImage ? (
-                            <Image source={{ uri: relativeToUri(att.localUri) }} style={{ width: 52, height: 52 }} contentFit="contain" accessible={false} />
-                          ) : (
-                            <Icon name="file" size={22} color={c.text} />
-                          )}
-                        </View>
+                        {!inlineMedia ? (
+                          <View style={[styles.thumbBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
+                            <Icon name={isSketch ? 'sketch' : 'file'} size={22} color={c.text} />
+                          </View>
+                        ) : null}
                         <View style={{ flex: 1 }}>
                           <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{att.name}</Text>
                           <Text style={[theme.typography.caption, { color: c.muted, marginTop: 2 }]} numberOfLines={1}>
@@ -754,6 +770,7 @@ export default function NoteEditorScreen() {
                         <IconButton icon="share" label={`Compartir ${att.name}`} onPress={() => void shareAttachment(att)} size={44} iconSize={19} />
                       ) : null}
                       {!previewMode ? <IconButton icon="trash" label={`Quitar ${att.name}`} color={c.danger} onPress={() => confirmRemoveAttachment(att)} size={44} iconSize={19} /> : null}
+                      </View>
                     </View>
                   );
                 })}
@@ -904,10 +921,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginBottom: 8,
     borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10,
   },
-  editorInner: { maxWidth: 720, width: '100%', alignSelf: 'center', paddingHorizontal: 24, paddingTop: 24 },
+  editorInner: { maxWidth: 720, width: '100%', flexGrow: 1, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 24 },
   noteInput: { minHeight: 240, padding: 0 },
   attachments: { marginTop: 28 },
-  attRow: { flexDirection: 'row', alignItems: 'center', gap: 2, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 64 },
+  attachmentBlock: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 8 },
+  inlineMedia: { borderRadius: 6, alignItems: 'center', overflow: 'hidden' },
+  attRow: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 56 },
   attMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingRight: 4, borderRadius: 8, minHeight: 56 },
   thumbBox: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   formatBar: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2, gap: 8 },
