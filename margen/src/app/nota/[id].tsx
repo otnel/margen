@@ -47,6 +47,7 @@ import {
 } from '@/application/attachments';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
+import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
 type SheetName = 'menu' | 'attach' | 'connect' | null;
@@ -237,7 +238,7 @@ export default function NoteEditorScreen() {
     }
     const current = bodyRef.current;
     desiredRef.current = current;
-    if (!savedExistsRef.current && !current.trim() && attachmentsCountRef.current === 0) {
+    if (shouldDiscardDraft(current, attachmentsCountRef.current, savedExistsRef.current)) {
       desiredDirtyRef.current = false;
       return true;
     }
