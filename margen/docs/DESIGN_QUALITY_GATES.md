@@ -45,3 +45,21 @@ IA contextual queda fuera de esta etapa. El diseño se evalúa sobre la experien
 - Medios retirados: recuperación explícita al final de la nota o eliminación definitiva con confirmación. La eliminación definitiva borra el archivo y reinicia el historial de la nota. No hay limpieza automática de medios retirados.
 - Los paquetes de contexto contienen el documento activo, no los medios retirados ni el historial. No son una copia de seguridad integral del dispositivo.
 - QA obligatorio: migración desde V1, interrupción durante guardado, undo antes del debounce, redo, cerrar/reabrir, modo fuente, retirada de boceto, recuperación y exportación sin medios retirados.
+
+## Historial de operaciones (sesión)
+- Una operación registra un reemplazo contiguo del Markdown canónico y sus selecciones antes/después. Deshacer y rehacer no pasan por un renderizador.
+- Se agrupan inserciones contiguas y borrados adyacentes del mismo tipo durante escritura (intervalo entre ellos de hasta 700 ms). Formato, inserción/retirada/recuperación/movimiento/escala de medios y recuperación de tokens pendientes crean pasos independientes. Una pausa, pérdida de foco o deshacer/rehacer cierra la agrupación.
+- Máximo 100 grupos y presupuesto blando de 2 millones de unidades UTF-16 en los fragmentos almacenados: el último cambio se conserva aunque supere el presupuesto. No representa memoria medida. No se guardan 100 copias completas del documento; un cambio extenso aún puede abarcar gran parte de él.
+- Si el origen no coincide con la versión conocida, se invalida el historial para no aplicar deltas a un documento diferente. El cierre de nota y purga de medios reinician el historial.
+- En eventos de escritura la selección posterior se infiere del final del reemplazo; los eventos nativos y las secuencias IME pueden producir selecciones o agrupamientos distintos de los esperados. Aún no se certifica IME ni historial entre sesiones.
+
+## P0 WYSIWYG: evaluación de dependencia (2026-12-15)
+Candidato para una prueba aislada: `react-native-enriched-markdown@1.2.0`. Expo 58 / React Native 0.88.2 encajan en la matriz publicada; esto no demuestra compilación ni comportamiento en nuestros dispositivos. Es un componente nativo no incluido en Expo Go, y su editor serializa Markdown desde un estado nativo no controlado; las posiciones del texto visible no equivalen a offsets de Markdown. No admite edición de código en línea, bloques de código, tablas ni listas de tareas. No sustituir el editor de Margen directamente ni transformar los tokens `adjunto://` en imágenes gestionadas por otra librería.
+
+Antes de adoptar:
+1. Rama experimental, instalación mediante `npx expo install react-native-enriched-markdown@1.2.0` y development builds separados iOS/Android; mantener sin dependencia el editor actual hasta validar.
+2. Corpus: texto vacío, énfasis y listas, Markdown escapado, espacios finales, CRLF/LF, código inline/fences, tablas, enlaces, notas RTL, Unicode compuesto, tokens de imagen/archivo/boceto y documentos importados. Abrir/cerrar sin editar debe preservar todos los bytes. Editar una región debe dejar intactas todas las demás.
+3. Selección bidireccional offsets visuales ↔ Markdown; cursor en símbolos repetidos, selección de palabras con formato y cambios de bloque. Imitar la barra de formato con comandos nativos, no inyectar marcadores en offsets visuales.
+4. Mantener fragmentos incompatibles en modo fuente o renderización nativa existente; nunca guardar una representación que descarte sintaxis. Validar composición IME (teclados ES/EN, CJK, acentos, autocorrección, dictado), selección, pegado y undo/redo. Evitar dos historiales en competencia: definir una autoridad para el documento y conversión de operaciones.
+5. Verificar persistencia/reinicio, exportación, modo oscuro, VoiceOver/TalkBack, teclado físico, rendimiento y regresiones de media. Si una prueba de integridad falla, NO-GO para merge.
+6. Fuentes: https://docs.expo.dev/guides/editing-richtext/ · https://docs.swmansion.com/enriched-markdown/misc/compatibility/ · https://docs.swmansion.com/enriched-markdown/introduction/supported-features/ · https://docs.swmansion.com/enriched-markdown/react-native/api-reference/enriched-markdown-text-input/ · https://docs.swmansion.com/enriched-markdown/react-native/basics/installation/
