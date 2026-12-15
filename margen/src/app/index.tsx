@@ -771,6 +771,8 @@ export default function CanvasScreen() {
     const existing = heightTimers.current.get(id);
     if (existing) clearTimeout(existing);
     heightTimers.current.set(id, setTimeout(() => {
+      heightTimers.current.delete(id);
+      if (workspaceIdRef.current !== wid) return;
       const latest = notesRef.current.find((n) => n.id === id);
       if (latest) updatePlacement(id, wid, { height: latest.placement.height }).catch(() => {});
     }, 700));
