@@ -1,0 +1,23 @@
+import { describe, expect, test } from 'bun:test';
+import { markdownRanges, rangeFromAnchors, replaceSourceRange } from '../../src/features/editor/sourceRanges';
+
+describe('lossless visual Markdown ranges', () => {
+  test('preserves CRLF, leading whitespace, separators and untouched blocks', () => {
+    const source = '  # One\r\n\r\n**Two**\r\n\r\n  Three\r\n';
+    const ranges = markdownRanges(source);
+    expect(ranges.map(r => source.slice(r.start,r.end))).toEqual(['  # One','**Two**','  Three']);
+    expect(replaceSourceRange(source,ranges[1],'_Updated_')).toBe('  # One\r\n\r\n_Updated_\r\n\r\n  Three\r\n');
+  });
+  test('does not break fenced code on empty lines', () => {
+    const source = 'Title\n\n```js\nlet a = 1;\n\nlet b = 2;\n```\n\nEnd';
+    const ranges = markdownRanges(source);
+    expect(ranges.length).toBe(3);
+    expect(source.slice(ranges[1].start,ranges[1].end)).toContain('1;\n\nlet b');
+  });
+  test('anchors identify edits without altering the other content', () => {
+    expect(rangeFromAnchors('beforeNEWafter','before','after')).toEqual({start:6,end:9});
+    expect(rangeFromAnchors('different','before','after')).toBeNull();
+    expect(markdownRanges('')).toEqual([{start:0,end:0}]);
+    expect(() => replaceSourceRange('abc',{start:2,end:8},'x')).toThrow();
+  });
+});

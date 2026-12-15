@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 import { useTheme } from '@/design/theme';
@@ -15,6 +16,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const c = theme.colors;
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
@@ -92,12 +94,14 @@ export default function RootLayout() {
             screenOptions={{
               headerShown: false,
               contentStyle: { backgroundColor: c.canvas },
-              animation: 'slide_from_right',
+              animation: reduceMotion ? 'none' : 'fade',
+              animationDuration: 180,
             }}
           >
-            <Stack.Screen name="index" options={{ animation: 'fade' }} />
-            <Stack.Screen name="nota/[id]" options={{ animation: 'slide_from_bottom' }} />
-            <Stack.Screen name="boceto/[id]" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
+            <Stack.Screen name="index" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
+            {/* Use the explicit exit action until native swipe-back can await durable save. */}
+            <Stack.Screen name="nota/[id]" options={{ animation: reduceMotion ? 'none' : 'fade', gestureEnabled: false }} />
+            <Stack.Screen name="boceto/[id]" options={{ animation: reduceMotion ? 'none' : 'fade', gestureEnabled: false }} />
           </Stack>
         </ToastProvider>
       </SafeAreaProvider>
