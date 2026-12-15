@@ -91,12 +91,14 @@ export default function CanvasScreen() {
   const [suggestBusy, setSuggestBusy] = useState(false);
 
   const [sheet, setSheet] = useState<SheetName>(null);
+  const menuPointRef = useRef<{ x: number; y: number } | null>(null);
   const [actionNoteId, setActionNoteId] = useState<string | null>(null);
   const [connectionsNoteId, setConnectionsNoteId] = useState<string | null>(null);
   const [connectState, setConnectState] = useState<{ sourceId: string; presetTargetId?: string | null } | null>(null);
   const [exportConfig, setExportConfig] = useState<{ scope: PackScope; baseIds: string[] } | null>(null);
 
   const workspaceIdRef = useRef<string | null>(null);
+  const loadingWorkspaceRef = useRef(false);
   const notesRef = useRef<NoteWithPlacement[]>([]);
   const edgesRef = useRef<Edge[]>([]);
   const selectedRef = useRef<Set<string>>(new Set());
@@ -150,23 +152,34 @@ export default function CanvasScreen() {
   }, []);
 
   const loadWorkspace = useCallback(async (ws: Workspace) => {
+    if (loadingWorkspaceRef.current) return;
+    loadingWorkspaceRef.current = true;
     setLoading(true);
     setLoadError(null);
+    menuPointRef.current = null;
     workspaceIdRef.current = ws.id;
+    setWorkspace(ws);
+    notesRef.current = [];
+    edgesRef.current = [];
+    setNotes([]);
+    setEdges([]);
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+    setMovingNoteId(null);
+    setSuggestionFlow(null);
     try {
       const [graph, cam] = await Promise.all([loadWorkspaceGraph(ws.id), getCamera(ws.id)]);
-      setWorkspace(ws);
-      setNotes(hydrateNotes(graph.notes));
+      const hydrated = hydrateNotes(graph.notes);
+      notesRef.current = hydrated;
+      edgesRef.current = graph.edges;
+      setNotes(hydrated);
       setEdges(graph.edges);
-      setSelectedIds(new Set());
-      setSelectionMode(false);
-      setMovingNoteId(null);
-      setSuggestionFlow(null);
       applyCamera(cam, false);
       await setSetting('activeWorkspaceId', ws.id);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'No se pudo abrir el espacio.');
     } finally {
+      loadingWorkspaceRef.current = false;
       setLoading(false);
     }
   }, [applyCamera]);
@@ -176,6 +189,7 @@ export default function CanvasScreen() {
     if (!wid) return;
     try {
       const graph = await loadWorkspaceGraph(wid);
+      if (workspaceIdRef.current !== wid || loadingWorkspaceRef.current) return;
       const hydrated = hydrateNotes(graph.notes);
       setNotes(hydrated);
       setEdges(graph.edges);
@@ -217,7 +231,7 @@ export default function CanvasScreen() {
       (async () => {
         try {
           const graph = await loadWorkspaceGraph(wid);
-          if (!alive) return;
+          if (!alive || workspaceIdRef.current !== wid || loadingWorkspaceRef.current) return;
           const hydrated = hydrateNotes(graph.notes);
           setNotes(hydrated);
           setEdges(graph.edges);
@@ -255,6 +269,7 @@ export default function CanvasScreen() {
   }));
 
   const openNote = useCallback((id: string) => {
+    if (loadingWorkspaceRef.current || !notesRef.current.some((note) => note.id === id)) return;
     setSuggestionFlow(null);
     setSheet(null);
     router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
@@ -262,7 +277,7 @@ export default function CanvasScreen() {
 
   const openNewNoteAt = useCallback((x: number, y: number) => {
     const wid = workspaceIdRef.current;
-    if (!wid) return;
+    if (!wid || loadingWorkspaceRef.current) return;
     setSuggestionFlow(null);
     setSheet(null);
     const id = newId('note');
@@ -282,6 +297,7 @@ export default function CanvasScreen() {
   }, [openNewNoteAt, camX, camY, camZ]);
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
+    if (loadingWorkspaceRef.current) return;
     const insideNode = notesRef.current.some((n) => {
       const r = n.placement;
       return worldX >= r.x - 4 && worldX <= r.x + r.width + 4 && worldY >= r.y - 4 && worldY <= r.y + r.height + 4;
@@ -303,6 +319,26 @@ export default function CanvasScreen() {
     const spot = findFreeSpot(notesRef.current, worldX - nodeMetrics.width / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
   }, [openNewNoteAt]);
+
+  const openCanvasMenu = useCallback(() => {
+    menuPointRef.current = null;
+    setSheet('menu');
+  }, []);
+
+  const openCanvasMenuAt = useCallback((x: number, y: number) => {
+    if (loadingWorkspaceRef.current) return;
+    menuPointRef.current = { x, y };
+    setSheet('menu');
+  }, []);
+
+  const createNoteFromMenu = useCallback(() => {
+    const point = menuPointRef.current;
+    menuPointRef.current = null;
+    setSheet(null);
+    if (!point) { createNoteCentered(); return; }
+    const spot = findFreeSpot(notesRef.current, point.x - nodeMetrics.width / 2, point.y - 44);
+    openNewNoteAt(spot.x, spot.y);
+  }, [createNoteCentered, openNewNoteAt]);
 
   const canvasGesture = useMemo(() => {
     const pan = Gesture.Pan()
@@ -354,12 +390,12 @@ export default function CanvasScreen() {
     const longPress = Gesture.LongPress()
       .minDuration(450)
       .maxDistance(10)
-      .onStart(() => {
+      .onStart((e) => {
         'worklet';
-        runOnJS(setSheet)('menu');
+        runOnJS(openCanvasMenuAt)((e.x - camX.value) / camZ.value, (e.y - camY.value) / camZ.value);
       });
     return Gesture.Race(tap, longPress, Gesture.Simultaneous(pan, pinch));
-  }, [handleBlankTap, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart]);
+  }, [handleBlankTap, openCanvasMenuAt, persistCameraFromShared, camX, camY, camZ, panStartX, panStartY, pinchStart]);
 
   const zoomBy = useCallback((factor: number) => {
     const vp = viewportRef.current;
@@ -439,6 +475,8 @@ export default function CanvasScreen() {
     setSheet(null);
     setSuggestionFlow(null);
     setMovingNoteId(id);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
   }, []);
 
   const moveNoteBy = useCallback((dx: number, dy: number) => {
@@ -496,6 +534,7 @@ export default function CanvasScreen() {
     setSuggestBusy(true);
     try {
       const items = await createSuggestionsForNote(wid, sourceId, 5);
+      if (workspaceIdRef.current !== wid || loadingWorkspaceRef.current) return;
       if (!items.length) {
         showToast('No hay coincidencias suficientes por ahora.');
         return;
@@ -523,6 +562,7 @@ export default function CanvasScreen() {
     setSuggestBusy(true);
     try {
       const result = await setSuggestionStatus(current.id, wid, accept ? 'accepted' : 'rejected');
+      if (workspaceIdRef.current !== wid || loadingWorkspaceRef.current) return;
       if (result.edge) {
         setEdges((prev) => (prev.some((e) => e.id === result.edge!.id) ? prev : [...prev, result.edge!]));
         showToast('Conexión guardada.');
@@ -535,12 +575,8 @@ export default function CanvasScreen() {
         return items.length ? { ...prev, items } : null;
       });
     } catch (e) {
-      showToast(e instanceof Error ? e.message : 'No se pudo actualizar la sugerencia.');
-      setSuggestionFlow((prev) => {
-        if (!prev) return null;
-        const items = prev.items.filter((s) => s.id !== current.id);
-        return items.length ? { ...prev, items } : null;
-      });
+      if (workspaceIdRef.current === wid) showToast(e instanceof Error ? e.message : 'No se pudo actualizar la sugerencia.');
+      // Mantener la sugerencia para reintentar; un error no equivale a rechazo.
     } finally {
       setSuggestBusy(false);
     }
@@ -617,10 +653,10 @@ export default function CanvasScreen() {
     <View style={[styles.root, { backgroundColor: c.canvas }]}>
       <View style={[styles.viewport, { backgroundColor: c.canvas }]} onLayout={handleLayout}>
         <GestureDetector gesture={canvasGesture}>
-          <View style={StyleSheet.absoluteFill} accessible={false} />
+          <View style={StyleSheet.absoluteFill} accessible={false} pointerEvents={loading || loadError ? 'none' : 'auto'} />
         </GestureDetector>
         <Animated.View
-          pointerEvents="box-none"
+          pointerEvents={loading || loadError ? 'none' : 'box-none'}
           style={[styles.world, { width: worldBounds.w, height: worldBounds.h }, worldStyle]}
         >
           <EdgesLayer
@@ -690,7 +726,9 @@ export default function CanvasScreen() {
           accessibilityRole="button"
           accessibilityLabel={`Espacio activo: ${workspace?.name ?? 'Personal'}. Cambiar espacio`}
           onPress={() => setSheet('workspace')}
-          style={({ pressed }) => [styles.workspaceButton, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+          disabled={loading}
+          accessibilityState={{ disabled: loading }}
+          style={({ pressed }) => [styles.workspaceButton, { backgroundColor: pressed ? c.subtle : c.canvas }]}
         >
           <Text style={[theme.typography.label, { color: c.text, fontWeight: '600', maxWidth: 190 }]} numberOfLines={1}>
             {workspace?.name ?? ''}
@@ -698,7 +736,7 @@ export default function CanvasScreen() {
           <Icon name="chevron-down" size={16} color={c.muted} />
         </Pressable>
         <View style={{ flex: 1 }} />
-        <IconButton icon="more" label="Acciones del lienzo" onPress={() => setSheet('menu')} color={c.text} testID="open-canvas-menu" />
+        <IconButton icon="more" label="Acciones del lienzo" onPress={openCanvasMenu} color={c.text} disabled={loading || !!loadError} testID="open-canvas-menu" style={{ backgroundColor: c.canvas }} />
       </View>
 
       {/* Panel de sugerencia de IA */}
@@ -838,9 +876,9 @@ export default function CanvasScreen() {
         onChanged={refreshGraph}
       />
 
-      <Sheet visible={sheet === 'menu'} title="Acciones del lienzo" onClose={() => setSheet(null)} testID="canvas-menu-sheet">
+      <Sheet visible={sheet === 'menu'} title="Acciones del lienzo" onClose={() => { menuPointRef.current = null; setSheet(null); }} testID="canvas-menu-sheet">
         <View>
-          <RowAction icon="plus" label="Nueva nota" testID="new-note" onPress={() => { setSheet(null); createNoteCentered(); }} />
+          <RowAction icon="plus" label="Nueva nota" testID="new-note" onPress={createNoteFromMenu} disabled={loading || !!loadError} />
           <RowAction icon="search" label="Buscar" testID="open-search" description="Buscar por texto en este espacio" onPress={() => setSheet('search')} />
           <RowAction icon="list" label="Lista de notas" description="Ver notas y conexiones como lista accesible" onPress={() => setSheet('outline')} />
           <RowAction
@@ -971,7 +1009,7 @@ const styles = StyleSheet.create({
     paddingLeft: 12, paddingRight: 8, gap: 2,
   },
   workspaceButton: {
-    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 10,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 8,
   },
   suggestionWrap: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 20, alignItems: 'center' },
   suggestionCard: {
