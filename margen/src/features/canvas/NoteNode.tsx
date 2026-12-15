@@ -21,6 +21,7 @@ interface NoteNodeProps {
   connections: number;
   theme: Theme;
   camZ: SharedValue<number>;
+  zoom?: number;
   dragId: SharedValue<string>;
   dragX: SharedValue<number>;
   dragY: SharedValue<number>;
@@ -35,7 +36,7 @@ interface NoteNodeProps {
 
 export const NoteNode = memo(function NoteNode({
   note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY,
-  level = 'detail', onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
+  level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
 }: NoteNodeProps) {
   const c = theme.colors;
   const { body, attachmentCount, imageUri, hasSketch } = note;
@@ -125,6 +126,9 @@ export const NoteNode = memo(function NoteNode({
 
   const a11yLabel = `${comp.displayTitle}${comp.displayExcerpt ? '. ' + truncate(comp.displayExcerpt, 120) : ''}. ${connections} ${connections === 1 ? 'conexión' : 'conexiones'}.${comp.metaText ? ' ' + comp.metaText + '.' : ''}`;
 
+  const compactFont = Math.max(comp.titleFontSize, 11 / Math.max(0.34, zoom));
+  const compactLine = compactFont * 1.25;
+  const compactLines = Math.max(1, Math.min(3, Math.floor((noteHeight(note, level) - comp.paddingY * 2) / compactLine)));
   const titleTextStyle = {
     color: c.text,
     fontSize: comp.titleFontSize,
@@ -185,7 +189,7 @@ export const NoteNode = memo(function NoteNode({
 
         {level === 'compact' ? (
           <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, overflow: 'hidden' }}>
-            <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines}>{comp.displayTitle}</Text>
+            <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines}>{comp.displayTitle}{compactLines > 1 && comp.displayExcerpt ? ' ' + comp.displayExcerpt : ''}</Text>
           </View>
         ) : (
           <>
