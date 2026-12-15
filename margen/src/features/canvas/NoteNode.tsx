@@ -52,6 +52,7 @@ export function NoteNode({
 
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
+      .enabled(!selectionMode)
       .minDistance(8)
       .onStart(() => {
         'worklet';
@@ -98,7 +99,7 @@ export function NoteNode({
         if (success) runOnJS(handleTap)();
       });
     return Gesture.Race(pan, longPress, tap);
-  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, startX, startY, commitDrag, handleLongPress, handleTap]);
+  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, startX, startY, commitDrag, handleLongPress, handleTap, selectionMode]);
 
   const animatedStyle = useAnimatedStyle(() => {
     const dragging = dragId.value === note.id;
@@ -142,7 +143,7 @@ export function NoteNode({
         onAccessibilityTap={handleTap}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === 'activate') handleTap();
-          else if (event.nativeEvent.actionName === 'longpress') onLongPress(note.id);
+          else if (event.nativeEvent.actionName === 'longpress') handleLongPress();
         }}
         onLayout={onLayout}
       >
@@ -158,7 +159,7 @@ export function NoteNode({
           <Image
             source={{ uri: note.imageUri }}
             style={[styles.thumb, { height: nodeMetrics.thumbnailHeight, backgroundColor: c.subtle }]}
-            contentFit="cover"
+            contentFit="contain"
             accessible={false}
           />
         ) : null}
