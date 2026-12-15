@@ -396,3 +396,15 @@ export function compassHandleAt(p: Point, guide: CompassGuide, tolerance: number
   }
   return null;
 }
+
+/** Move both ruler endpoints together: length and angle are invariant. */
+export function translateRuler(guide: RulerGuide, dx: number, dy: number): RulerGuide {
+  return { p1: { x: guide.p1.x + dx, y: guide.p1.y + dy }, p2: { x: guide.p2.x + dx, y: guide.p2.y + dy } };
+}
+
+/** Integrate successive pointer angles without a discontinuity at 0/360°. */
+export function advanceCompassSweep(sweep: number, previousAngle: number, nextAngle: number): number {
+  const delta = ((nextAngle - previousAngle) % 360 + 540) % 360 - 180;
+  const next = clamp(sweep + delta, -360, 360);
+  return Math.abs(next) < 1 ? (next < 0 ? -1 : 1) : next;
+}
