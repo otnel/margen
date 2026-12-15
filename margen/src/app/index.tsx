@@ -4,6 +4,7 @@ import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Svg, { Line } from 'react-native-svg';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
@@ -32,7 +33,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
-import { detailLevel, groupNotes, indexNotes, intersects, nearestEdge, queryNotes, visibleWorld } from '@/features/canvas/spatial';
+import { detailLevel, groupConnections, groupNotes, indexNotes, intersects, nearestEdge, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import {
   cameraCenteredOnNote,
@@ -314,7 +315,11 @@ export default function CanvasScreen() {
   const hitContextRef = useRef({ spatialIndex, visibleEdges, byId });
   useEffect(() => { hitContextRef.current = { spatialIndex, visibleEdges, byId }; }, [spatialIndex, visibleEdges, byId]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
-  const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - 160, y: g.y - 90, w: 320, h: 180 }, viewRect)), [groups, viewRect]);
+  const overviewEdges = useMemo(() => detail === 'overview' ? groupConnections(notes, edges) : [], [notes, edges, detail]);
+  const groupWidth = 96 / Math.max(0.15, renderCamera.z);
+  const groupHeight = 56 / Math.max(0.15, renderCamera.z);
+  const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - groupWidth / 2, y: g.y - groupHeight / 2, w: groupWidth, h: groupHeight }, viewRect)), [groups, viewRect, groupWidth, groupHeight]);
+  const visibleGroupById = useMemo(() => new Map(visibleGroups.map(g => [g.id, g])), [visibleGroups]);
   const worldBounds = useMemo(() => {
     // Keep the native view bounded to the mounted content, not the entire workspace.
     const b = edgeBounds(visibleNotes);
@@ -766,18 +771,26 @@ export default function CanvasScreen() {
             dragY={dragY}
             theme={theme}
           />
+          {detail === 'overview' ? <Svg pointerEvents="none" width={worldBounds.w} height={worldBounds.h} style={StyleSheet.absoluteFill}>
+            {overviewEdges.map(edge => {
+              const a = visibleGroupById.get(edge.source), b = visibleGroupById.get(edge.target);
+              if (!a || !b) return null;
+              return <Line key={`${edge.source}|${edge.target}`} x1={a.x - originX} y1={a.y - originY} x2={b.x - originX} y2={b.y - originY} stroke={c.connector} strokeWidth={Math.min(2.5, 1 + Math.log2(edge.count) * 0.4) / Math.max(0.15, renderCamera.z)} />;
+            })}
+          </Svg> : null}
           {detail === 'overview' ? visibleGroups.map(group => (
             <Pressable key={group.id} accessibilityRole="button" accessibilityLabel={`${group.count} notas en esta región. Acercar`} onPress={() => {
               const vp = viewportRef.current;
               const z = 0.65;
-              applyCamera({ z, x: vp.width / 2 - group.x * z, y: vp.height / 2 - group.y * z }, true, true);
-            }} style={[styles.groupNode, { left: group.x - originX - 150, top: group.y - originY - 70, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
-              <Text style={{ color: c.text, fontSize: 42, fontWeight: '500' }}>{group.count}</Text>
-              <Text style={{ color: c.muted, fontSize: 32 }} numberOfLines={1}>{truncate(deriveSummary(group.representative.body).title, 26)}</Text>
+              const gx = group.rect.x + group.rect.w / 2, gy = group.rect.y + group.rect.h / 2;
+              applyCamera({ z, x: vp.width / 2 - gx * z, y: vp.height / 2 - gy * z }, true, true);
+            }} style={[styles.groupNode, { left: group.x - originX - groupWidth / 2, top: group.y - originY - groupHeight / 2, width: groupWidth, height: groupHeight, borderRadius: 8 / renderCamera.z, borderWidth: 1 / renderCamera.z, padding: 8 / renderCamera.z, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
+              <Text style={{ color: c.text, fontSize: 16 / renderCamera.z, fontWeight: '500' }}>{group.count}</Text>
+              <Text style={{ color: c.muted, fontSize: 12 / renderCamera.z }} numberOfLines={1}>{truncate(deriveSummary(group.representative.body).title, 26)}</Text>
             </Pressable>
           )) : detail === 'compact' ? visibleNotes.map(note => (
             <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Acercar nota: ${deriveSummary(note.body).title}`} onPress={() => centerOnNote(note)} style={[styles.compactNode, { left: note.placement.x - originX, top: note.placement.y - originY, width: note.placement.width, height: note.placement.height, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
-              <Text style={{ color: c.text, fontSize: 24, lineHeight: 29 }} numberOfLines={1}>{deriveSummary(note.body).title}</Text>
+              <Text style={{ color: c.text, fontSize: 12 / renderCamera.z, lineHeight: 16 / renderCamera.z }} numberOfLines={1}>{deriveSummary(note.body).title}</Text>
             </Pressable>
           )) : visibleNotes.map((note) => (
             <NoteNode
@@ -1110,7 +1123,7 @@ export default function CanvasScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  groupNode: { position: 'absolute', width: 300, height: 140, borderRadius: 12, borderWidth: 2, padding: 16, justifyContent: 'center' },
+  groupNode: { position: 'absolute', justifyContent: 'center', overflow: 'hidden' },
   compactNode: { position: 'absolute', borderRadius: 8, borderWidth: 1.5, padding: 10, justifyContent: 'center', overflow: 'hidden' },
   viewport: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden' },
   world: { position: 'absolute', left: 0, top: 0, transformOrigin: 'top left', overflow: 'visible' },
