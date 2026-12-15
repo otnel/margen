@@ -35,7 +35,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
-import { detailLevel, groupConnections, groupNotes, indexNotes, intersects, nearestEdge, queryNotes, visibleWorld } from '@/features/canvas/spatial';
+import { allocateConnectorPorts, buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import {
   cameraCenteredOnNote,
@@ -75,7 +75,7 @@ function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
         uri = null;
       }
     }
-    return { ...n, placement: { ...n.placement, height: estimateNodeHeight(n) }, imageUri: uri };
+    return { ...n, placement: { ...n.placement, height: n.placement.height > 20 ? n.placement.height : estimateNodeHeight(n) }, imageUri: uri };
   });
 }
 
@@ -94,7 +94,10 @@ export default function CanvasScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [zoomLabel, setZoomLabel] = useState(100);
-  const [renderCamera, setRenderCamera] = useState<CameraState>({ x: 0, y: 0, z: 1 });
+  const [renderCamera, setCameraSnapshot] = useState<CameraState & { level: ReturnType<typeof detailLevel> }>({ x: 0, y: 0, z: 1, level: 'detail' });
+  const setRenderCamera = useCallback((camera: CameraState) => {
+    setCameraSnapshot(prev => ({ ...camera, level: stableDetailLevel(camera.z, prev.level) }));
+  }, []);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
@@ -155,7 +158,7 @@ export default function CanvasScreen() {
       if (!prev || Math.floor(next.x / 128) !== Math.floor(prev.x / 128) ||
           Math.floor(next.y / 128) !== Math.floor(prev.y / 128) ||
           Math.floor(Math.log(next.z) * 10) !== Math.floor(Math.log(prev.z) * 10) ||
-          detailLevel(next.z) !== detailLevel(prev.z)) runOnJS(setRenderCamera)(next);
+          [0.30, 0.38, 0.60, 0.70].some(t => (next.z < t) !== (prev.z < t))) runOnJS(setRenderCamera)(next);
     },
   );
 
@@ -180,7 +183,7 @@ export default function CanvasScreen() {
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (persist && wid) saveCamera(wid, next).catch(() => {});
-  }, [camX, camY, camZ, reduceMotion]);
+  }, [camX, camY, camZ, reduceMotion, setRenderCamera]);
 
   const persistCameraFromShared = useCallback(() => {
     const next: CameraState = { x: camX.value, y: camY.value, z: camZ.value };
@@ -188,7 +191,7 @@ export default function CanvasScreen() {
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (wid && !loadingWorkspaceRef.current) saveCamera(wid, next).catch(() => {});
-  }, [camX, camY, camZ]);
+  }, [camX, camY, camZ, setRenderCamera]);
 
   const loadWorkspaces = useCallback(async () => {
     const list = await listWorkspaces();
@@ -304,8 +307,7 @@ export default function CanvasScreen() {
   }, []);
 
   const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
-  const byId = useMemo(() => new Map(notes.map(n => [n.id, n])), [notes]);
-  const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : detailLevel(renderCamera.z);
+  const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : renderCamera.level;
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
   const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
   const visibleIds = useMemo(() => new Set(visibleNotes.map(n => n.id)), [visibleNotes]);
@@ -324,8 +326,11 @@ export default function CanvasScreen() {
     }
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
-  const hitContextRef = useRef({ spatialIndex, visibleEdges, byId });
-  useEffect(() => { hitContextRef.current = { spatialIndex, visibleEdges, byId }; }, [spatialIndex, visibleEdges, byId]);
+  const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
+  const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, edges), [spatialIndex, edges]);
+  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets]);
+  const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
+  useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
   const overviewEdges = useMemo(() => detail === 'overview' ? groupConnections(notes, edges) : [], [notes, edges, detail]);
   const groupWidth = 96 / Math.max(0.15, renderCamera.z);
@@ -333,10 +338,10 @@ export default function CanvasScreen() {
   const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - groupWidth / 2, y: g.y - groupHeight / 2, w: groupWidth, h: groupHeight }, viewRect)), [groups, viewRect, groupWidth, groupHeight]);
   const worldBounds = useMemo(() => {
     // Keep the native view bounded to the mounted content, not the entire workspace.
-    const b = edgeBounds(visibleNotes);
+    const b = edgeBounds(visibleNotes, renderLevel);
     if (!b || detail === 'overview') return viewRect;
     return b;
-  }, [visibleNotes, viewRect, detail]);
+  }, [visibleNotes, viewRect, detail, renderLevel]);
   const originX = worldBounds.x;
   const originY = worldBounds.y;
   // Las aristas de resumen se dibujan en un SVG del tamaño del viewport (coordenadas de pantalla)
@@ -426,6 +431,7 @@ export default function CanvasScreen() {
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
     if (loadingWorkspaceRef.current || movingNoteIdRef.current) return;
+    if (noteMenu) { setNoteMenu(null); return; }
     if (connectMode) {
       setConnectMode(null);
       setConnectDrag(null);
@@ -433,9 +439,7 @@ export default function CanvasScreen() {
       setSelectedIds(new Set());
       return;
     }
-    const { spatialIndex, visibleEdges, byId } = hitContextRef.current;
-    const level = detailLevel(camZ.value);
-    const renderLevel = level === 'compact' ? 'compact' : 'detail';
+    const { spatialIndex, routes, renderLevel, detail: level } = hitContextRef.current;
     const insideNode = queryNotes(spatialIndex, { x: worldX - 4, y: worldY - 4, w: 8, h: 8 }).some((n) => {
       const r = rectForNote(n, renderLevel);
       return worldX >= r.x - 4 && worldX <= r.x + r.w + 4 && worldY >= r.y - 4 && worldY <= r.y + r.h + 4;
@@ -458,7 +462,7 @@ export default function CanvasScreen() {
       if (focusedEdgeId) setFocusedEdgeId(null);
       return;
     }
-    const edge = nearestEdge(visibleEdges, byId, worldX, worldY, 12 / camZ.value, renderLevel);
+    const edge = hitCanvasRoutes(routes, worldX, worldY, 12 / camZ.value);
     if (edge) {
       setFocusedEdgeId(edge.id);
       setNoteMenu(null);
@@ -471,7 +475,7 @@ export default function CanvasScreen() {
     }
     const spot = findFreeSpot(notesRef.current, worldX - DEFAULT_NOTE_WIDTH / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
-  }, [openNewNoteAt, camZ, focusedEdgeId, connectMode]);
+  }, [openNewNoteAt, camZ, focusedEdgeId, connectMode, noteMenu]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
@@ -600,16 +604,12 @@ export default function CanvasScreen() {
     applyCamera(cam, true);
   }, [applyCamera, insets.top, insets.bottom, camZ]);
 
-  const zoomToNoteFromCompact = useCallback((id: string) => {
-    const note = notesRef.current.find((n) => n.id === id);
-    if (note) centerOnNote(note);
-  }, [centerOnNote]);
-
   const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
-    for (let i = notesRef.current.length - 1; i >= 0; i -= 1) {
-      const note = notesRef.current[i];
+    const candidates = queryNotes(hitContextRef.current.spatialIndex, { x: x - 12, y: y - 12, w: 24, h: 24 });
+    for (let i = candidates.length - 1; i >= 0; i -= 1) {
+      const note = candidates[i];
       if (note.id === excludeId) continue;
-      const r = rectForNote(note, 'detail');
+      const r = rectForNote(note, hitContextRef.current.renderLevel);
       if (x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6) return note;
     }
     return null;
@@ -646,7 +646,8 @@ export default function CanvasScreen() {
   const handleConnectDragStart = useCallback((id: string) => {
     const note = notesRef.current.find((n) => n.id === id);
     if (!note) return;
-    const r = rectForNote(note, 'detail');
+    setNoteMenu(null);
+    const r = rectForNote(note, hitContextRef.current.renderLevel);
     setConnectDrag({ sourceId: id, x: r.x + r.w, y: r.y + r.h / 2 });
   }, []);
 
@@ -669,12 +670,8 @@ export default function CanvasScreen() {
       if (id !== connectMode.sourceId) void finalizeConnection(connectMode.sourceId, id);
       return;
     }
-    if (detail === 'compact') {
-      zoomToNoteFromCompact(id);
-      return;
-    }
     openNote(id);
-  }, [connectMode, finalizeConnection, detail, zoomToNoteFromCompact, openNote]);
+  }, [connectMode, finalizeConnection, openNote]);
 
   const handleNoteLongPress = useCallback((id: string) => {
     if (connectMode) {
@@ -771,6 +768,8 @@ export default function CanvasScreen() {
     const existing = heightTimers.current.get(id);
     if (existing) clearTimeout(existing);
     heightTimers.current.set(id, setTimeout(() => {
+      heightTimers.current.delete(id);
+      if (workspaceIdRef.current !== wid) return;
       const latest = notesRef.current.find((n) => n.id === id);
       if (latest) updatePlacement(id, wid, { height: latest.placement.height }).catch(() => {});
     }, 700));
@@ -949,14 +948,8 @@ export default function CanvasScreen() {
 
   const relationAnchor = useMemo(() => {
     if (!relationPopover || !relationEdge) return null;
-    const byId = new Map(notes.map((n) => [n.id, n]));
-    const a = byId.get(relationEdge.sourceId);
-    const b = byId.get(relationEdge.targetId);
-    if (!a || !b) return null;
-    const level = detail === 'compact' ? 'compact' : 'detail';
-    const obstacles: Rect[] = [];
-    for (const n of notes) if (n.id !== a.id && n.id !== b.id) obstacles.push(rectForNote(n, level));
-    const route = routeEdge(rectForNote(a, level), rectForNote(b, level), obstacles, { clearance: 10, cornerRadius: 10 });
+    const route = routes.find(item => item.edge.id === relationEdge.id)?.route;
+    if (!route) return null;
     const z = renderCamera.z;
     return {
       x: route.labelPoint.x * z + renderCamera.x,
@@ -964,32 +957,25 @@ export default function CanvasScreen() {
       w: 1,
       h: 1,
     };
-  }, [relationPopover, relationEdge, notes, detail, renderCamera.x, renderCamera.y, renderCamera.z]);
+  }, [relationPopover, relationEdge, routes, renderCamera.x, renderCamera.y, renderCamera.z]);
 
   const connectTargetId = useMemo(() => {
     if (!connectDrag) return null;
-    for (const n of notes) {
-      if (n.id === connectDrag.sourceId) continue;
-      const r = rectForNote(n, 'detail');
-      if (connectDrag.x >= r.x - 6 && connectDrag.x <= r.x + r.w + 6 && connectDrag.y >= r.y - 6 && connectDrag.y <= r.y + r.h + 6) {
-        return n.id;
-      }
-    }
-    return null;
-  }, [connectDrag, notes]);
+    return findNoteAtWorld(connectDrag.x, connectDrag.y, connectDrag.sourceId)?.id ?? null;
+  }, [connectDrag, findNoteAtWorld]);
 
   const selectedHandleNote = useMemo(() => {
-    if (selectedIds.size !== 1 || movingNoteId || suggestionFlow || noteMenu || relationPopover || sheet) return null;
-    if (!selectionMode && !connectMode) return null;
-    const id = [...selectedIds][0];
+    if (movingNoteId || suggestionFlow || relationPopover || sheet) return null;
+    const id = connectDrag?.sourceId ?? (noteMenu?.mode === 'main' ? noteMenu.noteId : null) ?? ((selectionMode || connectMode) && selectedIds.size === 1 ? [...selectedIds][0] : null);
+    if (!id) return null;
     return notes.find((n) => n.id === id) ?? null;
-  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes]);
+  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes, connectDrag?.sourceId]);
 
   const connectHandleInfo = useMemo(() => {
     if (!selectedHandleNote) return null;
-    const r = rectForNote(selectedHandleNote, 'detail');
+    const r = rectForNote(selectedHandleNote, renderLevel);
     return { noteId: selectedHandleNote.id, anchor: { x: r.x + r.w, y: r.y + r.h / 2 } };
-  }, [selectedHandleNote]);
+  }, [selectedHandleNote, renderLevel]);
   const suggestionView = useMemo(() => {
     if (!suggestionFlow) return null;
     if (!notes.some((n) => n.id === suggestionFlow.sourceId)) return null;
@@ -1050,7 +1036,7 @@ export default function CanvasScreen() {
           {detail !== 'overview' ? (
             <EdgesLayer
               notes={visibleNotes}
-              edges={visibleEdges}
+              routes={routes}
               camZ={camZ}
               zoom={renderCamera.z}
               suggestion={suggestionLine}
@@ -1107,11 +1093,12 @@ export default function CanvasScreen() {
                   originX={originX}
                   originY={originY}
                   selected={selectedIds.has(note.id)}
-                  targeted={connectDrag ? connectTargetId === note.id : false}
+                  targeted={connectDrag ? connectTargetId === note.id : noteMenu?.noteId === note.id}
                   selectionMode={selectionMode}
                   connections={counts.get(note.id) ?? 0}
                   theme={theme}
                   camZ={camZ}
+                  zoom={detail === 'compact' ? renderCamera.z : 1}
                   dragId={dragId}
                   dragX={dragX}
                   dragY={dragY}
@@ -1301,7 +1288,7 @@ export default function CanvasScreen() {
         const anchor = { x: r.x * z + renderCamera.x, y: r.y * z + renderCamera.y, w: r.w * z, h: r.h * z };
         const size = noteMenu.mode === 'main' ? { w: 204, h: 140 } : { w: 240, h: 320 };
         return (
-          <AnchoredPopover anchor={anchor} size={size} onClose={() => setNoteMenu(null)} testID="note-context-menu">
+          <AnchoredPopover anchor={anchor} size={size} nonModal onClose={() => setNoteMenu(null)} testID="note-context-menu">
             {noteMenu.mode === 'main' ? (
               <>
                 <PopoverRow

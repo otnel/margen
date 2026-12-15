@@ -51,17 +51,10 @@ export interface DocumentMediaRange {
 /** Rangos de líneas de medio en el cuerpo, incluyendo su salto de línea. */
 export function findMediaRanges(body: string): DocumentMediaRange[] {
   const ranges: DocumentMediaRange[] = [];
-  const re = /[^\r\n]*(?:\r\n|\n|\r|$)/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(body)) !== null) {
-    if (match[0].length === 0) break;
-    const line = match[0].replace(/(?:\r\n|\n|\r)$/, '');
+  visitDocumentLines(body, (line, start, end) => {
     const token = parseMediaTokenLine(line);
-    if (token) {
-      ranges.push({ start: match.index, end: match.index + match[0].length, attachmentId: token.attachmentId, widthScale: token.widthScale });
-    }
-    if (match.index + match[0].length >= body.length) break;
-  }
+    if (token) ranges.push({ start, end, attachmentId: token.attachmentId, widthScale: token.widthScale });
+  });
   return ranges;
 }
 
@@ -124,8 +117,57 @@ export function removeAttachmentToken(body: string, attachmentId: string): strin
 }
 
 export function updateMediaTokenWidth(body: string, attachmentId: string, widthScale: number): string {
-  const w = clampWidthScale(widthScale);
-  const escaped = attachmentId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`!\\[margen\\]\\(adjunto:\\/\\/${escaped}(?:\\?w=[0-9.]+)?\\)`, 'g');
-  return body.replace(re, mediaToken(attachmentId, w));
+  let next = body;
+  const ranges = findMediaRanges(body).filter(r => r.attachmentId === attachmentId);
+  for (const range of ranges.reverse()) {
+    const original = next.slice(range.start, range.end);
+    const updated = original.replace(/!\[margen\]\(adjunto:\/\/[^)]+\)/, mediaToken(attachmentId, widthScale));
+    next = next.slice(0, range.start) + updated + next.slice(range.end);
+  }
+  return next;
+}
+
+/** Rewrite only standalone media references, preserving every separator and width. */
+export function remapMediaReferences(body: string, ids: ReadonlyMap<string, string>): string {
+  let result = '', cursor = 0;
+  for (const range of findMediaRanges(body)) {
+    const nextId = ids.get(range.attachmentId);
+    if (!nextId) continue;
+    const original = body.slice(range.start, range.end);
+    result += body.slice(cursor, range.start) + original.replace('adjunto://' + range.attachmentId, 'adjunto://' + nextId);
+    cursor = range.end;
+  }
+  return result + body.slice(cursor);
+}
+
+/** Legacy exports have portable Markdown links, but no exact source or width metadata.
+ * Match only the generated link for an attachment owned by the restored note.
+ */
+export function restoreLegacyMediaLinks(body: string, links: ReadonlyMap<string, string>): string {
+  let result = '', cursor = 0;
+  visitDocumentLines(body, (line, start, end, newline) => {
+    const token = links.get(line);
+    if (!token) return;
+    result += body.slice(cursor, start) + token + newline;
+    cursor = end;
+  });
+  return result + body.slice(cursor);
+}
+
+/** Preserve literal examples in fenced Markdown code, and exact source line endings. */
+export function visitDocumentLines(body: string, visitor: (line: string, start: number, end: number, newline: string) => void): void {
+  let fence: { char: string; size: number } | null = null;
+  const re = /[^\r\n]*(?:\r\n|\n|\r|$)/g;
+  for (const match of body.matchAll(re)) {
+    if (!match[0]) continue;
+    const newline = /(?:\r\n|\n|\r)$/.exec(match[0])?.[0] ?? '';
+    const line = match[0].slice(0, match[0].length - newline.length);
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence.char && marker[1].length >= fence.size && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (marker) { fence = { char: marker[1][0], size: marker[1].length }; continue; }
+    visitor(line, match.index!, match.index! + match[0].length, newline);
+  }
 }

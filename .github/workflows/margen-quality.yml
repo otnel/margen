@@ -1,0 +1,34 @@
+name: Margen quality checks
+on:
+  pull_request:
+    paths:
+      - 'margen/**'
+      - '.github/workflows/margen-quality.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: margen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: margen/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Measure spatial index (synthetic)
+        run: bun tests/benchmarks/spatial.ts 1000 10000 100000

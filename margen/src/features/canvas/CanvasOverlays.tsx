@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,29 +12,39 @@ interface AnchoredPopoverProps {
   size: { w: number; h: number };
   onClose: () => void;
   children: React.ReactNode;
+  nonModal?: boolean;
   testID?: string;
 }
 
 /** Menú flotante junto a un objeto del lienzo. Sin fondo oscuro ni hoja modal. */
-export function AnchoredPopover({ anchor, size, onClose, children, testID }: AnchoredPopoverProps) {
+export function AnchoredPopover({ anchor, size, onClose, children, nonModal = false, testID }: AnchoredPopoverProps) {
   const theme = useTheme();
   const c = theme.colors;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const margins: PopoverMargins = { top: insets.top, bottom: insets.bottom, margin: 12, gap: 10 };
-  const pos = placePopover(anchor, size, { width, height }, margins);
+  const maxHeight = Math.max(1, height - insets.top - insets.bottom - 24);
+  const availableWidth = Math.max(1, width - insets.left - insets.right - 24);
+  const popoverWidth = Math.min(size.w, availableWidth);
+  const [measured, setMeasured] = useState(0);
+  const margins: PopoverMargins = { top: insets.top, bottom: insets.bottom, left: insets.left, right: insets.right, margin: 12, gap: 10 };
+  const pos = placePopover(anchor, { w: popoverWidth, h: Math.min(maxHeight, measured || size.h) }, { width, height }, margins);
   return (
     <View style={styles.overlay} pointerEvents="box-none">
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Cerrar menú contextual" />
+      {!nonModal ? <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Cerrar menú contextual" /> : null}
       <View
         testID={testID}
         accessibilityRole="menu"
+        onAccessibilityEscape={onClose}
+        accessibilityActions={[{ name: 'dismiss', label: 'Cerrar menú' }]}
+        onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'dismiss') onClose(); }}
         style={[
           styles.popover,
-          { left: pos.x, top: pos.y, width: size.w, backgroundColor: c.surface, borderColor: c.divider },
+          { left: pos.x, top: pos.y, width: popoverWidth, maxHeight, backgroundColor: c.surface, borderColor: c.divider },
         ]}
       >
-        {children}
+        <ScrollView bounces={false} keyboardShouldPersistTaps="handled" onContentSizeChange={(_w, h) => setMeasured(h + 10)} style={{ flexGrow: 0, flexShrink: 1 }}>
+          {children}
+        </ScrollView>
       </View>
     </View>
   );
@@ -69,7 +79,7 @@ export function PopoverRow({ icon, label, onPress, danger, disabled, testID, tra
           <Icon name={icon} size={18} color={fg} />
         </View>
       ) : null}
-      <Text style={[theme.typography.label, { color: fg, flex: 1 }]} numberOfLines={1}>{label}</Text>
+      <Text style={[theme.typography.label, { color: fg, flex: 1 }]}  >{label}</Text>
       {trailing ?? null}
     </Pressable>
   );
@@ -98,7 +108,7 @@ export function ConnectionHandle({
   const theme = useTheme();
   const c = theme.colors;
   const z = Math.max(0.15, zoom);
-  const size = 44 / z;
+  const size = (Platform.OS === 'android' ? 48 : 44) / z;
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .minDistance(6)
@@ -139,6 +149,8 @@ export function ConnectionHandle({
         accessibilityRole="button"
         accessibilityLabel="Conectar desde esta nota"
         accessibilityHint="Arrastra hasta otra nota o toca y luego elige una nota destino"
+        accessibilityActions={[{ name: 'activate', label: 'Conectar' }]}
+        onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'activate') onActivate(sourceId); }}
         testID={testID}
         style={[
           styles.handle,
@@ -148,19 +160,19 @@ export function ConnectionHandle({
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: c.surface,
-            borderColor: c.accent,
-            borderWidth: 1.5 / z,
+            backgroundColor: 'transparent',
           },
         ]}
       >
         <View
           pointerEvents="none"
           style={{
-            width: 10 / z,
-            height: 10 / z,
-            borderRadius: 5 / z,
-            backgroundColor: c.accent,
+            width: 12 / z,
+            height: 12 / z,
+            borderRadius: 6 / z,
+            borderColor: c.accent,
+            borderWidth: 1.5 / z,
+            backgroundColor: c.surface,
           }}
         />
       </Animated.View>
@@ -207,7 +219,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   row: {
-    minHeight: 44,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

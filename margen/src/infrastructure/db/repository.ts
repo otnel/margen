@@ -1,6 +1,6 @@
 import { getDb, isFtsAvailable } from './database';
 import { deriveSummary, normalizeText } from '@/domain/text';
-import { stripMediaTokens } from '@/domain/mediaTokens';
+import { findMediaRanges, stripMediaTokens } from '@/domain/mediaTokens';
 import { newId } from '@/domain/ids';
 import { createEdge, type CreateEdgeInput } from '@/domain/graph';
 import {
@@ -59,6 +59,8 @@ interface GraphNoteRow extends NoteRow {
   attachment_count: number;
   image_uri: string | null;
   sketch_count: number;
+  sketch_attachment_id: string | null;
+  sketch_updated_at: string | null;
 }
 
 interface EdgeRow {
@@ -156,6 +158,8 @@ function mapGraphNote(row: GraphNoteRow): NoteWithPlacement {
     attachmentCount: row.attachment_count,
     imageUri: row.image_uri,
     hasSketch: row.sketch_count > 0,
+    sketchAttachmentId: row.sketch_attachment_id,
+    sketchUpdatedAt: row.sketch_updated_at,
   };
 }
 
@@ -327,7 +331,9 @@ const GRAPH_NOTE_SELECT = `
          p.x, p.y, p.width, p.height,
          (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id) AS attachment_count,
          (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count
+         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count,
+         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
+         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
   FROM notes n
   JOIN placements p ON p.note_id = n.id
 `;
@@ -557,7 +563,9 @@ export async function searchNotes(workspaceId: string, query: string, limit = 20
                 p.x, p.y, p.width, p.height,
                 (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id) AS attachment_count,
                 (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count
+                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.kind = 'sketch') AS sketch_count,
+         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
+         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
          FROM notes_fts
          JOIN notes n ON n.id = notes_fts.note_id
          JOIN placements p ON p.note_id = n.id
@@ -887,12 +895,31 @@ export async function updateAttachmentMeta(
   await getDb().runAsync(`UPDATE attachments SET ${fields.join(', ')} WHERE id = ? AND workspace_id = ?`, values);
 }
 
-export async function deleteAttachment(attachmentId: string, workspaceId: string): Promise<{ localUris: string[] }> {
+export async function deleteAttachment(attachmentId: string, workspaceId: string, document?: { noteId: string; expectedBody: string }): Promise<{ localUris: string[]; body?: string }> {
   const db = getDb();
   const uris: string[] = [];
+  let body: string | undefined;
   await db.withExclusiveTransactionAsync(async (txn) => {
     const row = await txn.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ? AND workspace_id = ?', [attachmentId, workspaceId]);
-    if (!row) return;
+    if (!row) throw new Error('El medio ya no existe.');
+    if (document) {
+      if (row.note_id !== document.noteId) throw new Error('El medio no pertenece a esta nota.');
+      const note = await txn.getFirstAsync<NoteRow>('SELECT * FROM notes WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL', [document.noteId, workspaceId]);
+      if (!note || note.body !== document.expectedBody) throw new Error('La nota cambió. Vuelve a intentar quitar el medio.');
+      // Do not normalize unrelated whitespace or fenced content during removal.
+      let next = note.body;
+      const ranges = findMediaRanges(next).filter(token => token.attachmentId === attachmentId);
+      for (const token of ranges.reverse()) next = next.slice(0, token.start) + next.slice(token.end);
+      if (next !== note.body) {
+        await txn.runAsync('UPDATE notes SET body = ?, preview = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND workspace_id = ?', [next, deriveSummary(next).excerpt, nowIso(), note.id, workspaceId]);
+        if (isFtsAvailable()) {
+          await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [note.id]);
+          const searchable = stripMediaTokens(next);
+          if (searchable.trim()) await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [note.id, workspaceId, searchable]);
+        }
+      }
+      body = next;
+    }
     uris.push(row.local_uri);
     const sketch = await txn.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
     if (sketch) {
@@ -901,7 +928,7 @@ export async function deleteAttachment(attachmentId: string, workspaceId: string
     }
     await txn.runAsync('DELETE FROM attachments WHERE id = ? AND workspace_id = ?', [attachmentId, workspaceId]);
   });
-  return { localUris: [...new Set(uris)] };
+  return { localUris: [...new Set(uris)], body };
 }
 
 export async function listAllAttachmentsForWorkspace(workspaceId: string): Promise<Attachment[]> {

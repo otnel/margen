@@ -40,6 +40,8 @@ export interface NoteWithPlacement extends Note {
   attachmentCount: number;
   imageUri?: string | null;
   hasSketch?: boolean;
+  sketchAttachmentId?: string | null;
+  sketchUpdatedAt?: string | null;
 }
 
 export const EDGE_TYPE_VALUES = [

@@ -29,16 +29,15 @@ export function estimateNodeHeight(note: Pick<NoteWithPlacement, 'body' | 'attac
   return composeNote(note).estimatedHeight;
 }
 
-export function noteHeight(note: NoteWithPlacement, level: NoteRenderLevel = 'detail'): number {
+export function noteHeight(note: NoteWithPlacement, _level: NoteRenderLevel = 'detail'): number {
   const comp = composeNote(note);
-  if (level === 'compact') return comp.compactHeight;
   return note.placement.height > 20 ? note.placement.height : comp.estimatedHeight;
 }
 
 /** Rectángulo visible de una nota: ancho editorial según contenido + alto medido o compacto. */
 export function rectForNote(note: NoteWithPlacement, level: NoteRenderLevel = 'detail'): Rect {
   const comp = composeNote(note);
-  const h = level === 'compact' ? comp.compactHeight : note.placement.height > 20 ? note.placement.height : comp.estimatedHeight;
+  const h = noteHeight(note, level);
   return { x: note.placement.x, y: note.placement.y, w: comp.width, h };
 }
 
@@ -314,10 +313,32 @@ export interface RoutedConnector {
 export interface RouteOptions {
   clearance?: number;
   cornerRadius?: number;
+  /** Allocated offsets along the facing sides, in world units. */
+  sourceOffset?: number;
+  targetOffset?: number;
 }
 
 function pointInInflated(p: Point, o: Rect, inflate: number): boolean {
   return p.x >= o.x - inflate && p.x <= o.x + o.w + inflate && p.y >= o.y - inflate && p.y <= o.y + o.h + inflate;
+}
+
+function pathHitsRect(samples: Point[], rect: Rect, inflate: number): boolean {
+  const left = rect.x - inflate, right = rect.x + rect.w + inflate;
+  const top = rect.y - inflate, bottom = rect.y + rect.h + inflate;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1], b = samples[i];
+    if (pointInInflated(a, rect, inflate) || pointInInflated(b, rect, inflate)) return true;
+    let enter = 0, exit = 1;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const clip = (p: number, q: number) => {
+      if (p === 0) return q >= 0;
+      const r = q / p;
+      if (p < 0) enter = Math.max(enter, r); else exit = Math.min(exit, r);
+      return enter <= exit;
+    };
+    if (clip(-dx, a.x-left) && clip(dx, right-a.x) && clip(-dy,a.y-top) && clip(dy,bottom-a.y)) return true;
+  }
+  return false;
 }
 
 function arrowBaseOfGeometry(g: EdgeGeometry): ArrowBase {
@@ -409,13 +430,21 @@ function buildPolylineGeometry(rawPoints: Point[], radius: number): PolylineGeom
     segLens.push(l);
     length += l;
   }
-  const samples: Point[] = [];
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    const l = segLens[i];
-    const steps = Math.max(1, Math.ceil(l / 8));
-    for (let s = 0; s < steps; s += 1) {
-      const t = s / steps;
-      samples.push({ x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t });
+  // Sample the actual rounded path (quadratic corners), not the sharp polyline.
+  const samples: Point[] = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1], cur = pts[i], next = pts[i + 1];
+    const dx = cur.x - prev.x, dy = cur.y - prev.y;
+    const ex = next.x - cur.x, ey = next.y - cur.y;
+    const inLen = Math.hypot(dx,dy), outLen = Math.hypot(ex,ey);
+    if (inLen < 0.1 || outLen < 0.1) continue;
+    const r = Math.min(radius, inLen / 2, outLen / 2);
+    const a = { x: cur.x - dx / inLen * r, y: cur.y - dy / inLen * r };
+    const b = { x: cur.x + ex / outLen * r, y: cur.y + ey / outLen * r };
+    samples.push(a);
+    for (let j = 1; j <= 8; j++) {
+      const t = j / 8, u = 1 - t;
+      samples.push({ x: u*u*a.x + 2*u*t*cur.x + t*t*b.x, y: u*u*a.y + 2*u*t*cur.y + t*t*b.y });
     }
   }
   samples.push(pts[pts.length - 1]);
@@ -456,8 +485,36 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
   const clearance = options.clearance ?? 10;
   const cornerRadius = options.cornerRadius ?? 10;
   const g = naturalGeometry(a, b);
-  const naturalSamples = sampleGeometry(g, 20);
-  const blocked = obstacles.some((o) => naturalSamples.some((p) => pointInInflated(p, o, clearance)));
+  const sourceOffset = options.sourceOffset ?? 0;
+  const targetOffset = options.targetOffset ?? 0;
+  const horizontal = prefersHorizontal(a, b);
+  if (sourceOffset || targetOffset) {
+    const clampPort = (v: number, lo: number, length: number) => {
+      const inset = Math.min(8, length / 2);
+      return Math.min(lo + length - inset, Math.max(lo + inset, v));
+    };
+    if (horizontal) {
+      g.p1y = clampPort(g.p1y + sourceOffset, a.y, a.h);
+      g.p2y = clampPort(g.p2y + targetOffset, b.y, b.h);
+      g.c1y = g.p1y; g.c2y = g.p2y;
+      if (Math.abs(g.p1y - g.p2y) > 0.5 && g.kind === 'straight') {
+        const delta = (g.p2x - g.p1x) * 0.35;
+        g.kind = 'curve'; g.c1x = g.p1x + delta; g.c2x = g.p2x - delta;
+      }
+    } else {
+      g.p1x = clampPort(g.p1x + sourceOffset, a.x, a.w);
+      g.p2x = clampPort(g.p2x + targetOffset, b.x, b.w);
+      g.c1x = g.p1x; g.c2x = g.p2x;
+      if (Math.abs(g.p1x - g.p2x) > 0.5 && g.kind === 'straight') {
+        const delta = (g.p2y - g.p1y) * 0.35;
+        g.kind = 'curve'; g.c1y = g.p1y + delta; g.c2y = g.p2y - delta;
+      }
+    }
+    g.labelX = (g.p1x + 3 * g.c1x + 3 * g.c2x + g.p2x) / 8;
+    g.labelY = (g.p1y + 3 * g.c1y + 3 * g.c2y + g.p2y) / 8;
+  }
+  const naturalSamples = sampleGeometry(g, 24);
+  const blocked = obstacles.some(o => pathHitsRect(naturalSamples, o, clearance));
   if (!blocked) {
     return {
       kind: g.kind,
@@ -476,8 +533,8 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
 
   if (prefersHorizontal(a, b)) {
     const dir = bcx >= acx ? 1 : -1;
-    const p1 = { x: dir > 0 ? a.x + a.w : a.x, y: acy };
-    const p2 = { x: dir > 0 ? b.x : b.x + b.w, y: bcy };
+    const p1 = { x: g.p1x, y: g.p1y };
+    const p2 = { x: g.p2x, y: g.p2y };
     const gap = (p2.x - p1.x) * dir;
     const stub = Math.max(14, Math.min(40, gap > 0 ? gap * 0.28 : 24));
     const x1 = p1.x + dir * stub;
@@ -489,11 +546,11 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     const relevant = obstacles.filter(
       (o) => o.x - clearance <= spanRight && o.x + o.w + clearance >= spanLeft && o.y - clearance <= bandBottom && o.y + o.h + clearance >= bandTop,
     );
-    let topLane = bandTop - clearance - 4;
-    let bottomLane = bandBottom + clearance + 4;
+    let topLane = bandTop - clearance - cornerRadius - 4;
+    let bottomLane = bandBottom + clearance + cornerRadius + 4;
     for (const o of relevant) {
-      topLane = Math.min(topLane, o.y - clearance - 4);
-      bottomLane = Math.max(bottomLane, o.y + o.h + clearance + 4);
+      topLane = Math.min(topLane, o.y - clearance - cornerRadius - 4);
+      bottomLane = Math.max(bottomLane, o.y + o.h + clearance + cornerRadius + 4);
     }
     for (const laneY of [topLane, bottomLane]) {
       candidates.push(buildPolylineGeometry(
@@ -503,8 +560,8 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     }
   } else {
     const dir = bcy >= acy ? 1 : -1;
-    const p1 = { x: acx, y: dir > 0 ? a.y + a.h : a.y };
-    const p2 = { x: bcx, y: dir > 0 ? b.y : b.y + b.h };
+    const p1 = { x: g.p1x, y: g.p1y };
+    const p2 = { x: g.p2x, y: g.p2y };
     const gap = (p2.y - p1.y) * dir;
     const stub = Math.max(14, Math.min(40, gap > 0 ? gap * 0.28 : 24));
     const y1 = p1.y + dir * stub;
@@ -516,11 +573,11 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     const relevant = obstacles.filter(
       (o) => o.y - clearance <= spanBottom && o.y + o.h + clearance >= spanTop && o.x - clearance <= bandRight && o.x + o.w + clearance >= bandLeft,
     );
-    let leftLane = bandLeft - clearance - 4;
-    let rightLane = bandRight + clearance + 4;
+    let leftLane = bandLeft - clearance - cornerRadius - 4;
+    let rightLane = bandRight + clearance + cornerRadius + 4;
     for (const o of relevant) {
-      leftLane = Math.min(leftLane, o.x - clearance - 4);
-      rightLane = Math.max(rightLane, o.x + o.w + clearance + 4);
+      leftLane = Math.min(leftLane, o.x - clearance - cornerRadius - 4);
+      rightLane = Math.max(rightLane, o.x + o.w + clearance + cornerRadius + 4);
     }
     for (const laneX of [leftLane, rightLane]) {
       candidates.push(buildPolylineGeometry(
@@ -533,7 +590,7 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
   let best = candidates[0];
   let bestScore = Infinity;
   for (const candidate of candidates) {
-    const collisions = candidate.samples.filter((p) => obstacles.some((o) => pointInInflated(p, o, clearance))).length;
+    const collisions = obstacles.filter(o => pathHitsRect(candidate.samples, o, clearance)).length;
     const score = collisions * 100000 + candidate.length;
     if (score < bestScore) {
       bestScore = score;

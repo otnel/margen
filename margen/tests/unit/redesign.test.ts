@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import { placePopover } from '../../src/features/canvas/popover';
+import { allocateConnectorPorts, buildCanvasRoutes, hitCanvasRoutes, stableDetailLevel } from '../../src/features/canvas/spatial';
 import { composeNote } from '../../src/features/canvas/composition';
 import {
   edgeArrowD,
   edgePathD,
   naturalGeometry,
   routeEdge,
+  rectForNote,
   sampleGeometry,
   type Rect,
 } from '../../src/features/canvas/layout';
@@ -51,7 +54,9 @@ describe('sistema de composición de notas', () => {
     expect(comp.width).toBeGreaterThan(composeNote(note('Memoria')).width);
     const prose = composeNote(note('Apuntes de lectura\nUna nota larga sobre memoria, aprendizaje y repaso espaciado para recordar mejor.'));
     expect(prose.kind).toBe('prose');
-    expect(prose.displayExcerpt.length).toBeGreaterThan(0);
+    expect(prose.displayExcerpt).toBe('');
+    expect(prose.displayTitle).toContain('Una nota larga');
+    expect(prose.titleFontWeight).toBe('400');
   });
 
   test('una imagen manda y un bloque de código usa monoespaciada', () => {
@@ -74,15 +79,15 @@ describe('sistema de composición de notas', () => {
 
   test('los adjuntos sin texto reciben un título legible y los bocetos se anuncian', () => {
     expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).displayTitle).toBe('Boceto');
-    expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('Boceto');
+    expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('');
     expect(composeNote(note('Nota', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('Boceto');
     expect(composeNote(note('Nota', { attachmentCount: 3 })).metaText).toBe('3 adjuntos');
   });
 
-  test('el modo compacto conserva tipografía y reduce altura, sin texto centrado', () => {
+  test('el modo compacto conserva la huella espacial, sin texto centrado', () => {
     const prose = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
     const compact = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
-    expect(compact.compactHeight).toBeLessThan(compact.estimatedHeight);
+    expect(compact.compactHeight).toBe(compact.estimatedHeight);
     expect(compact.titleFontSize).toBe(prose.titleFontSize);
     expect(compact.titleFontWeight).toBe(prose.titleFontWeight);
   });
@@ -164,4 +169,61 @@ describe('conectores arquitectónicos', () => {
     }
     expect(controlPressedOpacity).toBeLessThan(1);
   });
+});
+
+test('render and selection share the exact routed geometry', () => {
+  const a = note('A'), b = note('B'), obstacle = note('Barrier');
+  a.id = 'a'; b.id = 'b'; obstacle.id = 'c';
+  b.placement.x = 600; obstacle.placement.x = 250;
+  const edge = { id: 'e', workspaceId: 'w', sourceId: 'a', targetId: 'b', type: 'relacionada', directed: false, provenance: 'manual', createdAt: '' } as const;
+  const routes = buildCanvasRoutes([a,b,obstacle],[edge],'detail');
+  expect(routes.length).toBe(1);
+  const point = routes[0].route.samples[Math.floor(routes[0].route.samples.length / 2)];
+  expect(hitCanvasRoutes(routes,point.x,point.y,10)?.id).toBe('e');
+  expect(hitCanvasRoutes(routes,-500,-500,10)).toBeNull();
+});
+
+test('context menu stays beside its source and inside safe areas', () => {
+  const anchor = {x:100,y:260,w:150,h:80};
+  const result = placePopover(anchor,{w:204,h:150},{width:400,height:800},{top:40,bottom:24});
+  expect(result.y).toBeGreaterThanOrEqual(anchor.y + anchor.h);
+  expect(result.x).toBeGreaterThanOrEqual(12);
+  expect(result.x + 204).toBeLessThanOrEqual(388);
+});
+
+test('zoom thresholds have hysteresis in both directions', () => {
+  expect(stableDetailLevel(0.65,'detail')).toBe('detail');
+  expect(stableDetailLevel(0.65,'compact')).toBe('compact');
+  expect(stableDetailLevel(0.59,'detail')).toBe('compact');
+  expect(stableDetailLevel(0.35,'overview')).toBe('overview');
+  expect(stableDetailLevel(0.35,'compact')).toBe('compact');
+  expect(stableDetailLevel(0.39,'overview')).toBe('compact');
+});
+test('parallel facing relationships have separated and deterministic ports', () => {
+  const a = note('Source'); a.id='a';
+  const b = note('Target'); b.id='b'; b.placement.x=700;
+  const edges = ['1','2','3'].map(id=>({id,workspaceId:'w',sourceId:'a',targetId:'b',type:'relacionada',directed:false,provenance:'manual',createdAt:''} as const));
+  const r = buildCanvasRoutes([a,b],edges,'detail');
+  expect(new Set(r.map(x=>x.route.samples[0].y)).size).toBe(3);
+  expect(buildCanvasRoutes([a,b],[...edges].reverse(),'detail').find(x=>x.edge.id==='1')?.route.d).toBe(r[0].route.d);
+});
+
+test('sketch composition reserves a visual surface before loading the preview', () => {
+  const sketch = composeNote(note('', { hasSketch:true, attachmentCount:1, sketchAttachmentId:'sk' }));
+  expect(sketch.kind).toBe('media');
+  expect(sketch.mediaHeight).toBeGreaterThan(100);
+  expect(sketch.showTitle).toBe(false);
+  expect(sketch.displayTitle).toBe('Boceto');
+});
+test('connector ports remain stable when another neighbor leaves the viewport', () => {
+  const a = note('A',{id:'a'}), b = note('B',{id:'b'}), c = note('C',{id:'c'});
+  b.placement.x=700; c.placement.x=700; c.placement.y=180;
+  const edge = (id:string,targetId:string)=>({id,workspaceId:'w',sourceId:'a',targetId,type:'relacionada',directed:false,provenance:'manual',createdAt:''} as const);
+  const edges=[edge('ab','b'),edge('ac','c')];
+  const rects=new Map([a,b,c].map(n=>[n.id,rectForNote(n)]));
+  const offsets=allocateConnectorPorts(rects,edges);
+  const all=buildCanvasRoutes([a,b,c],edges,'detail',offsets);
+  const subset=buildCanvasRoutes([a,b],[edges[0]],'detail',offsets);
+  expect(subset[0].route.samples[0]).toEqual(all[0].route.samples[0]);
+  expect(subset[0].route.arrowBase).toEqual(all[0].route.arrowBase);
 });
