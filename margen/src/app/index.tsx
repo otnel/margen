@@ -427,6 +427,7 @@ export default function CanvasScreen() {
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
     if (loadingWorkspaceRef.current || movingNoteIdRef.current) return;
+    if (noteMenu) { setNoteMenu(null); return; }
     if (connectMode) {
       setConnectMode(null);
       setConnectDrag(null);
@@ -470,7 +471,7 @@ export default function CanvasScreen() {
     }
     const spot = findFreeSpot(notesRef.current, worldX - DEFAULT_NOTE_WIDTH / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
-  }, [openNewNoteAt, camZ, focusedEdgeId, connectMode]);
+  }, [openNewNoteAt, camZ, focusedEdgeId, connectMode, noteMenu]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
@@ -646,7 +647,8 @@ export default function CanvasScreen() {
   const handleConnectDragStart = useCallback((id: string) => {
     const note = notesRef.current.find((n) => n.id === id);
     if (!note) return;
-    const r = rectForNote(note, 'detail');
+    setNoteMenu(null);
+    const r = rectForNote(note, hitContextRef.current.renderLevel);
     setConnectDrag({ sourceId: id, x: r.x + r.w, y: r.y + r.h / 2 });
   }, []);
 
@@ -968,17 +970,17 @@ export default function CanvasScreen() {
   }, [connectDrag, findNoteAtWorld]);
 
   const selectedHandleNote = useMemo(() => {
-    if (selectedIds.size !== 1 || movingNoteId || suggestionFlow || noteMenu || relationPopover || sheet) return null;
-    if (!selectionMode && !connectMode) return null;
-    const id = [...selectedIds][0];
+    if (movingNoteId || suggestionFlow || relationPopover || sheet) return null;
+    const id = connectDrag?.sourceId ?? (noteMenu?.mode === 'main' ? noteMenu.noteId : null) ?? ((selectionMode || connectMode) && selectedIds.size === 1 ? [...selectedIds][0] : null);
+    if (!id) return null;
     return notes.find((n) => n.id === id) ?? null;
-  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes]);
+  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes, connectDrag?.sourceId]);
 
   const connectHandleInfo = useMemo(() => {
     if (!selectedHandleNote) return null;
-    const r = rectForNote(selectedHandleNote, 'detail');
+    const r = rectForNote(selectedHandleNote, renderLevel);
     return { noteId: selectedHandleNote.id, anchor: { x: r.x + r.w, y: r.y + r.h / 2 } };
-  }, [selectedHandleNote]);
+  }, [selectedHandleNote, renderLevel]);
   const suggestionView = useMemo(() => {
     if (!suggestionFlow) return null;
     if (!notes.some((n) => n.id === suggestionFlow.sourceId)) return null;
@@ -1096,7 +1098,7 @@ export default function CanvasScreen() {
                   originX={originX}
                   originY={originY}
                   selected={selectedIds.has(note.id)}
-                  targeted={connectDrag ? connectTargetId === note.id : false}
+                  targeted={connectDrag ? connectTargetId === note.id : noteMenu?.noteId === note.id}
                   selectionMode={selectionMode}
                   connections={counts.get(note.id) ?? 0}
                   theme={theme}
@@ -1290,7 +1292,7 @@ export default function CanvasScreen() {
         const anchor = { x: r.x * z + renderCamera.x, y: r.y * z + renderCamera.y, w: r.w * z, h: r.h * z };
         const size = noteMenu.mode === 'main' ? { w: 204, h: 140 } : { w: 240, h: 320 };
         return (
-          <AnchoredPopover anchor={anchor} size={size} onClose={() => setNoteMenu(null)} testID="note-context-menu">
+          <AnchoredPopover anchor={anchor} size={size} nonModal onClose={() => setNoteMenu(null)} testID="note-context-menu">
             {noteMenu.mode === 'main' ? (
               <>
                 <PopoverRow
