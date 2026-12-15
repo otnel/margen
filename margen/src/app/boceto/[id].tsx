@@ -27,6 +27,8 @@ import { useToast } from '@/components/Toast';
 import { newId } from '@/domain/ids';
 import {
   clamp,
+  advanceCompassSweep,
+  translateRuler,
   compassGuideToElement,
   compassHandleAt,
   compassHandles,
@@ -102,6 +104,7 @@ type GestureState =
   | { kind: 'eraser'; before: SketchDocument; changed: boolean }
   | { kind: 'hand'; start: Point; before: ViewState }
   | { kind: 'ruler-handle'; handle: 'p1' | 'p2'; before: RulerGuide }
+  | { kind: 'ruler-move'; start: Point; before: RulerGuide }
   | { kind: 'ruler-draw'; start: Point; end: Point }
   | { kind: 'compass-handle'; handle: 'center' | 'radius' | 'start' | 'end'; before: CompassGuide; lastAngle: number }
   | { kind: 'compass-draw'; before: CompassGuide }
@@ -125,14 +128,6 @@ function parseNum(text: string): number | null {
 
 function angleDegOf(center: Point, p: Point): number {
   return normalizeDeg(radToDeg(Math.atan2(p.y - center.y, p.x - center.x)));
-}
-
-/** Normaliza a (-180, 180]. */
-function normalizeSignedDeg(deg: number): number {
-  let d = ((deg % 360) + 540) % 360 - 180;
-  if (Object.is(d, -0)) d = 0;
-  if (d === -180) d = 180;
-  return d;
 }
 
 function elementToForm(el: GeometryElement): ElementForm {
@@ -682,7 +677,7 @@ export default function SketchEditorScreen() {
     if (g?.kind === 'eraser' && g.changed) {
       docRef.current = g.before;
       setDoc(g.before);
-    } else if (g?.kind === 'ruler-handle') {
+    } else if ((g?.kind === 'ruler-handle' || g?.kind === 'ruler-move')) {
       updateRulerGuide(g.before);
     } else if (g?.kind === 'compass-handle' || g?.kind === 'compass-draw') {
       updateCompassGuide(g.before);
@@ -743,8 +738,11 @@ export default function SketchEditorScreen() {
       const guide = rulerRef.current;
       if (!guide) return;
       const handle = rulerHandleAt(docPoint, guide, 26 / v.scale);
+      const middle = { x: (guide.p1.x + guide.p2.x) / 2, y: (guide.p1.y + guide.p2.y) / 2 };
       if (handle) {
         gestureRef.current = { kind: 'ruler-handle', handle, before: guide };
+      } else if (distance(docPoint, middle) * v.scale <= 18) {
+        gestureRef.current = { kind: 'ruler-move', start: docPoint, before: guide };
       } else {
         const start = projectOnRuler(docPoint, guide);
         // Touches far from the guide are not accidental straight strokes.
@@ -818,6 +816,8 @@ export default function SketchEditorScreen() {
       setLiveStroke({ id: g.strokeId, color: INK, width: 2.6, points: [...g.points] });
     } else if (g.kind === 'eraser') {
       eraseAtPoint(docPoint, v.scale);
+    } else if (g.kind === 'ruler-move') {
+      updateRulerGuide(translateRuler(g.before, docPoint.x - g.start.x, docPoint.y - g.start.y));
     } else if (g.kind === 'ruler-handle') {
       const cur = rulerRef.current;
       if (!cur) return;
@@ -841,10 +841,8 @@ export default function SketchEditorScreen() {
         updateCompassGuide({ ...cur, startDeg: angleDegOf({ x: cur.cx, y: cur.cy }, docPoint) });
       } else if (g.handle === 'end') {
         const angle = angleDegOf({ x: cur.cx, y: cur.cy }, docPoint);
-        const delta = normalizeSignedDeg(angle - g.lastAngle);
+        const sweep = advanceCompassSweep(cur.sweepDeg, g.lastAngle, angle);
         g.lastAngle = angle;
-        let sweep = clamp(cur.sweepDeg + delta, -360, 360);
-        if (Math.abs(sweep) < 1) sweep = sweep < 0 ? -1 : 1;
         updateCompassGuide({ ...cur, sweepDeg: sweep });
       }
     } else if (g.kind === 'compass-draw') {
@@ -955,6 +953,7 @@ export default function SketchEditorScreen() {
       parts.push(
         <SvgCircle key="ruler-p1" cx={rulerGuide.p1.x} cy={rulerGuide.p1.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
         <SvgCircle key="ruler-p2" cx={rulerGuide.p2.x} cy={rulerGuide.p2.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
+        <SvgCircle key="ruler-center" cx={(rulerGuide.p1.x + rulerGuide.p2.x) / 2} cy={(rulerGuide.p1.y + rulerGuide.p2.y) / 2} r={handleRadius} fill={guideColor} stroke={PAPER} strokeWidth={handleStroke} />,
       );
     }
     if (tool === 'compass' && compassGuide) {
@@ -1114,7 +1113,7 @@ export default function SketchEditorScreen() {
             <Button label={precisionOpen ? "Ocultar valores" : "Valores"} variant="ghost" onPress={() => setPrecisionOpen(v => !v)} />
           </View>
           <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 6 }]}>
-            Arrastra los extremos de la guía o desliza sobre ella para trazar un segmento alineado. Ajusta los valores con exactitud.
+            Mueve el centro, ajusta los extremos o traza sobre la guía. Las medidas son unidades del documento.
           </Text>
           {precisionOpen ? <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
             <View style={styles.fieldsRow}>
@@ -1128,6 +1127,7 @@ export default function SketchEditorScreen() {
               <Button label="Añadir segmento" icon="plus" variant="primary" onPress={addRulerSegment} disabled={!!rulerError} testID="ruler-add" />
             </View>
           </ScrollView> : null}
+          {!precisionOpen && rulerError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{rulerError}</Text> : null}
           {!precisionOpen ? <Button label="Añadir segmento" variant="secondary" onPress={addRulerSegment} disabled={!!rulerError} /> : null}
         </View>
       ) : null}
@@ -1184,6 +1184,7 @@ export default function SketchEditorScreen() {
               <Button label="Confirmar" icon="check" variant="primary" onPress={confirmCompass} disabled={!!compassError} testID="compass-confirm" />
             </View>
           </ScrollView> : null}
+          {!precisionOpen && compassError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{compassError}</Text> : null}
           {!precisionOpen ? <View style={styles.panelActions}>
             <Button label="Confirmar" icon="check" variant="primary" onPress={confirmCompass} disabled={!!compassError} />
           </View> : null}
