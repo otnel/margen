@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { Image } from 'expo-image';
@@ -28,7 +28,7 @@ interface NoteNodeProps {
   onHeight: (id: string, height: number) => void;
 }
 
-export function NoteNode({
+export const NoteNode = memo(function NoteNode({
   note, originX, originY, selected, selectionMode, connections, theme, camZ, dragId, dragX, dragY,
   onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
 }: NoteNodeProps) {
@@ -67,13 +67,15 @@ export function NoteNode({
       })
       .onUpdate((e) => {
         'worklet';
+        if (dragId.value !== note.id || e.numberOfPointers > 1) return;
         dragX.value = e.translationX / camZ.value;
         dragY.value = e.translationY / camZ.value;
       })
       .onEnd((e) => {
         'worklet';
-        const nx = startX.value + e.translationX / camZ.value;
-        const ny = startY.value + e.translationY / camZ.value;
+        if (dragId.value !== note.id || e.numberOfPointers > 1) return;
+        const nx = startX.value + dragX.value;
+        const ny = startY.value + dragY.value;
         dragId.value = '';
         dragX.value = 0;
         dragY.value = 0;
@@ -81,7 +83,7 @@ export function NoteNode({
       })
       .onFinalize((_e, success) => {
         'worklet';
-        if (!success) {
+        if (!success && dragId.value === note.id) {
           dragId.value = '';
           dragX.value = 0;
           dragY.value = 0;
@@ -177,7 +179,7 @@ export function NoteNode({
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 const styles = StyleSheet.create({
   node: {
