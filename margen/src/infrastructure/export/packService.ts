@@ -2,12 +2,12 @@ import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import { deriveSummary } from '@/domain/text';
 import { mediaToken, remapMediaReferences, restoreLegacyMediaLinks } from '@/domain/mediaTokens';
-import { humanizeMediaTokens } from '@/domain/contextPack';
 import { newId } from '@/domain/ids';
 import { utf8Encode } from '@/domain/sha256';
 import { strToU8 } from 'fflate';
 import {
   buildContextPack,
+  humanizeMediaTokens,
   validateContextPack,
   type BuiltContextPack,
   type PackNoteInput,
@@ -210,8 +210,8 @@ export async function importContextPack(zipBytes: Uint8Array): Promise<ImportRes
   for (const item of pack.notes) {
     const newNoteId = noteIdMap.get(item.id)!;
     const owned = pack.manifest.attachments.filter(a => a.noteId === item.id);
-    const ids = new Map(owned.map(a => [a.id, attachmentIdMap.get(a.id)!]));
-    const links = new Map(owned.map(a => [humanizeMediaTokens(mediaToken(a.id), new Map([[a.id, a]])), mediaToken(attachmentIdMap.get(a.id)!)]));
+    const ids = new Map<string, string>(owned.map(a => [a.id, attachmentIdMap.get(a.id)!]));
+    const links = new Map<string, string>(owned.map(a => [humanizeMediaTokens(mediaToken(a.id), new Map([[a.id, a]])), mediaToken(attachmentIdMap.get(a.id)!)]));
     const restoredBody = item.sourceBody !== undefined
       ? remapMediaReferences(item.sourceBody, ids)
       : restoreLegacyMediaLinks(remapMediaReferences(item.body, ids), links);
