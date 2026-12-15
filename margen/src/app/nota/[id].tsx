@@ -48,6 +48,7 @@ import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
 import { InlineMarkdownEditor, type InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
 import { shouldStartUndoGroup } from '@/features/editor/sourceRanges';
+import { moveMediaBlock, type MediaMoveDirection } from '@/features/editor/mediaInteraction';
 import { NativeMediaBlock } from '@/features/editor/NativeMediaBlock';
 import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
 import {
@@ -587,6 +588,19 @@ export default function NoteEditorScreen() {
     commitExternalText(next, selRef.current);
   }, [commitExternalText, pushUndo, updateHistoryFlags]);
 
+  const moveMedia = useCallback((attachmentId:string, direction:MediaMoveDirection) => {
+    if (mediaMutationRef.current) return;
+    const previous=bodyRef.current;
+    const next=moveMediaBlock(previous,attachmentId,direction);
+    if (next===previous) return;
+    const range=findMediaRanges(next).find(r=>r.attachmentId===attachmentId);
+    if (!range) return;
+    pushUndo(previous,selRef.current);
+    redoStackRef.current=[];
+    updateHistoryFlags();
+    commitExternalText(next,{start:range.end,end:range.end});
+  },[commitExternalText,pushUndo,updateHistoryFlags]);
+
   const renderMedia = useCallback((attachmentId: string, widthScale: number) => {
     const att = attachments.find((a) => a.id === attachmentId);
     if (!att) return null;
@@ -603,10 +617,13 @@ export default function NoteEditorScreen() {
         onOpen={() => openAttachment(att)}
         onWidthChange={(scale) => changeMediaWidth(att.id, scale)}
         onContinue={() => continueAfterMedia(att.id)}
+        onMove={direction => moveMedia(att.id,direction)}
+        canMoveUp={selectedMediaId === att.id && moveMediaBlock(body,att.id,-1)!==body}
+        canMoveDown={selectedMediaId === att.id && moveMediaBlock(body,att.id,1)!==body}
         onRemove={() => confirmRemoveAttachment(att)}
       />
     );
-  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth, confirmRemoveAttachment, continueAfterMedia]);
+  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth, confirmRemoveAttachment, continueAfterMedia, body, moveMedia]);
 
   const renderMediaReadOnly = useCallback((attachmentId: string, widthScale: number) => {
     const att = attachments.find((a) => a.id === attachmentId);

@@ -6,7 +6,7 @@ import type { Theme } from '@/design/theme';
 import type { Attachment, SketchDocument } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
 import { clampWidthScale } from '@/domain/mediaTokens';
-import { resizeMediaScale } from './mediaInteraction';
+import { resizeMediaScale, type MediaMoveDirection } from './mediaInteraction';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
 interface NativeMediaBlockProps {
@@ -22,6 +22,9 @@ interface NativeMediaBlockProps {
   onWidthChange?: (scale: number) => void;
   onRemove?: () => void;
   onContinue?: () => void;
+  onMove?: (direction: MediaMoveDirection) => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
 }
 
 interface ActionProps {
@@ -31,9 +34,10 @@ interface ActionProps {
   theme: Theme;
   danger?: boolean;
   disabled?: boolean;
+  iconOnly?: boolean;
 }
 
-function MediaAction({ icon, label, onPress, theme, danger, disabled }: ActionProps) {
+function MediaAction({ icon, label, onPress, theme, danger, disabled, iconOnly }: ActionProps) {
   const c = theme.colors;
   const fg = danger ? c.danger : c.text;
   return (
@@ -45,11 +49,12 @@ function MediaAction({ icon, label, onPress, theme, danger, disabled }: ActionPr
       onPress={onPress}
       style={({ pressed }) => [
         styles.action,
+        iconOnly && styles.iconAction,
         { backgroundColor: pressed ? c.subtle : 'transparent', opacity: disabled ? 0.4 : 1 },
       ]}
     >
       <Icon name={icon} size={15} color={fg} />
-      <Text style={[theme.typography.caption, { color: fg, fontWeight: '600' }]}>{label}</Text>
+      {!iconOnly ? <Text style={[theme.typography.caption, { color: fg, fontWeight: '600' }]}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -60,7 +65,7 @@ function MediaAction({ icon, label, onPress, theme, danger, disabled }: ActionPr
  */
 export function NativeMediaBlock({
   attachment, sketchDoc, widthScale, mediaWidth, theme, selected, readOnly = false,
-  onSelect, onOpen, onWidthChange, onRemove, onContinue,
+  onSelect, onOpen, onWidthChange, onRemove, onContinue, onMove, canMoveUp=false, canMoveDown=false,
 }: NativeMediaBlockProps) {
   const c = theme.colors;
   const [imageStatus, setImageStatus] = useState<{ uri: string; ratio?: number; error?: boolean } | null>(null);
@@ -141,6 +146,8 @@ export function NativeMediaBlock({
         theme={theme}
         onPress={() => onOpen?.()}
       />
+      {onMove && canMoveUp ? <MediaAction icon="arrow-up" label="Mover un bloque arriba" iconOnly theme={theme} onPress={() => onMove(-1)} /> : null}
+      {onMove && canMoveDown ? <MediaAction icon="arrow-down" label="Mover un bloque abajo" iconOnly theme={theme} onPress={() => onMove(1)} /> : null}
       {onContinue ? <MediaAction icon="edit" label="Escribir debajo" theme={theme} onPress={onContinue} /> : null}
       <MediaAction icon="trash" label="Quitar" theme={theme} danger onPress={() => onRemove?.()} />
     </View>
@@ -268,6 +275,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: 6,
   },
+  iconAction: { minWidth: Platform.OS === 'android' ? 48 : 44, paddingHorizontal: 0, justifyContent: 'center' },
   filePress: { minHeight: 44, justifyContent: 'center' },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6 },
 });
