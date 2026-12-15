@@ -77,7 +77,7 @@ export function edgePathD(a: Rect, b: Rect): string {
 }
 
 /** Triángulo de flecha para relaciones dirigidas, apoyado en el extremo destino. */
-export function edgeArrowPoints(a: Rect, b: Rect): string {
+export function edgeArrowPoints(a: Rect, b: Rect, zoom = 1): string {
   'worklet';
   const p = edgeAnchors(a, b);
   let tx = p.p2x - p.c2x;
@@ -90,8 +90,9 @@ export function edgeArrowPoints(a: Rect, b: Rect): string {
   const l2 = Math.hypot(tx, ty) || 1;
   const ux = tx / l2;
   const uy = ty / l2;
-  const size = 9;
-  const half = 4.2;
+  const scale = Math.max(0.15, zoom);
+  const size = 9 / scale;
+  const half = 4.2 / scale;
   const tipX = p.p2x;
   const tipY = p.p2y;
   const baseX = tipX - ux * size;
