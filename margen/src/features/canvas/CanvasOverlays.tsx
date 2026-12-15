@@ -12,11 +12,12 @@ interface AnchoredPopoverProps {
   size: { w: number; h: number };
   onClose: () => void;
   children: React.ReactNode;
+  nonModal?: boolean;
   testID?: string;
 }
 
 /** Menú flotante junto a un objeto del lienzo. Sin fondo oscuro ni hoja modal. */
-export function AnchoredPopover({ anchor, size, onClose, children, testID }: AnchoredPopoverProps) {
+export function AnchoredPopover({ anchor, size, onClose, children, nonModal = false, testID }: AnchoredPopoverProps) {
   const theme = useTheme();
   const c = theme.colors;
   const insets = useSafeAreaInsets();
@@ -29,11 +30,13 @@ export function AnchoredPopover({ anchor, size, onClose, children, testID }: Anc
   const pos = placePopover(anchor, { w: popoverWidth, h: Math.min(maxHeight, measured || size.h) }, { width, height }, margins);
   return (
     <View style={styles.overlay} pointerEvents="box-none">
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Cerrar menú contextual" />
+      {!nonModal ? <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Cerrar menú contextual" /> : null}
       <View
         testID={testID}
         accessibilityRole="menu"
         onAccessibilityEscape={onClose}
+        accessibilityActions={[{ name: 'dismiss', label: 'Cerrar menú' }]}
+        onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'dismiss') onClose(); }}
         style={[
           styles.popover,
           { left: pos.x, top: pos.y, width: popoverWidth, maxHeight, backgroundColor: c.surface, borderColor: c.divider },
