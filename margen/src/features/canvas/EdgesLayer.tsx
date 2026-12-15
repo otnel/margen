@@ -35,7 +35,7 @@ function AnimatedEdge({ edge, sourceRect, targetRect, dragId, dragX, dragY, colo
     const b = { ...targetRect };
     if (dragId.value === edge.sourceId) { a.x += dragX.value; a.y += dragY.value; }
     if (dragId.value === edge.targetId) { b.x += dragX.value; b.y += dragY.value; }
-    return { points: edgeArrowPoints(a, b) };
+    return { points: edgeArrowPoints(a, b, camZ.value) };
   });
   return (
     <>
