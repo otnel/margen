@@ -17,16 +17,17 @@ interface AnimatedEdgeProps {
   dragX: SharedValue<number>;
   dragY: SharedValue<number>;
   color: string;
+  camZ: SharedValue<number>;
 }
 
-function AnimatedEdge({ edge, sourceRect, targetRect, dragId, dragX, dragY, color }: AnimatedEdgeProps) {
+function AnimatedEdge({ edge, sourceRect, targetRect, dragId, dragX, dragY, color, camZ }: AnimatedEdgeProps) {
   const pathProps = useAnimatedProps(() => {
     'worklet';
     const a = { ...sourceRect };
     const b = { ...targetRect };
     if (dragId.value === edge.sourceId) { a.x += dragX.value; a.y += dragY.value; }
     if (dragId.value === edge.targetId) { b.x += dragX.value; b.y += dragY.value; }
-    return { d: edgePathD(a, b) };
+    return { d: edgePathD(a, b), strokeWidth: 1.5 / Math.max(0.15, camZ.value) };
   });
   const arrowProps = useAnimatedProps(() => {
     'worklet';
@@ -34,7 +35,7 @@ function AnimatedEdge({ edge, sourceRect, targetRect, dragId, dragX, dragY, colo
     const b = { ...targetRect };
     if (dragId.value === edge.sourceId) { a.x += dragX.value; a.y += dragY.value; }
     if (dragId.value === edge.targetId) { b.x += dragX.value; b.y += dragY.value; }
-    return { points: edgeArrowPoints(a, b) };
+    return { points: edgeArrowPoints(a, b, camZ.value) };
   });
   return (
     <>
@@ -54,6 +55,7 @@ interface EdgesLayerProps {
   dragX: SharedValue<number>;
   dragY: SharedValue<number>;
   theme: Theme;
+  camZ: SharedValue<number>;
 }
 
 function toLocalRect(note: NoteWithPlacement, origin: { x: number; y: number }): Rect {
@@ -62,7 +64,7 @@ function toLocalRect(note: NoteWithPlacement, origin: { x: number; y: number }):
 }
 
 /** Capa SVG de conectores confirmados y sugerencias discontinuas en coordenadas locales del mundo. */
-export function EdgesLayer({ notes, edges, suggestion, origin, dragId, dragX, dragY, theme }: EdgesLayerProps) {
+export function EdgesLayer({ notes, edges, suggestion, origin, dragId, dragX, dragY, theme, camZ }: EdgesLayerProps) {
   const bounds = edgeBounds(notes);
   if (!bounds) return null;
   const byId = new Map(notes.map((n) => [n.id, n]));
@@ -109,6 +111,7 @@ export function EdgesLayer({ notes, edges, suggestion, origin, dragId, dragX, dr
               dragX={dragX}
               dragY={dragY}
               color={c.connector}
+              camZ={camZ}
             />
           );
         })}

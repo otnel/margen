@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
@@ -35,6 +35,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const switching = useRef(false);
 
   const shown = useMemo(() => {
     const q = normalizeText(filter.trim());
@@ -43,6 +44,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   }, [workspaces, filter]);
 
   const handleCreate = async () => {
+    if (busy || switching.current) return;
     const name = newName.trim();
     if (!name) {
       setError('Escribe un nombre para el espacio.');
@@ -65,13 +67,14 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   };
 
   const startRename = (ws: Workspace) => {
+    if (busy || switching.current) return;
     setEditingId(ws.id);
     setEditName(ws.name);
     setError(null);
   };
 
   const handleRename = async () => {
-    if (!editingId) return;
+    if (!editingId || busy || switching.current) return;
     const name = editName.trim();
     if (!name) {
       setError('El nombre no puede estar vacío.');
@@ -92,6 +95,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   };
 
   const confirmDelete = (ws: Workspace) => {
+    if (busy || switching.current) return;
     Alert.alert(
       'Eliminar espacio',
       `Se eliminarán "${ws.name}" y todas sus notas, conexiones, adjuntos y bocetos. Esta acción no se puede deshacer.`,
@@ -124,7 +128,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   };
 
   return (
-    <Sheet visible title="Espacios" onClose={onClose} testID="workspace-sheet">
+    <Sheet visible title="Espacios" onClose={() => { if (!busy && !switching.current) onClose(); }} testID="workspace-sheet">
       <Text style={[theme.typography.metadata, { color: c.muted }]}>
         Cada espacio guarda sus propias notas, conexiones y adjuntos. Nada se mezcla entre espacios.
       </Text>
@@ -150,9 +154,23 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${ws.name}${active ? ', espacio activo' : ''}. Cambiar a este espacio.`}
+                accessibilityState={{ selected: active, disabled: busy }}
+                disabled={busy}
                 onPress={async () => {
-                  if (!active) await onSwitch(ws.id);
-                  onClose();
+                  if (busy || switching.current) return;
+                  if (active) { onClose(); return; }
+                  switching.current = true;
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await onSwitch(ws.id);
+                    onClose();
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'No se pudo cambiar de espacio.');
+                  } finally {
+                    switching.current = false;
+                    setBusy(false);
+                  }
                 }}
                 style={({ pressed }) => [styles.rowMain, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
               >
@@ -172,6 +190,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
         {shown.length === 0 ? <Text style={[theme.typography.metadata, { color: c.muted, paddingVertical: 8 }]}>Sin espacios que coincidan.</Text> : null}
       </View>
 
+      {error ? <Text style={[theme.typography.metadata, { color: c.danger }]} accessibilityLiveRegion="polite">{error}</Text> : null}
       <View style={[styles.createBox, { borderColor: c.divider }]}>
         <TextField
           label="Nuevo espacio"
@@ -182,7 +201,6 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
           onSubmitEditing={handleCreate}
           returnKeyType="done"
         />
-        {error ? <Text style={[theme.typography.metadata, { color: c.danger }]} accessibilityLiveRegion="polite">{error}</Text> : null}
         <Button label="Crear espacio" icon="plus" variant="primary" onPress={handleCreate} disabled={busy || !newName.trim()} loading={busy && !!newName.trim()} />
       </View>
     </Sheet>

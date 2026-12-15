@@ -1,0 +1,117 @@
+import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
+import { edgeAnchors, rectForNote, type Rect } from './layout';
+
+export type DetailLevel = 'detail' | 'compact' | 'overview';
+export function detailLevel(zoom: number): DetailLevel {
+  'worklet';
+  return zoom < 0.34 ? 'overview' : zoom < 0.65 ? 'compact' : 'detail';
+}
+
+export function visibleWorld(camera: CameraState, width: number, height: number, overscan = 320): Rect {
+  const z = Math.max(0.01, camera.z);
+  return { x: (-camera.x - overscan) / z, y: (-camera.y - overscan) / z, w: (width + 2 * overscan) / z, h: (height + 2 * overscan) / z };
+}
+
+export function intersects(a: Rect, b: Rect): boolean {
+  return a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
+}
+
+const CELL = 512;
+export interface SpatialIndex {
+  cells: Map<string, NoteWithPlacement[]>;
+  large: NoteWithPlacement[];
+  all: NoteWithPlacement[];
+}
+export function indexNotes(notes: NoteWithPlacement[]): SpatialIndex {
+  const cells = new Map<string, NoteWithPlacement[]>();
+  const large: NoteWithPlacement[] = [];
+  for (const note of notes) {
+    const r = rectForNote(note);
+    const x0 = Math.floor(r.x / CELL), x1 = Math.floor((r.x + r.w) / CELL);
+    const y0 = Math.floor(r.y / CELL), y1 = Math.floor((r.y + r.h) / CELL);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) { large.push(note); continue; }
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const key = x + ':' + y;
+      const bucket = cells.get(key);
+      if (bucket) bucket.push(note); else cells.set(key, [note]);
+    }
+  }
+  return { cells, large, all: notes };
+}
+
+export function queryNotes(index: SpatialIndex, rect: Rect): NoteWithPlacement[] {
+  const x0 = Math.floor(rect.x / CELL), x1 = Math.floor((rect.x + rect.w) / CELL);
+  const y0 = Math.floor(rect.y / CELL), y1 = Math.floor((rect.y + rect.h) / CELL);
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return index.all.filter(n => intersects(rectForNote(n), rect));
+  const found = new Map<string, NoteWithPlacement>();
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+    for (const n of index.cells.get(x + ':' + y) ?? []) if (intersects(rectForNote(n), rect)) found.set(n.id, n);
+  }
+  for (const n of index.large) if (intersects(rectForNote(n), rect)) found.set(n.id, n);
+  return [...found.values()];
+}
+
+export interface SpatialGroup { id: string; x: number; y: number; count: number; representative: NoteWithPlacement; rect: Rect }
+export const OVERVIEW_CELL = 768;
+export function groupKey(note: NoteWithPlacement, cell = OVERVIEW_CELL): string {
+  const r = rectForNote(note);
+  return Math.floor((r.x + r.w / 2) / cell) + ':' + Math.floor((r.y + r.h / 2) / cell);
+}
+
+export function groupNotes(notes: NoteWithPlacement[], cell = OVERVIEW_CELL): SpatialGroup[] {
+  const groups = new Map<string, SpatialGroup>();
+  for (const n of notes) {
+    const r = rectForNote(n);
+    const ix = Math.floor((r.x + r.w / 2) / cell), iy = Math.floor((r.y + r.h / 2) / cell);
+    const id = groupKey(n, cell);
+    const g = groups.get(id);
+    if (g) {
+      g.count++;
+      const x = Math.min(g.rect.x, r.x), y = Math.min(g.rect.y, r.y);
+      g.rect = { x, y, w: Math.max(g.rect.x + g.rect.w, r.x + r.w) - x, h: Math.max(g.rect.y + g.rect.h, r.y + r.h) - y };
+    } else groups.set(id, { id, x: (ix + 0.5) * cell, y: (iy + 0.5) * cell, count: 1, representative: n, rect: r });
+  }
+  return [...groups.values()];
+}
+
+function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+
+export function nearestEdge(edges: Edge[], byId: Map<string, NoteWithPlacement>, x: number, y: number, tolerance: number): Edge | null {
+  let best: Edge | null = null, distance = tolerance;
+  for (const e of edges) {
+    const a = byId.get(e.sourceId), b = byId.get(e.targetId);
+    if (!a || !b) continue;
+    const p = edgeAnchors(rectForNote(a), rectForNote(b));
+    let ax = p.p1x, ay = p.p1y;
+    for (let i = 1; i <= 32; i++) {
+      const t = i / 32, u = 1 - t;
+      const bx = u*u*u*p.p1x + 3*u*u*t*p.c1x + 3*u*t*t*p.c2x + t*t*t*p.p2x;
+      const by = u*u*u*p.p1y + 3*u*u*t*p.c1y + 3*u*t*t*p.c2y + t*t*t*p.p2y;
+      const d = segmentDistance(x, y, ax, ay, bx, by);
+      if (d < distance) { distance = d; best = e; }
+      ax = bx; ay = by;
+    }
+  }
+  return best;
+}
+
+export interface OverviewEdge { source: string; target: string; count: number }
+/** Aggregate confirmed links between regions, keeping groups spatially stable. */
+export function groupConnections(notes: NoteWithPlacement[], edges: Edge[], cell = OVERVIEW_CELL): OverviewEdge[] {
+  const keys = new Map(notes.map(n => [n.id, groupKey(n, cell)]));
+  const groups = new Map<string, OverviewEdge>();
+  for (const e of edges) {
+    const a = keys.get(e.sourceId), b = keys.get(e.targetId);
+    if (!a || !b || a === b) continue;
+    // Overview is undirected; original direction stays on the detailed graph.
+    const [source, target] = a < b ? [a,b] : [b,a];
+    const key = source + '|' + target;
+    const existing = groups.get(key);
+    if (existing) existing.count++; else groups.set(key, { source, target, count: 1 });
+  }
+  return [...groups.values()];
+}

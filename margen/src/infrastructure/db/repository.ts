@@ -614,6 +614,37 @@ export async function addEdge(input: CreateEdgeInput): Promise<Edge> {
   return edge;
 }
 
+/** Edit the existing relationship atomically; never delete/recreate its ID or notes. */
+export async function updateEdgeRelation(edgeId: string, workspaceId: string, type: EdgeType, reverse = false): Promise<Edge> {
+  let updated: Edge | null = null;
+  await getDb().withExclusiveTransactionAsync(async txn => {
+    const row = await txn.getFirstAsync<EdgeRow>('SELECT * FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]);
+    if (!row) throw new Error('La conexión ya no existe.');
+    const sourceId = reverse ? row.target_id : row.source_id;
+    const targetId = reverse ? row.source_id : row.target_id;
+    const notes = await txn.getAllAsync<{ id: string; workspace_id: string; deleted_at: string | null }>(
+      'SELECT id, workspace_id, deleted_at FROM notes WHERE id IN (?, ?)', [sourceId, targetId],
+    );
+    if (notes.length !== 2 || notes.some(n => n.workspace_id !== workspaceId || n.deleted_at)) {
+      throw new Error('Las notas ya no están disponibles en este espacio.');
+    }
+    const next = createEdge({ id: row.id, workspaceId, sourceId, targetId, type, provenance: mapEdge(row).provenance, createdAt: row.created_at });
+    const conflicts = await txn.getFirstAsync<{ id: string }>(
+      'SELECT id FROM edges WHERE workspace_id = ? AND id <> ? AND ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))',
+      [workspaceId, edgeId, next.sourceId, next.targetId, next.targetId, next.sourceId],
+    );
+    if (conflicts) throw new Error('Ya existe otra conexión entre estas notas.');
+    const result = await txn.runAsync(
+      'UPDATE edges SET source_id = ?, target_id = ?, type = ?, directed = ?, dedup_key = ? WHERE id = ? AND workspace_id = ?',
+      [next.sourceId, next.targetId, next.type, next.directed ? 1 : 0, `${next.directed ? 'd' : 'u'}:${next.sourceId}:${next.targetId}`, edgeId, workspaceId],
+    );
+    if (result.changes === 0) throw new Error('No se pudo actualizar la conexión.');
+    updated = next;
+  });
+  if (!updated) throw new Error('No se pudo actualizar la conexión.');
+  return updated;
+}
+
 export async function removeEdge(edgeId: string, workspaceId: string): Promise<void> {
   const result = await getDb().runAsync('DELETE FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]);
   if (result.changes === 0) throw new Error('La conexión ya no existe.');
