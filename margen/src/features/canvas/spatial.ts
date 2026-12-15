@@ -1,6 +1,6 @@
 import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
 import type { NoteRenderLevel } from './composition';
-import { rectForNote, routeEdge, type Rect } from './layout';
+import { rectForNote, routeEdge, type Rect, type RoutedConnector } from './layout';
 
 export type DetailLevel = 'detail' | 'compact' | 'overview';
 export function detailLevel(zoom: number): DetailLevel {
@@ -127,4 +127,35 @@ export function groupConnections(notes: NoteWithPlacement[], edges: Edge[], cell
     if (existing) existing.count++; else groups.set(key, { source, target, count: 1 });
   }
   return [...groups.values()];
+}
+
+export interface CanvasRoute {
+  edge: Edge;
+  route: RoutedConnector;
+  sourceRect: Rect;
+  targetRect: Rect;
+}
+
+export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], level: NoteRenderLevel): CanvasRoute[] {
+  const rects = new Map(notes.map(n => [n.id, rectForNote(n, level)]));
+  const result: CanvasRoute[] = [];
+  for (const edge of edges) {
+    const sourceRect = rects.get(edge.sourceId), targetRect = rects.get(edge.targetId);
+    if (!sourceRect || !targetRect) continue;
+    const obstacles = [...rects].filter(([id]) => id !== edge.sourceId && id !== edge.targetId).map(([, rect]) => rect);
+    result.push({ edge, sourceRect, targetRect, route: routeEdge(sourceRect, targetRect, obstacles, { clearance: 10, cornerRadius: 10 }) });
+  }
+  return result;
+}
+
+export function hitCanvasRoutes(routes: readonly CanvasRoute[], x: number, y: number, tolerance: number): Edge | null {
+  let best: Edge | null = null, distance = tolerance;
+  for (const { edge, route } of routes) {
+    for (let j = 1; j < route.samples.length; j++) {
+      const a = route.samples[j - 1], b = route.samples[j];
+      const d = segmentDistance(x, y, a.x, a.y, b.x, b.y);
+      if (d < distance) { distance = d; best = edge; }
+    }
+  }
+  return best;
 }

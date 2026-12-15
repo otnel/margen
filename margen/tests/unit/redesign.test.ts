@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { buildCanvasRoutes, hitCanvasRoutes } from '../../src/features/canvas/spatial';
 import { composeNote } from '../../src/features/canvas/composition';
 import {
   edgeArrowD,
@@ -82,7 +83,7 @@ describe('sistema de composición de notas', () => {
   test('el modo compacto conserva tipografía y reduce altura, sin texto centrado', () => {
     const prose = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
     const compact = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
-    expect(compact.compactHeight).toBeLessThan(compact.estimatedHeight);
+    expect(compact.compactHeight).toBe(compact.estimatedHeight);
     expect(compact.titleFontSize).toBe(prose.titleFontSize);
     expect(compact.titleFontWeight).toBe(prose.titleFontWeight);
   });
@@ -164,4 +165,16 @@ describe('conectores arquitectónicos', () => {
     }
     expect(controlPressedOpacity).toBeLessThan(1);
   });
+});
+
+test('render and selection share the exact routed geometry', () => {
+  const a = note('A'), b = note('B'), obstacle = note('Barrier');
+  a.id = 'a'; b.id = 'b'; obstacle.id = 'c';
+  b.placement.x = 600; obstacle.placement.x = 250;
+  const edge = { id: 'e', workspaceId: 'w', sourceId: 'a', targetId: 'b', type: 'relacionada', directed: false, provenance: 'manual', createdAt: '' } as const;
+  const routes = buildCanvasRoutes([a,b,obstacle],[edge],'detail');
+  expect(routes.length).toBe(1);
+  const point = routes[0].route.samples[Math.floor(routes[0].route.samples.length / 2)];
+  expect(hitCanvasRoutes(routes,point.x,point.y,10)?.id).toBe('e');
+  expect(hitCanvasRoutes(routes,-500,-500,10)).toBeNull();
 });

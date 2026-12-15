@@ -19,7 +19,7 @@ export interface NoteComposition {
   gap: number;
   titleFontSize: number;
   titleLineHeight: number;
-  titleFontWeight: '500' | '600';
+  titleFontWeight: '400' | '500' | '600';
   titleLetterSpacing: number;
   titleFontFamily?: 'monospace';
   excerptFontSize: number;
@@ -85,7 +85,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   let gap: number;
   let titleFontSize: number;
   let titleLineHeight: number;
-  let titleFontWeight: '500' | '600';
+  let titleFontWeight: '400' | '500' | '600';
   let titleLetterSpacing: number;
   let titleFontFamily: 'monospace' | undefined;
   let excerptFontSize: number;
@@ -97,7 +97,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
 
   switch (kind) {
     case 'fragment':
-      width = 176; paddingX = 15; paddingY = 14; gap = 0;
+      width = clampInt(54 + summary.title.length * 9, 112, 196); paddingX = 13; paddingY = 12; gap = 0;
       titleFontSize = 20; titleLineHeight = 27; titleFontWeight = '500'; titleLetterSpacing = -0.3;
       excerptFontSize = 13; excerptLineHeight = 19;
       maxTitleLines = 2; maxExcerptLines = 0;
@@ -124,8 +124,8 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
     case 'prose':
     default:
       width = 236; paddingX = 16; paddingY = 15; gap = 5;
-      titleFontSize = 17; titleLineHeight = 24; titleFontWeight = '500'; titleLetterSpacing = -0.1;
-      excerptFontSize = 14; excerptLineHeight = 21;
+      titleFontSize = 17; titleLineHeight = 24; titleFontWeight = '400'; titleLetterSpacing = -0.1;
+      excerptFontSize = 17; excerptLineHeight = 24;
       maxTitleLines = 3; maxExcerptLines = 4;
       break;
   }
@@ -155,7 +155,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   }
   estimatedHeight = Math.max(40, Math.round(estimatedHeight));
 
-  const compactHeight = Math.round(paddingY * 2 + titleLineHeight);
+  const compactHeight = estimatedHeight;
   const radius = 8;
 
   return {

@@ -29,16 +29,15 @@ export function estimateNodeHeight(note: Pick<NoteWithPlacement, 'body' | 'attac
   return composeNote(note).estimatedHeight;
 }
 
-export function noteHeight(note: NoteWithPlacement, level: NoteRenderLevel = 'detail'): number {
+export function noteHeight(note: NoteWithPlacement, _level: NoteRenderLevel = 'detail'): number {
   const comp = composeNote(note);
-  if (level === 'compact') return comp.compactHeight;
   return note.placement.height > 20 ? note.placement.height : comp.estimatedHeight;
 }
 
 /** Rectángulo visible de una nota: ancho editorial según contenido + alto medido o compacto. */
 export function rectForNote(note: NoteWithPlacement, level: NoteRenderLevel = 'detail'): Rect {
   const comp = composeNote(note);
-  const h = level === 'compact' ? comp.compactHeight : note.placement.height > 20 ? note.placement.height : comp.estimatedHeight;
+  const h = noteHeight(note, level);
   return { x: note.placement.x, y: note.placement.y, w: comp.width, h };
 }
 

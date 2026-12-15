@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -98,7 +98,7 @@ export function ConnectionHandle({
   const theme = useTheme();
   const c = theme.colors;
   const z = Math.max(0.15, zoom);
-  const size = 44 / z;
+  const size = (Platform.OS === 'android' ? 48 : 44) / z;
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .minDistance(6)
@@ -139,6 +139,8 @@ export function ConnectionHandle({
         accessibilityRole="button"
         accessibilityLabel="Conectar desde esta nota"
         accessibilityHint="Arrastra hasta otra nota o toca y luego elige una nota destino"
+        accessibilityActions={[{ name: 'activate', label: 'Conectar' }]}
+        onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'activate') onActivate(sourceId); }}
         testID={testID}
         style={[
           styles.handle,
@@ -148,19 +150,19 @@ export function ConnectionHandle({
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: c.surface,
-            borderColor: c.accent,
-            borderWidth: 1.5 / z,
+            backgroundColor: 'transparent',
           },
         ]}
       >
         <View
           pointerEvents="none"
           style={{
-            width: 10 / z,
-            height: 10 / z,
-            borderRadius: 5 / z,
-            backgroundColor: c.accent,
+            width: 12 / z,
+            height: 12 / z,
+            borderRadius: 6 / z,
+            borderColor: c.accent,
+            borderWidth: 1.5 / z,
+            backgroundColor: c.surface,
           }}
         />
       </Animated.View>

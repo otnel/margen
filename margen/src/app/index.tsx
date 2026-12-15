@@ -35,7 +35,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
-import { detailLevel, groupConnections, groupNotes, indexNotes, intersects, nearestEdge, queryNotes, visibleWorld } from '@/features/canvas/spatial';
+import { buildCanvasRoutes, detailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import {
   cameraCenteredOnNote,
@@ -75,7 +75,7 @@ function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
         uri = null;
       }
     }
-    return { ...n, placement: { ...n.placement, height: estimateNodeHeight(n) }, imageUri: uri };
+    return { ...n, placement: { ...n.placement, height: n.placement.height > 20 ? n.placement.height : estimateNodeHeight(n) }, imageUri: uri };
   });
 }
 
@@ -304,7 +304,6 @@ export default function CanvasScreen() {
   }, []);
 
   const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
-  const byId = useMemo(() => new Map(notes.map(n => [n.id, n])), [notes]);
   const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : detailLevel(renderCamera.z);
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
   const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
@@ -324,8 +323,10 @@ export default function CanvasScreen() {
     }
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
-  const hitContextRef = useRef({ spatialIndex, visibleEdges, byId });
-  useEffect(() => { hitContextRef.current = { spatialIndex, visibleEdges, byId }; }, [spatialIndex, visibleEdges, byId]);
+  const renderLevel = detail === 'compact' ? 'compact' : 'detail';
+  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel), [visibleNotes, visibleEdges, renderLevel, detail]);
+  const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
+  useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
   const overviewEdges = useMemo(() => detail === 'overview' ? groupConnections(notes, edges) : [], [notes, edges, detail]);
   const groupWidth = 96 / Math.max(0.15, renderCamera.z);
@@ -333,10 +334,10 @@ export default function CanvasScreen() {
   const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - groupWidth / 2, y: g.y - groupHeight / 2, w: groupWidth, h: groupHeight }, viewRect)), [groups, viewRect, groupWidth, groupHeight]);
   const worldBounds = useMemo(() => {
     // Keep the native view bounded to the mounted content, not the entire workspace.
-    const b = edgeBounds(visibleNotes);
+    const b = edgeBounds(visibleNotes, renderLevel);
     if (!b || detail === 'overview') return viewRect;
     return b;
-  }, [visibleNotes, viewRect, detail]);
+  }, [visibleNotes, viewRect, detail, renderLevel]);
   const originX = worldBounds.x;
   const originY = worldBounds.y;
   // Las aristas de resumen se dibujan en un SVG del tamaño del viewport (coordenadas de pantalla)
@@ -433,9 +434,7 @@ export default function CanvasScreen() {
       setSelectedIds(new Set());
       return;
     }
-    const { spatialIndex, visibleEdges, byId } = hitContextRef.current;
-    const level = detailLevel(camZ.value);
-    const renderLevel = level === 'compact' ? 'compact' : 'detail';
+    const { spatialIndex, routes, renderLevel, detail: level } = hitContextRef.current;
     const insideNode = queryNotes(spatialIndex, { x: worldX - 4, y: worldY - 4, w: 8, h: 8 }).some((n) => {
       const r = rectForNote(n, renderLevel);
       return worldX >= r.x - 4 && worldX <= r.x + r.w + 4 && worldY >= r.y - 4 && worldY <= r.y + r.h + 4;
@@ -458,7 +457,7 @@ export default function CanvasScreen() {
       if (focusedEdgeId) setFocusedEdgeId(null);
       return;
     }
-    const edge = nearestEdge(visibleEdges, byId, worldX, worldY, 12 / camZ.value, renderLevel);
+    const edge = hitCanvasRoutes(routes, worldX, worldY, 12 / camZ.value);
     if (edge) {
       setFocusedEdgeId(edge.id);
       setNoteMenu(null);
@@ -606,10 +605,11 @@ export default function CanvasScreen() {
   }, [centerOnNote]);
 
   const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
-    for (let i = notesRef.current.length - 1; i >= 0; i -= 1) {
-      const note = notesRef.current[i];
+    const candidates = queryNotes(hitContextRef.current.spatialIndex, { x: x - 12, y: y - 12, w: 24, h: 24 });
+    for (let i = candidates.length - 1; i >= 0; i -= 1) {
+      const note = candidates[i];
       if (note.id === excludeId) continue;
-      const r = rectForNote(note, 'detail');
+      const r = rectForNote(note, hitContextRef.current.renderLevel);
       if (x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6) return note;
     }
     return null;
@@ -949,14 +949,8 @@ export default function CanvasScreen() {
 
   const relationAnchor = useMemo(() => {
     if (!relationPopover || !relationEdge) return null;
-    const byId = new Map(notes.map((n) => [n.id, n]));
-    const a = byId.get(relationEdge.sourceId);
-    const b = byId.get(relationEdge.targetId);
-    if (!a || !b) return null;
-    const level = detail === 'compact' ? 'compact' : 'detail';
-    const obstacles: Rect[] = [];
-    for (const n of notes) if (n.id !== a.id && n.id !== b.id) obstacles.push(rectForNote(n, level));
-    const route = routeEdge(rectForNote(a, level), rectForNote(b, level), obstacles, { clearance: 10, cornerRadius: 10 });
+    const route = routes.find(item => item.edge.id === relationEdge.id)?.route;
+    if (!route) return null;
     const z = renderCamera.z;
     return {
       x: route.labelPoint.x * z + renderCamera.x,
@@ -964,19 +958,12 @@ export default function CanvasScreen() {
       w: 1,
       h: 1,
     };
-  }, [relationPopover, relationEdge, notes, detail, renderCamera.x, renderCamera.y, renderCamera.z]);
+  }, [relationPopover, relationEdge, routes, renderCamera.x, renderCamera.y, renderCamera.z]);
 
   const connectTargetId = useMemo(() => {
     if (!connectDrag) return null;
-    for (const n of notes) {
-      if (n.id === connectDrag.sourceId) continue;
-      const r = rectForNote(n, 'detail');
-      if (connectDrag.x >= r.x - 6 && connectDrag.x <= r.x + r.w + 6 && connectDrag.y >= r.y - 6 && connectDrag.y <= r.y + r.h + 6) {
-        return n.id;
-      }
-    }
-    return null;
-  }, [connectDrag, notes]);
+    return findNoteAtWorld(connectDrag.x, connectDrag.y, connectDrag.sourceId)?.id ?? null;
+  }, [connectDrag, findNoteAtWorld]);
 
   const selectedHandleNote = useMemo(() => {
     if (selectedIds.size !== 1 || movingNoteId || suggestionFlow || noteMenu || relationPopover || sheet) return null;
@@ -1050,7 +1037,7 @@ export default function CanvasScreen() {
           {detail !== 'overview' ? (
             <EdgesLayer
               notes={visibleNotes}
-              edges={visibleEdges}
+              routes={routes}
               camZ={camZ}
               zoom={renderCamera.z}
               suggestion={suggestionLine}

@@ -5,6 +5,7 @@ import Animated, { useAnimatedProps, type SharedValue } from 'react-native-reani
 import type { Edge, NoteWithPlacement } from '@/domain/types';
 import { EDGE_TYPE_INFO } from '@/domain/graph';
 import type { Theme } from '@/design/theme';
+import type { CanvasRoute } from './spatial';
 import type { NoteRenderLevel } from './composition';
 import {
   arrowPathFromBase,
@@ -87,7 +88,7 @@ function AnimatedEdge({
 
 interface EdgesLayerProps {
   notes: NoteWithPlacement[];
-  edges: Edge[];
+  routes: CanvasRoute[];
   suggestion: { sourceId: string; targetId: string } | null;
   /** Origen local del contenedor de mundo (coordenadas locales = mundo - origen). */
   origin: { x: number; y: number };
@@ -107,16 +108,9 @@ interface EdgesLayerProps {
   connectPreview?: { sourceId: string; x: number; y: number } | null;
 }
 
-interface EdgeGeometryItem {
-  edge: Edge;
-  route: RoutedConnector;
-  sourceRect: Rect;
-  targetRect: Rect;
-}
-
 /** Capa de conectores arquitectónicos, sugerencias discontinuas y etiqueta de relación enfocada. */
 export function EdgesLayer({
-  notes, edges, suggestion, origin, dragId, dragX, dragY, camZ, theme, level = 'detail', zoom = 1, highlightIds, focusedEdgeId, connectPreview,
+  notes, routes, suggestion, origin, dragId, dragX, dragY, camZ, theme, level = 'detail', zoom = 1, highlightIds, focusedEdgeId, connectPreview,
 }: EdgesLayerProps) {
   const c = theme.colors;
   const bounds = edgeBounds(notes, level);
@@ -126,21 +120,10 @@ export function EdgesLayer({
     const rectMap = new Map<string, Rect>();
     for (const n of notes) {
       const r = rectForNote(n, level);
-      rectMap.set(n.id, { x: r.x - origin.x, y: r.y - origin.y, w: r.w, h: r.h });
+      rectMap.set(n.id, r);
     }
-    const items: EdgeGeometryItem[] = [];
-    const obstaclesFor = (sourceId: string, targetId: string) => {
-      const list: Rect[] = [];
-      for (const [id, r] of rectMap) if (id !== sourceId && id !== targetId) list.push(r);
-      return list;
-    };
-    for (const edge of edges) {
-      const a = rectMap.get(edge.sourceId);
-      const b = rectMap.get(edge.targetId);
-      if (!a || !b) continue;
-      const route = routeEdge(a, b, obstaclesFor(edge.sourceId, edge.targetId), { clearance: 10, cornerRadius: 10 });
-      items.push({ edge, route, sourceRect: a, targetRect: b });
-    }
+    const obstaclesFor = (sourceId: string, targetId: string) =>
+      [...rectMap].filter(([id]) => id !== sourceId && id !== targetId).map(([, rect]) => rect);
     let suggestionItem: { route: RoutedConnector } | null = null;
     if (suggestion) {
       const a = rectMap.get(suggestion.sourceId);
@@ -149,23 +132,21 @@ export function EdgesLayer({
         suggestionItem = { route: routeEdge(a, b, obstaclesFor(suggestion.sourceId, suggestion.targetId), { clearance: 10, cornerRadius: 10 }) };
       }
     }
-    let preview: { d: string; x: number; y: number } | null = null;
-    if (connectPreview) {
-      const a = rectMap.get(connectPreview.sourceId);
-      if (a) {
-        const fx = connectPreview.x - origin.x;
-        const fy = connectPreview.y - origin.y;
-        preview = { d: edgePathD(a, { x: fx - 5, y: fy - 5, w: 10, h: 10 }), x: fx, y: fy };
-      }
-    }
-    return { items, suggestionItem, preview };
-  }, [notes, edges, suggestion, origin.x, origin.y, level, connectPreview]);
+    return { suggestionItem, rectMap };
+  }, [notes, suggestion, level]);
+  const preview = useMemo(() => {
+    if (!connectPreview) return null;
+    const a = computed.rectMap.get(connectPreview.sourceId);
+    if (!a) return null;
+    const { x, y } = connectPreview;
+    return { d: edgePathD(a, { x: x - 5, y: y - 5, w: 10, h: 10 }), x, y };
+  }, [computed.rectMap, connectPreview]);
 
   if (!bounds) return null;
 
   const localLeft = bounds.x - origin.x;
   const localTop = bounds.y - origin.y;
-  const focusedItem = focusedEdgeId ? computed.items.find((it) => it.edge.id === focusedEdgeId) ?? null : null;
+  const focusedItem = focusedEdgeId ? routes.find((it) => it.edge.id === focusedEdgeId) ?? null : null;
   const focusedLabel = focusedItem ? EDGE_TYPE_INFO[focusedItem.edge.type]?.label ?? '' : '';
 
   return (
@@ -175,9 +156,9 @@ export function EdgesLayer({
         style={{ position: 'absolute', left: localLeft, top: localTop }}
         width={bounds.w}
         height={bounds.h}
-        viewBox={`${localLeft} ${localTop} ${bounds.w} ${bounds.h}`}
+        viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`}
       >
-        {computed.items.map(({ edge, route, sourceRect, targetRect }) => {
+        {routes.map(({ edge, route, sourceRect, targetRect }) => {
           const highlighted = edge.id === focusedEdgeId || !!highlightIds?.has(edge.sourceId) || !!highlightIds?.has(edge.targetId);
           const color = highlighted ? c.accent : c.connector;
           const width = highlighted ? 1.7 : 1.15;
@@ -201,17 +182,17 @@ export function EdgesLayer({
             />
           );
         })}
-        {computed.preview ? (
+        {preview ? (
           <>
             <SvgPath
-              d={computed.preview.d}
+              d={preview.d}
               stroke={c.accent}
               strokeWidth={1.5 / z}
               strokeDasharray={`${5 / z} ${5 / z}`}
               fill="none"
               strokeLinecap="round"
             />
-            <SvgCircle cx={computed.preview.x} cy={computed.preview.y} r={4 / z} fill={c.accent} />
+            <SvgCircle cx={preview.x} cy={preview.y} r={4 / z} fill={c.accent} />
           </>
         ) : null}
         {computed.suggestionItem ? (
@@ -231,8 +212,8 @@ export function EdgesLayer({
           style={[
             styles.overlayLabel,
             {
-              left: computed.suggestionItem.route.labelPoint.x - 60 / z,
-              top: computed.suggestionItem.route.labelPoint.y - 22 / z,
+              left: computed.suggestionItem.route.labelPoint.x - origin.x - 60 / z,
+              top: computed.suggestionItem.route.labelPoint.y - origin.y - 22 / z,
               width: 120 / z,
               paddingVertical: 2 / z,
               borderRadius: 4 / z,
@@ -249,8 +230,8 @@ export function EdgesLayer({
           style={[
             styles.overlayLabel,
             {
-              left: focusedItem.route.labelPoint.x - 70 / z,
-              top: focusedItem.route.labelPoint.y - 24 / z,
+              left: focusedItem.route.labelPoint.x - origin.x - 70 / z,
+              top: focusedItem.route.labelPoint.y - origin.y - 24 / z,
               width: 140 / z,
               paddingVertical: 2 / z,
               borderRadius: 4 / z,

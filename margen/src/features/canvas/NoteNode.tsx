@@ -8,6 +8,7 @@ import type { NoteWithPlacement } from '@/domain/types';
 import { truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
 import { composeNote, type NoteRenderLevel } from './composition';
+import { noteHeight } from './layout';
 
 interface NoteNodeProps {
   note: NoteWithPlacement;
@@ -146,7 +147,7 @@ export const NoteNode = memo(function NoteNode({
             backgroundColor: selected || targeted ? c.accentSoft : c.noteSurface,
             borderColor: selected || targeted ? c.accent : c.noteHairline,
           },
-          level === 'compact' ? { height: comp.compactHeight } : null,
+          level === 'compact' ? { height: noteHeight(note, level) } : null,
           animatedStyle,
         ]}
         accessible
@@ -183,8 +184,8 @@ export const NoteNode = memo(function NoteNode({
         ) : null}
 
         {level === 'compact' ? (
-          <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY }}>
-            <Text style={titleTextStyle} numberOfLines={1}>{comp.displayTitle}</Text>
+          <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, overflow: 'hidden' }}>
+            <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines}>{comp.displayTitle}</Text>
           </View>
         ) : (
           <>
@@ -202,7 +203,7 @@ export const NoteNode = memo(function NoteNode({
               {comp.displayExcerpt && comp.maxExcerptLines > 0 ? (
                 <Text
                   style={{
-                    color: c.muted,
+                    color: comp.kind === 'prose' ? c.text : c.muted,
                     fontSize: comp.excerptFontSize,
                     lineHeight: comp.excerptLineHeight,
                     fontFamily: comp.excerptFontFamily,
