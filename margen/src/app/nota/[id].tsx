@@ -47,6 +47,7 @@ import {
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
 import { InlineMarkdownEditor, type InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
+import { shouldStartUndoGroup } from '@/features/editor/sourceRanges';
 import { NativeMediaBlock } from '@/features/editor/NativeMediaBlock';
 import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
 import {
@@ -309,11 +310,12 @@ export default function NoteEditorScreen() {
     if (mediaMutationRef.current) return;
     const prev = bodyRef.current;
     if (text === prev) return;
-    if (Date.now() - lastPushRef.current > 700) {
+    const hadRedo = redoStackRef.current.length > 0;
+    if (shouldStartUndoGroup(Date.now(), lastPushRef.current, undoStackRef.current.length, hadRedo)) {
       pushUndo(prev, selRef.current);
-      redoStackRef.current = [];
       updateHistoryFlags();
     }
+    if (hadRedo) { redoStackRef.current = []; updateHistoryFlags(); }
     bodyRef.current = text;
     setBody(text);
     scheduleSave(text);
@@ -324,7 +326,7 @@ export default function NoteEditorScreen() {
     if (!entry) return;
     redoStackRef.current.push({ text: bodyRef.current, sel: selRef.current });
     updateHistoryFlags();
-    lastPushRef.current = Date.now();
+    lastPushRef.current = 0;
     commitExternalText(entry.text, entry.sel);
   }, [commitExternalText, updateHistoryFlags]);
 
@@ -333,7 +335,7 @@ export default function NoteEditorScreen() {
     if (!entry) return;
     undoStackRef.current.push({ text: bodyRef.current, sel: selRef.current });
     updateHistoryFlags();
-    lastPushRef.current = Date.now();
+    lastPushRef.current = 0;
     commitExternalText(entry.text, entry.sel);
   }, [commitExternalText, updateHistoryFlags]);
 
@@ -848,7 +850,7 @@ export default function NoteEditorScreen() {
               selection={forcedSelection ?? undefined} onChange={handleChangeText} onSelection={handleSelection}
               renderMedia={renderMedia}
               onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
-              onBlur={() => { setInputFocused(false); setFormatOpen(false); }} />
+              onBlur={() => { lastPushRef.current = 0; setInputFocused(false); setFormatOpen(false); }} />
           ) : (
             <TextInput
               ref={inputRef}
@@ -856,7 +858,7 @@ export default function NoteEditorScreen() {
               value={body}
               onChangeText={handleChangeText}
               onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
-              onBlur={() => { setInputFocused(false); setFormatOpen(false); }}
+              onBlur={() => { lastPushRef.current = 0; setInputFocused(false); setFormatOpen(false); }}
               onSelectionChange={(e) => handleSelection(e.nativeEvent.selection)}
               selection={forcedSelection ?? undefined}
               placeholder="Escribe…"

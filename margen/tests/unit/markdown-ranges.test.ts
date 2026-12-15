@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { markdownRanges, rangeFromAnchors, replaceSourceRange } from '../../src/features/editor/sourceRanges';
+import { markdownRanges, paragraphInsertion, rangeFromAnchors, replaceSourceRange, shouldStartUndoGroup } from '../../src/features/editor/sourceRanges';
 
 describe('lossless visual Markdown ranges', () => {
   test('preserves CRLF, leading whitespace, separators and untouched blocks', () => {
@@ -20,4 +20,20 @@ describe('lossless visual Markdown ranges', () => {
     expect(markdownRanges('')).toEqual([{start:0,end:0}]);
     expect(() => replaceSourceRange('abc',{start:2,end:8},'x')).toThrow();
   });
+});
+
+test('writing after media preserves CRLF and the surrounding content', () => {
+  const before='A\r\n\r\n![margen](adjunto://x)\r\n';
+  const after='\r\nB';
+  const result=paragraphInsertion(before+after,before.length,'Nueva idea');
+  expect(result.source).toBe(before+'\r\nNueva idea\r\n'+after);
+  expect(result.source.slice(result.range.start,result.range.end)).toBe('Nueva idea');
+  expect(paragraphInsertion('A',1,'B').source).toBe('A\n\nB');
+  expect(paragraphInsertion('',0,'B').source).toBe('B');
+});
+test('typing immediately after undo forks history instead of resurrecting stale redo',()=>{
+  expect(shouldStartUndoGroup(1000,900,2,true)).toBe(true);
+  expect(shouldStartUndoGroup(1000,900,2,false)).toBe(false);
+  expect(shouldStartUndoGroup(1000,0,2,false)).toBe(true);
+  expect(shouldStartUndoGroup(1000,900,0,false)).toBe(true);
 });
