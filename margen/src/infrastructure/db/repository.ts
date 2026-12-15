@@ -994,11 +994,12 @@ function elementFromRow(row: ElementRow): GeometryElement | null {
 }
 
 export async function getSketchRecord(attachmentId: string): Promise<StoredSketch | null> {
-  const db = getDb();
+  let result: StoredSketch | null = null;
+  await getDb().withExclusiveTransactionAsync(async db => {
   const attRow = await db.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
-  if (!attRow) return null;
+  if (!attRow) return;
   const sketchRow = await db.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
-  if (!sketchRow) return null;
+  if (!sketchRow) return;
   const elementRows = await db.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
   const elements: GeometryElement[] = [];
   for (const row of elementRows) {
@@ -1006,7 +1007,7 @@ export async function getSketchRecord(attachmentId: string): Promise<StoredSketc
     if (!el) throw new Error('El boceto contiene geometría dañada.');
     elements.push(el);
   }
-  return {
+  result = {
     attachment: mapAttachment(attRow),
     meta: {
       attachmentId: sketchRow.attachment_id,
@@ -1019,6 +1020,8 @@ export async function getSketchRecord(attachmentId: string): Promise<StoredSketc
     },
     elements,
   };
+  });
+  return result;
 }
 
 /**

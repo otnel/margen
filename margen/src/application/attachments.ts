@@ -157,17 +157,24 @@ export async function createSketchForNote(
 }
 
 export async function loadSketchForEdit(attachmentId: string): Promise<{ attachment: Attachment; doc: SketchDocument } | null> {
-  const record = await getSketchRecord(attachmentId);
-  if (!record) return null;
-  try {
-    const bytes = await readBytes(record.meta.sourceUri);
-    // Legacy edits did not update the hash; enforce it for versioned sources.
-    if (record.meta.sourceUri.includes('.rev_') && sha256Hex(bytes) !== record.attachment.sha256) throw new Error('Integridad del boceto inválida.');
-    const doc = decodeStoredSketch(new TextDecoder().decode(bytes), record.elements, record.meta.width, record.meta.height);
-    return { attachment: record.attachment, doc };
-  } catch {
-    throw new Error('No se pudo leer el boceto sin riesgo de pérdida. El archivo original no se ha modificado.');
+  // A concurrent publish can retire the previous file between the database
+  // snapshot and the read. Retry once against the new pointer.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const record = await getSketchRecord(attachmentId);
+    if (!record) return null;
+    try {
+      const bytes = await readBytes(record.meta.sourceUri);
+      // Legacy edits did not update the hash; enforce it for versioned sources.
+      if (record.meta.sourceUri.includes('.rev_') && sha256Hex(bytes) !== record.attachment.sha256) throw new Error('Integridad del boceto inválida.');
+      const doc = decodeStoredSketch(new TextDecoder().decode(bytes), record.elements, record.meta.width, record.meta.height);
+      return { attachment: record.attachment, doc };
+    } catch {
+      const latest = await getSketchRecord(attachmentId);
+      if (attempt === 0 && latest && latest.meta.sourceUri !== record.meta.sourceUri) continue;
+      throw new Error('No se pudo leer el boceto sin riesgo de pérdida. El archivo original no se ha modificado.');
+    }
   }
+  throw new Error('El boceto cambió durante la lectura. Intenta abrirlo de nuevo.');
 }
 
 /** Writes a new source instead of overwriting the currently referenced file. */

@@ -327,8 +327,8 @@ export default function SketchEditorScreen() {
 
   const schedulePersist = useCallback((target: SketchDocument) => {
     persistDesiredRef.current = target;
-    void kickPersist().then(() => {
-      if (persistDesiredRef.current && !persistWorkerRef.current) void kickPersist();
+    void kickPersist().then(ok => {
+      if (ok && persistDesiredRef.current && !persistWorkerRef.current) void kickPersist();
     });
   }, [kickPersist]);
 
