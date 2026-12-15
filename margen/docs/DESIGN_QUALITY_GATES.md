@@ -38,3 +38,10 @@ No confundir ausencia de controles con calidad. Una modificación de diseño deb
 7. P1: corpus 1k/10k/100k/1M, pruebas de memoria, consultas, arranque y exportación. No afirmar soporte a millones de notas sin medición.
 
 IA contextual queda fuera de esta etapa. El diseño se evalúa sobre la experiencia actual, no sobre funcionalidades futuras.
+
+## Retención de medios (SQLite V2)
+- Insertar, retirar, redimensionar y mover son cambios reversibles durante la sesión del editor. El historial no se conserva al cerrar la nota.
+- Una retirada conserva el archivo y registra su ausencia junto con el cuerpo de la nota. No se vuelve a insertar automáticamente al refrescar o reabrir.
+- Medios retirados: recuperación explícita al final de la nota o eliminación definitiva con confirmación. La eliminación definitiva borra el archivo y reinicia el historial de la nota. No hay limpieza automática de medios retirados.
+- Los paquetes de contexto contienen el documento activo, no los medios retirados ni el historial. No son una copia de seguridad integral del dispositivo.
+- QA obligatorio: migración desde V1, interrupción durante guardado, undo antes del debounce, redo, cerrar/reabrir, modo fuente, retirada de boceto, recuperación y exportación sin medios retirados.

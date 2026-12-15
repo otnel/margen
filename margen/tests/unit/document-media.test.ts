@@ -77,7 +77,8 @@ describe('tokens de medios nativos', () => {
     expect(widened).toContain('![margen](adjunto://att_1)');
 
     const removed = removeAttachmentToken(widened, 'att_1');
-    expect(removed).toBe('Nota con imagen\n\n![margen](adjunto://att_2?w=0.5)\n');
+    // Only the removed token's own line is deleted; adjacent separators are preserved.
+    expect(removed).toBe('Nota con imagen\n\n\n![margen](adjunto://att_2?w=0.5)\n');
     expect(removeAttachmentToken('Solo texto', 'att_x')).toBe('Solo texto');
   });
 

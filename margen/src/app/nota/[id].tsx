@@ -369,6 +369,7 @@ export default function NoteEditorScreen() {
   }, [commitExternalText, updateHistoryFlags]);
 
   const applyFormat = useCallback((action: MarkdownFormatAction) => {
+    if (mediaMutationRef.current) return;
     const sel = selRef.current;
     const current = bodyRef.current;
     const result = applyMarkdownFormat(action, current, sel.start, sel.end);
@@ -376,6 +377,7 @@ export default function NoteEditorScreen() {
     pushUndo(current, sel);
     redoStackRef.current = [];
     updateHistoryFlags();
+    lastPushRef.current = 0;
     commitExternalText(result.text, result.selection);
     if (sourceMode) inputRef.current?.focus(); else blockEditorRef.current?.focus();
   }, [commitExternalText, pushUndo, updateHistoryFlags, sourceMode]);
@@ -647,11 +649,13 @@ export default function NoteEditorScreen() {
   }, []);
 
   const changeMediaWidth = useCallback((attachmentId: string, scale: number) => {
+    if (mediaMutationRef.current) return;
     const next = updateMediaTokenWidth(bodyRef.current, attachmentId, scale);
     if (next === bodyRef.current) return;
     pushUndo(bodyRef.current, selRef.current);
     redoStackRef.current = [];
     updateHistoryFlags();
+    lastPushRef.current = 0;
     commitExternalText(next, selRef.current);
   }, [commitExternalText, pushUndo, updateHistoryFlags]);
 
@@ -665,6 +669,7 @@ export default function NoteEditorScreen() {
     pushUndo(previous,selRef.current);
     redoStackRef.current=[];
     updateHistoryFlags();
+    lastPushRef.current = 0;
     commitExternalText(next,{start:range.end,end:range.end});
   },[commitExternalText,pushUndo,updateHistoryFlags]);
 
