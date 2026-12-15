@@ -38,11 +38,10 @@ export function IconButton({
       onPress={onPress}
       onLongPress={onLongPress}
       testID={testID}
-      hitSlop={4}
       style={({ pressed }) => [
         styles.iconButton,
-        { width: target, height: target, borderRadius: target / 2, backgroundColor: pressed && variant !== 'accent' ? c.subtle : bg, borderColor: border, borderWidth: variant === 'outlined' ? 1 : 0 },
-        pressed && variant === 'accent' && { transform: [{ scale: 0.96 }] },
+        { width: target, height: target, borderRadius: target / 2, backgroundColor: pressed && variant !== 'accent' && !color ? c.subtle : bg, borderColor: border, borderWidth: variant === 'outlined' ? 1 : 0 },
+        pressed && !disabled && (variant === 'accent' || !!color) && { opacity: 0.82 },
         disabled && styles.disabled,
         style,
       ]}
@@ -82,13 +81,14 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
       testID={testID}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: pressed ? (isPrimary ? c.accent : c.subtle) : bg, borderColor: border, minHeight: minimumTarget },
+        { backgroundColor: pressed && !isPrimary ? c.subtle : bg, borderColor: border, minHeight: minimumTarget },
+        pressed && isPrimary && { opacity: 0.88 },
         (disabled || loading) && styles.disabled,
         style,
       ]}
     >
       {icon ? <Icon name={icon} size={18} color={fg} /> : null}
-      <Text style={[theme.typography.label, { color: fg }]}>{loading ? 'Procesando…' : label}</Text>
+      <Text style={[theme.typography.label, { color: fg, flexShrink: 1, textAlign: 'center' }]}>{loading ? 'Procesando…' : label}</Text>
     </Pressable>
   );
 }
@@ -137,10 +137,10 @@ export function RowAction({ icon, label, description, onPress, destructive, trai
 }
 
 const styles = StyleSheet.create({
-  iconButton: { alignItems: 'center', justifyContent: 'center' },
+  iconButton: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   button: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    paddingHorizontal: 16, borderRadius: 8, borderWidth: 1,
+    paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, borderWidth: 1,
   },
   disabled: { opacity: 0.45 },
   rowAction: {
