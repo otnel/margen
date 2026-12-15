@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { detailLevel, groupNotes, indexNotes, nearestEdge, queryNotes, visibleWorld } from '../../src/features/canvas/spatial';
+import { detailLevel, groupConnections, groupNotes, indexNotes, nearestEdge, queryNotes, visibleWorld } from '../../src/features/canvas/spatial';
 import { edgeLabelPoint, rectForNote } from '../../src/features/canvas/layout';
 import type { Edge, NoteWithPlacement } from '../../src/domain/types';
 
@@ -36,5 +36,12 @@ describe('spatial canvas', () => {
     const mid = edgeLabelPoint(rectForNote(a),rectForNote(b));
     expect(nearestEdge([edge],byId,mid.x,mid.y,10)?.id).toBe('e');
     expect(nearestEdge([edge],byId,-500,-500,10)).toBeNull();
+  });
+  test('aggregates only confirmed links between distinct regions', () => {
+    const notes = [note('a',0,0),note('b',200,100),note('c',1800,200)];
+    const edge = (id: string, sourceId: string, targetId: string): Edge => ({
+      id, workspaceId:'w', sourceId, targetId, type:'relacionada', directed:false, provenance:'manual', createdAt:'',
+    });
+    expect(groupConnections(notes,[edge('1','a','c'),edge('2','b','c'),edge('3','a','b')])).toEqual([{source:'0:0',target:'2:0',count:2}]);
   });
 });
