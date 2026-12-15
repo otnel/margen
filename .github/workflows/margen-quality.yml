@@ -30,3 +30,5 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - name: Measure spatial index (synthetic)
+        run: bun tests/benchmarks/spatial.ts 1000 10000 100000

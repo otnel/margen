@@ -1,0 +1,40 @@
+# Quality gates de Margen — experiencia espacial
+
+No confundir ausencia de controles con calidad. Una modificación de diseño debe demostrar que preserva el contenido, la interacción y la memoria espacial. No declarar métricas sin ejecución y evidencia.
+
+## Escenarios de aceptación
+
+| Escenario | Criterio verificable |
+|---|---|
+| Inicio vacío | Una hoja blanca, selector de espacio y acceso a acciones; sin barra de navegación ni adornos. |
+| Composición | Capturas con una palabra, frase, párrafo, encabezado explícito, código, imagen y boceto; verificar jerarquía, alineación y ausencia de recortes accidentales. |
+| Zoom | El centro de cada nota no se mueve al alternar nivel de detalle; evaluar legibilidad, histéresis y densidad cerca de los umbrales. |
+| Conectar | Pulsar prolongadamente, arrastrar desde el punto visible y soltar; no abrir un formulario intermedio. Tocar la ruta realmente dibujada selecciona esa relación. |
+| Mapa denso | 20 notas conectadas a una idea, obstáculos, cruces, rutas fuera de viewport y movimiento; revisar distribución de puertos y estabilidad. |
+| Documento | Texto → imagen → texto → boceto → texto; editar, insertar entre bloques, redimensionar y verificar orden tras cerrar y reabrir. |
+| Export/import | Comparar texto exacto, orden, tamaños y contenido de archivos tras exportar e importar. Verificar también paquetes antiguos. |
+| Historial | Deshacer/rehacer texto, formato, escala y, cuando exista soporte, inserción/borrado multimedia. No simular undo de una operación irreversible. |
+| Dibujo | Lápiz, cancelación de gesto, regla trasladable, compás cruzando 360°, zoom, edición y restauración de elementos. |
+| Accesibilidad | VoiceOver, TalkBack, texto ampliado, teclado externo, alternativa sin arrastre, tamaño táctil 44 iOS/48 Android. |
+| Modo oscuro | Contraste de texto, controles, conectores, media y bocetos; colores originales del documento no se modifican. |
+| Movimiento | Interrumpir pan, pinch y transiciones. Reduce Motion desactiva movimientos no esenciales. |
+
+## Evidencia requerida para cada PR visual
+
+- Capturas reales antes/después, misma nota, dispositivo, tema, tamaño de letra y zoom.
+- Video corto de las interacciones afectadas; incluir al menos un caso de cancelación.
+- Resultado de npm ci, npm run typecheck, npm run lint y npm test desde margen/.
+- Para rendimiento: dispositivo/OS, corpus, versión, warm/cold, número de iteraciones, p50/p95, jank y memoria. Objetivo inicial: 16.7 ms/frame, no promesa de cumplimiento.
+- Para integridad: pruebas de regresión y caso de restauración real. Cualquier pérdida de datos bloquea merge.
+
+## Backlog técnico explícito
+
+1. P0: editor nativo WYSIWYG, selección/IME y round-trip completo; evaluación de dependencias compatible con Expo SDK fijado.
+2. P0: modelo de operaciones documentales con undo/redo de medios y retención segura de archivos.
+3. P0: motor de rutas con asignación de puertos y geometría compartida, detección de cruces y transición de ruta sin saltos.
+4. P1: zoom con histéresis, representación legible y preview vectorial de sketches en el lienzo.
+5. P1: recuperar incrementalmente notas/aristas por viewport desde SQLite; evitar carga completa de grafos grandes.
+6. P1: instrumentación de tinta y gestos, validación de modos claro/oscuro y accesibilidad.
+7. P1: corpus 1k/10k/100k/1M, pruebas de memoria, consultas, arranque y exportación. No afirmar soporte a millones de notas sin medición.
+
+IA contextual queda fuera de esta etapa. El diseño se evalúa sobre la experiencia actual, no sobre funcionalidades futuras.

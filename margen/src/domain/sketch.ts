@@ -28,6 +28,12 @@ export function normalizeInkColor(color: unknown): string {
   return typeof color === 'string' && COLOR_RE.test(color) ? color : DEFAULT_STROKE_COLOR;
 }
 
+/** Adapt only the default document ink for display. Never mutate stored or exported colors. */
+export function displayInkColor(color: unknown, foreground: string): string {
+  const normalized = normalizeInkColor(color);
+  return normalized.toLowerCase() === DEFAULT_STROKE_COLOR.toLowerCase() ? foreground : normalized;
+}
+
 export function createEmptySketch(): SketchDocument {
   return {
     formatVersion: SKETCH_FORMAT_VERSION,

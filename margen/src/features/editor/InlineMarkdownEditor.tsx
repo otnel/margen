@@ -1,15 +1,16 @@
-import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Pressable, TextInput, View, Text } from 'react-native';
 import type { Theme } from '@/design/theme';
 import { findMediaRanges } from '@/domain/mediaTokens';
 import { MarkdownPreview } from './MarkdownPreview';
-import { markdownRanges, rangeFromAnchors, replaceSourceRange, type SourceRange } from './sourceRanges';
+import { markdownRanges, paragraphInsertion, rangeFromAnchors, replaceSourceRange, type SourceRange } from './sourceRanges';
 
 export interface InlineEditorHandle {
   focus(): void;
   finish(): void;
   /** Abre un párrafo nuevo al final del documento y enfoca la escritura. */
   focusEnd(): void;
+  insertParagraphAfter(offset: number): void;
 }
 interface Props {
   value: string;
@@ -53,10 +54,13 @@ function buildFlow(value: string): FlowBlock[] {
     }
   };
   let cursor = 0;
+  const occurrences = new Map<string, number>();
   for (const m of media) {
+    const occurrence = occurrences.get(m.attachmentId) ?? 0;
+    occurrences.set(m.attachmentId, occurrence + 1);
     pushText(cursor, m.start);
     blocks.push({
-      key: `m${m.start}:${m.attachmentId}`,
+      key: `m:${m.attachmentId}:${occurrence}`,
       kind: 'media',
       start: m.start,
       end: m.end,
@@ -80,26 +84,30 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
     autoFocus ? { prefix: '', suffix: '' } : null,
   );
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const flow = buildFlow(value);
+  const pendingParagraph = useRef(false);
+  const [editSession, setEditSession] = useState(0);
+  const flow = useMemo(() => buildFlow(value), [value]);
   const active = anchors ? rangeFromAnchors(value, anchors.prefix, anchors.suffix) : null;
   const range = active;
 
   function activate(r: SourceRange) {
+    pendingParagraph.current = false;
+    setEditSession(v => v + 1);
     onSelection({ start: r.end, end: r.end });
     setAnchors({ prefix: value.slice(0, r.start), suffix: value.slice(r.end) });
   }
 
+  function insertParagraphAfter(offset: number) {
+    // Focus an empty virtual block. Merely tapping to write never dirties the note.
+    const at = Math.max(0, Math.min(value.length, offset));
+    onSelection({ start: at, end: at });
+    setAnchors({ prefix: value.slice(0, at), suffix: value.slice(at) });
+    pendingParagraph.current = true;
+    setEditSession(v => v + 1);
+  }
+
   function focusEnd() {
-    if (!value.length) {
-      onSelection({ start: 0, end: 0 });
-      setAnchors({ prefix: '', suffix: '' });
-      return;
-    }
-    const sep = value.endsWith('\n\n') ? '' : value.endsWith('\n') ? '\n' : '\n\n';
-    const base = value + sep;
-    onChange(base);
-    onSelection({ start: base.length, end: base.length });
-    setAnchors({ prefix: base, suffix: '' });
+    insertParagraphAfter(value.length);
   }
 
   function focus() {
@@ -114,18 +122,21 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
 
   function finish() {
     input.current?.blur();
+    pendingParagraph.current = false;
     setAnchors(null);
     onBlur();
   }
 
-  useImperativeHandle(ref, () => ({ focus, finish, focusEnd }));
+  useImperativeHandle(ref, () => ({ focus, finish, focusEnd, insertParagraphAfter }));
 
   function renderFlow(blocks: FlowBlock[]) {
     return blocks.map((block) => {
       if (block.kind === 'media') {
         return (
           <React.Fragment key={block.key}>
-            {renderMedia && block.attachmentId ? renderMedia(block.attachmentId, block.widthScale ?? 1) : null}
+            {(renderMedia && block.attachmentId ? renderMedia(block.attachmentId, block.widthScale ?? 1) : null) ?? (
+              <Text style={[theme.typography.metadata, { color: theme.colors.muted, paddingVertical: 12 }]} accessibilityLabel="Medio no disponible">Medio no disponible</Text>
+            )}
           </React.Fragment>
         );
       }
@@ -155,12 +166,21 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
         <>
           {renderFlow(before)}
           <TextInput
-            key={`edit-${range.start}`}
+            key={`edit-${editSession}`}
             ref={input}
             multiline
             autoFocus
             value={value.slice(range.start, range.end)}
             onChangeText={(text) => {
+              if (pendingParagraph.current && range.start === range.end) {
+                if (!text) return;
+                const insertion = paragraphInsertion(value, range.start, text);
+                pendingParagraph.current = false;
+                setAnchors({ prefix: insertion.source.slice(0, insertion.range.start), suffix: insertion.source.slice(insertion.range.end) });
+                onChange(insertion.source);
+                onSelection({ start: insertion.range.end, end: insertion.range.end });
+                return;
+              }
               setAnchors({ prefix: value.slice(0, range.start), suffix: value.slice(range.end) });
               onChange(replaceSourceRange(value, range, text));
             }}

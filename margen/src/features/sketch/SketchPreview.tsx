@@ -1,7 +1,7 @@
 import React from 'react';
 import Svg, { Path, Rect } from 'react-native-svg';
 import type { SketchDocument } from '@/domain/types';
-import { buildStrokePath, normalizeInkColor, strokeRenderWidth } from '@/domain/sketch';
+import { buildStrokePath, displayInkColor, strokeRenderWidth } from '@/domain/sketch';
 import { elementPath, formatNumber } from '@/domain/geometry';
 
 interface SketchPreviewProps {
@@ -12,10 +12,12 @@ interface SketchPreviewProps {
   background?: string | null;
   inkOverride?: string | null;
   geometryColor?: string;
+  /** Theme-aware foreground for default ink only; explicit ink colors are preserved. */
+  foreground?: string;
 }
 
 /** Miniatura vectorial fiel de un boceto (tinta libre + elementos geométricos). */
-export function SketchPreview({ doc, width, height, background = '#FFFFFF', inkOverride = null, geometryColor = '#171717' }: SketchPreviewProps) {
+export function SketchPreview({ doc, width, height, background = '#FFFFFF', inkOverride = null, geometryColor = '#171717', foreground = '#171717' }: SketchPreviewProps) {
   const w = formatNumber(doc.width);
   const h = formatNumber(doc.height);
   return (
@@ -25,7 +27,7 @@ export function SketchPreview({ doc, width, height, background = '#FFFFFF', inkO
         <Path
           key={stroke.id}
           d={buildStrokePath(stroke.points)}
-          stroke={inkOverride ?? normalizeInkColor(stroke.color)}
+          stroke={inkOverride ?? displayInkColor(stroke.color, foreground)}
           strokeWidth={strokeRenderWidth(stroke)}
           strokeLinecap="round"
           strokeLinejoin="round"

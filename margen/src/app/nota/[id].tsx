@@ -47,12 +47,13 @@ import {
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
 import { InlineMarkdownEditor, type InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
+import { shouldStartUndoGroup } from '@/features/editor/sourceRanges';
 import { NativeMediaBlock } from '@/features/editor/NativeMediaBlock';
 import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
 import {
   appendMissingAttachmentTokens,
+  findMediaRanges,
   insertMediaTokenAt,
-  removeAttachmentToken,
   updateMediaTokenWidth,
 } from '@/domain/mediaTokens';
 
@@ -121,9 +122,12 @@ export default function NoteEditorScreen() {
   const workerRef = useRef<Promise<boolean> | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leavingRef = useRef(false);
+  const mediaMutationRef = useRef(false);
   const deletedRef = useRef(false);
   const unmountedRef = useRef(false);
   const selRef = useRef<TextSelection>({ start: 0, end: 0 });
+  const hasSelectionRef = useRef(false);
+  const pendingSketchRef = useRef<{ offset: number; existing: Set<string> } | null>(null);
   const forcedPendingRef = useRef(false);
   const undoStackRef = useRef<HistoryEntry[]>([]);
   const redoStackRef = useRef<HistoryEntry[]>([]);
@@ -303,13 +307,15 @@ export default function NoteEditorScreen() {
   }, [scheduleSave]);
 
   const handleChangeText = useCallback((text: string) => {
+    if (mediaMutationRef.current) return;
     const prev = bodyRef.current;
     if (text === prev) return;
-    if (Date.now() - lastPushRef.current > 700) {
+    const hadRedo = redoStackRef.current.length > 0;
+    if (shouldStartUndoGroup(Date.now(), lastPushRef.current, undoStackRef.current.length, hadRedo)) {
       pushUndo(prev, selRef.current);
-      redoStackRef.current = [];
       updateHistoryFlags();
     }
+    if (hadRedo) { redoStackRef.current = []; updateHistoryFlags(); }
     bodyRef.current = text;
     setBody(text);
     scheduleSave(text);
@@ -320,7 +326,7 @@ export default function NoteEditorScreen() {
     if (!entry) return;
     redoStackRef.current.push({ text: bodyRef.current, sel: selRef.current });
     updateHistoryFlags();
-    lastPushRef.current = Date.now();
+    lastPushRef.current = 0;
     commitExternalText(entry.text, entry.sel);
   }, [commitExternalText, updateHistoryFlags]);
 
@@ -329,7 +335,7 @@ export default function NoteEditorScreen() {
     if (!entry) return;
     undoStackRef.current.push({ text: bodyRef.current, sel: selRef.current });
     updateHistoryFlags();
-    lastPushRef.current = Date.now();
+    lastPushRef.current = 0;
     commitExternalText(entry.text, entry.sel);
   }, [commitExternalText, updateHistoryFlags]);
 
@@ -363,7 +369,16 @@ export default function NoteEditorScreen() {
       }
       if (!unmountedRef.current) setSketchDocs(docs);
       const current = bodyRef.current;
-      const withTokens = appendMissingAttachmentTokens(current, list);
+      const pending = pendingSketchRef.current;
+      let positioned = current;
+      if (pending) {
+        pendingSketchRef.current = null;
+        const created = list.find(a => a.kind === 'sketch' && !pending.existing.has(a.id));
+        if (created) {
+          positioned = insertMediaTokenAt(current, pending.offset, created.id).text;
+        }
+      }
+      const withTokens = appendMissingAttachmentTokens(positioned, list);
       if (withTokens !== current) {
         bodyRef.current = withTokens;
         setBody(withTokens);
@@ -411,7 +426,7 @@ export default function NoteEditorScreen() {
   const handleAttachImage = useCallback(async () => {
     setSheet(null);
     setActionError(null);
-    const at = inputFocused ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length;
+    const at = hasSelectionRef.current ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length;
     if (!sourceMode) blockEditorRef.current?.finish();
     Keyboard.dismiss();
     setSelectedMediaId(null);
@@ -442,12 +457,12 @@ export default function NoteEditorScreen() {
     } finally {
       setBusyLabel(null);
     }
-  }, [inputFocused, sourceMode, noteId, prepareForAttachment, refreshAttachments, scheduleSave, showToast]);
+  }, [sourceMode, noteId, prepareForAttachment, refreshAttachments, scheduleSave, showToast]);
 
   const handleAttachFile = useCallback(async () => {
     setSheet(null);
     setActionError(null);
-    const at = inputFocused ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length;
+    const at = hasSelectionRef.current ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length;
     if (!sourceMode) blockEditorRef.current?.finish();
     Keyboard.dismiss();
     setSelectedMediaId(null);
@@ -477,7 +492,7 @@ export default function NoteEditorScreen() {
     } finally {
       setBusyLabel(null);
     }
-  }, [inputFocused, sourceMode, noteId, prepareForAttachment, refreshAttachments, scheduleSave, showToast]);
+  }, [sourceMode, noteId, prepareForAttachment, refreshAttachments, scheduleSave, showToast]);
 
   const shareAttachment = useCallback(async (att: Attachment) => {
     try {
@@ -495,33 +510,47 @@ export default function NoteEditorScreen() {
   const confirmRemoveAttachment = useCallback((att: Attachment) => {
     const kindLabel = att.kind === 'sketch' ? 'boceto' : att.kind === 'image' ? 'imagen' : 'archivo';
     const extra = att.kind === 'sketch' ? ' El boceto y su geometría también se eliminarán.' : '';
-    Alert.alert(`Quitar ${kindLabel}`, `¿Quitar este ${kindLabel} del documento?${extra}`, [
+    Alert.alert(`Quitar ${kindLabel}`, `¿Quitar este ${kindLabel} del documento?${extra} Esta eliminación no se puede deshacer.`, [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Quitar',
         style: 'destructive',
         onPress: async () => {
           const wid = workspaceIdRef.current;
-          if (!wid) return;
+          if (!wid || mediaMutationRef.current) return;
+          mediaMutationRef.current = true;
+          setBusyLabel('Quitando medio…');
+          blockEditorRef.current?.finish();
+          Keyboard.dismiss();
           try {
-            const nextBody = removeAttachmentToken(bodyRef.current, att.id);
-            if (nextBody !== bodyRef.current) {
-              bodyRef.current = nextBody;
-              setBody(nextBody);
-              scheduleSave(nextBody);
-            }
-            await removeAttachment(att.id, wid);
+            if (!await flushSave()) throw new Error('Guarda la nota antes de quitar el medio.');
+            const expectedBody = bodyRef.current;
+            const nextBody = await removeAttachment(att.id, wid, { noteId, expectedBody });
+            if (nextBody === undefined) throw new Error('No se pudo actualizar el documento.');
+            undoStackRef.current = [];
+            redoStackRef.current = [];
+            updateHistoryFlags();
+            bodyRef.current = nextBody;
+            savedBodyRef.current = nextBody;
+            desiredRef.current = nextBody;
+            desiredDirtyRef.current = false;
+            setBody(nextBody);
+            setSaveState('saved');
+            setSaveError(null);
             setSelectedMediaId((cur) => (cur === att.id ? null : cur));
             setPreviewAttachment((cur) => (cur?.id === att.id ? null : cur));
             await refreshAttachments();
             showToast('Medio quitado del documento.');
           } catch (e) {
             Alert.alert('No se pudo quitar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+          } finally {
+            mediaMutationRef.current = false;
+            setBusyLabel(null);
           }
         },
       },
     ]);
-  }, [refreshAttachments, scheduleSave, showToast]);
+  }, [refreshAttachments, flushSave, noteId, showToast, updateHistoryFlags]);
 
   const openAttachment = useCallback((att: Attachment) => {
     if (att.kind === 'sketch') {
@@ -542,13 +571,21 @@ export default function NoteEditorScreen() {
     setSelectedMediaId(id);
   }, []);
 
+  const continueAfterMedia = useCallback((id: string) => {
+    const range = findMediaRanges(bodyRef.current).find(r => r.attachmentId === id);
+    if (!range) return;
+    setSelectedMediaId(null);
+    blockEditorRef.current?.insertParagraphAfter(range.end);
+  }, []);
+
   const changeMediaWidth = useCallback((attachmentId: string, scale: number) => {
     const next = updateMediaTokenWidth(bodyRef.current, attachmentId, scale);
     if (next === bodyRef.current) return;
-    bodyRef.current = next;
-    setBody(next);
-    scheduleSave(next);
-  }, [scheduleSave]);
+    pushUndo(bodyRef.current, selRef.current);
+    redoStackRef.current = [];
+    updateHistoryFlags();
+    commitExternalText(next, selRef.current);
+  }, [commitExternalText, pushUndo, updateHistoryFlags]);
 
   const renderMedia = useCallback((attachmentId: string, widthScale: number) => {
     const att = attachments.find((a) => a.id === attachmentId);
@@ -565,10 +602,11 @@ export default function NoteEditorScreen() {
         onSelect={() => handleMediaSelect(att.id)}
         onOpen={() => openAttachment(att)}
         onWidthChange={(scale) => changeMediaWidth(att.id, scale)}
+        onContinue={() => continueAfterMedia(att.id)}
         onRemove={() => confirmRemoveAttachment(att)}
       />
     );
-  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth, confirmRemoveAttachment]);
+  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth, confirmRemoveAttachment, continueAfterMedia]);
 
   const renderMediaReadOnly = useCallback((attachmentId: string, widthScale: number) => {
     const att = attachments.find((a) => a.id === attachmentId);
@@ -597,6 +635,10 @@ export default function NoteEditorScreen() {
     if (!ok) return;
     const wid = workspaceIdRef.current;
     if (!wid) return;
+    // Remember the insertion point across the sketch route, not the keyboard state.
+    pendingSketchRef.current = { offset: hasSelectionRef.current ? selRef.current.end : bodyRef.current.length, existing: new Set(attachments.map(a => a.id)) };
+    blockEditorRef.current?.finish();
+    Keyboard.dismiss();
     // Si la nota es un borrador vacío, la fila se crea solo cuando el boceto tenga contenido.
     router.push({
       pathname: '/boceto/[id]',
@@ -608,7 +650,7 @@ export default function NoteEditorScreen() {
         y: placementRef.current ? String(placementRef.current.y) : '',
       },
     });
-  }, [flushSave, noteId, router]);
+  }, [attachments, flushSave, noteId, router]);
 
   const openConnect = useCallback(async () => {
     setSheet(null);
@@ -652,7 +694,7 @@ export default function NoteEditorScreen() {
   }, [router]);
 
   const handleBack = useCallback(async () => {
-    if (leavingRef.current) return;
+    if (leavingRef.current || mediaMutationRef.current) return;
     leavingRef.current = true;
     try {
       if (debounceRef.current) {
@@ -725,6 +767,7 @@ export default function NoteEditorScreen() {
   }, [noteId, leaveScreen]);
 
   const handleSelection = (selection: TextSelection) => {
+    hasSelectionRef.current = true;
     selRef.current = selection;
     if (forcedPendingRef.current) {
       forcedPendingRef.current = false;
@@ -807,7 +850,7 @@ export default function NoteEditorScreen() {
               selection={forcedSelection ?? undefined} onChange={handleChangeText} onSelection={handleSelection}
               renderMedia={renderMedia}
               onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
-              onBlur={() => { setInputFocused(false); setFormatOpen(false); }} />
+              onBlur={() => { lastPushRef.current = 0; setInputFocused(false); setFormatOpen(false); }} />
           ) : (
             <TextInput
               ref={inputRef}
@@ -815,7 +858,7 @@ export default function NoteEditorScreen() {
               value={body}
               onChangeText={handleChangeText}
               onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
-              onBlur={() => { setInputFocused(false); setFormatOpen(false); }}
+              onBlur={() => { lastPushRef.current = 0; setInputFocused(false); setFormatOpen(false); }}
               onSelectionChange={(e) => handleSelection(e.nativeEvent.selection)}
               selection={forcedSelection ?? undefined}
               placeholder="Escribe…"

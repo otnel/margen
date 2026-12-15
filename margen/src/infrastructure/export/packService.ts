@@ -1,11 +1,13 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import { deriveSummary } from '@/domain/text';
+import { mediaToken, remapMediaReferences, restoreLegacyMediaLinks } from '@/domain/mediaTokens';
 import { newId } from '@/domain/ids';
 import { utf8Encode } from '@/domain/sha256';
 import { strToU8 } from 'fflate';
 import {
   buildContextPack,
+  humanizeMediaTokens,
   validateContextPack,
   type BuiltContextPack,
   type PackNoteInput,
@@ -203,16 +205,23 @@ export async function importContextPack(zipBytes: Uint8Array): Promise<ImportRes
   const noteIdMap = new Map<string, string>();
   for (const n of pack.notes) noteIdMap.set(n.id, newId('note'));
 
+  const attachmentIdMap = new Map(pack.attachments.map(a => [a.id, newId('att')]));
   const notes: { note: Note; placement: Placement }[] = [];
   for (const item of pack.notes) {
     const newNoteId = noteIdMap.get(item.id)!;
-    const { excerpt } = deriveSummary(item.body);
+    const owned = pack.manifest.attachments.filter(a => a.noteId === item.id);
+    const ids = new Map<string, string>(owned.map(a => [a.id, attachmentIdMap.get(a.id)!]));
+    const links = new Map<string, string>(owned.map(a => [humanizeMediaTokens(mediaToken(a.id), new Map([[a.id, a]])), mediaToken(attachmentIdMap.get(a.id)!)]));
+    const restoredBody = item.sourceBody !== undefined
+      ? remapMediaReferences(item.sourceBody, ids)
+      : restoreLegacyMediaLinks(remapMediaReferences(item.body, ids), links);
+    const { excerpt } = deriveSummary(restoredBody);
     notes.push({
       note: {
         id: newNoteId,
         workspaceId,
         bodyFormat: 'markdown',
-        body: item.body,
+        body: restoredBody,
         preview: excerpt,
         revision: item.revision,
         createdAt: now,
@@ -244,7 +253,7 @@ export async function importContextPack(zipBytes: Uint8Array): Promise<ImportRes
   const attachments: RestoreAttachmentInput[] = [];
   try {
     for (const item of pack.attachments) {
-      const newAttId = newId('att');
+      const newAttId = attachmentIdMap.get(item.id)!;
       const newNoteId = noteIdMap.get(item.noteId)!;
       if (item.kind === 'sketch') {
         const sourceDoc = item.sketch ?? createEmptySketch();
