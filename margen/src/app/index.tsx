@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
 import { nodeMetrics } from '@/design/tokens';
@@ -73,6 +73,7 @@ export default function CanvasScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const c = theme.colors;
   const { showToast } = useToast();
 
@@ -145,20 +146,28 @@ export default function CanvasScreen() {
     },
   );
 
-  const applyCamera = useCallback((cam: CameraState, persist: boolean) => {
+  const applyCamera = useCallback((cam: CameraState, persist: boolean, animate = false) => {
     const next: CameraState = {
       x: Number.isFinite(cam.x) ? cam.x : 0,
       y: Number.isFinite(cam.y) ? cam.y : 0,
       z: clampZoom(Number.isFinite(cam.z) && cam.z > 0 ? cam.z : 1),
     };
-    camX.value = next.x;
-    camY.value = next.y;
-    camZ.value = next.z;
-    setRenderCamera(next);
+    cancelAnimation(camX); cancelAnimation(camY); cancelAnimation(camZ);
+    if (animate && !reduceMotion) {
+      const config = { duration: 180, easing: Easing.out(Easing.cubic) };
+      camX.value = withTiming(next.x, config);
+      camY.value = withTiming(next.y, config);
+      camZ.value = withTiming(next.z, config);
+    } else {
+      camX.value = next.x;
+      camY.value = next.y;
+      camZ.value = next.z;
+      setRenderCamera(next);
+    }
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (persist && wid) saveCamera(wid, next).catch(() => {});
-  }, [camX, camY, camZ]);
+  }, [camX, camY, camZ, reduceMotion]);
 
   const persistCameraFromShared = useCallback(() => {
     const next: CameraState = { x: camX.value, y: camY.value, z: camZ.value };
@@ -415,6 +424,7 @@ export default function CanvasScreen() {
       .minDistance(8)
       .onStart(() => {
         'worklet';
+        cancelAnimation(camX); cancelAnimation(camY); cancelAnimation(camZ);
         panActive.value = true;
         panInterrupted.value = pinching.value;
         panStartX.value = camX.value;
@@ -435,6 +445,7 @@ export default function CanvasScreen() {
     const pinch = Gesture.Pinch()
       .onStart((e) => {
         'worklet';
+        cancelAnimation(camX); cancelAnimation(camY); cancelAnimation(camZ);
         pinching.value = true;
         panInterrupted.value = true;
         pinchStart.value = { fx: e.focalX, fy: e.focalY, x: camX.value, y: camY.value, z: camZ.value };
@@ -483,7 +494,7 @@ export default function CanvasScreen() {
     const z0 = camZ.value;
     const z = clampZoom(z0 * factor);
     const k = z / z0;
-    applyCamera({ z, x: cx - (cx - camX.value) * k, y: cy - (cy - camY.value) * k }, true);
+    applyCamera({ z, x: cx - (cx - camX.value) * k, y: cy - (cy - camY.value) * k }, true, true);
   }, [applyCamera, camX, camY, camZ]);
 
   const fitView = useCallback(() => {
@@ -496,7 +507,7 @@ export default function CanvasScreen() {
       bottom: insets.bottom + 24,
       side: 28,
     });
-    applyCamera(cam, true);
+    applyCamera(cam, true, true);
   }, [applyCamera, insets.top, insets.bottom]);
 
   const centerOnNote = useCallback((note: Pick<NoteWithPlacement, 'placement'>) => {
@@ -759,7 +770,7 @@ export default function CanvasScreen() {
             <Pressable key={group.id} accessibilityRole="button" accessibilityLabel={`${group.count} notas en esta región. Acercar`} onPress={() => {
               const vp = viewportRef.current;
               const z = 0.65;
-              applyCamera({ z, x: vp.width / 2 - group.x * z, y: vp.height / 2 - group.y * z }, true);
+              applyCamera({ z, x: vp.width / 2 - group.x * z, y: vp.height / 2 - group.y * z }, true, true);
             }} style={[styles.groupNode, { left: group.x - originX - 150, top: group.y - originY - 70, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
               <Text style={{ color: c.text, fontSize: 42, fontWeight: '500' }}>{group.count}</Text>
               <Text style={{ color: c.muted, fontSize: 32 }} numberOfLines={1}>{truncate(deriveSummary(group.representative.body).title, 26)}</Text>
