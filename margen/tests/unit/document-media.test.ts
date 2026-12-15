@@ -129,3 +129,11 @@ test('restore keeps inline media position, width and CRLF', () => {
   expect(remapMediaReferences(source, new Map([['old','new']]))).toBe(source.replace('old','new'));
   expect(restoreLegacyMediaLinks('A\n![Imagen: photo](adjuntos/old.png)\nB', new Map([['![Imagen: photo](adjuntos/old.png)', mediaToken('new')]]))).toBe('A\n![margen](adjunto://new)\nB');
 });
+
+test('literal media examples in fenced code never become attachments', () => {
+  const literal = '![margen](adjunto://example?w=0.75)';
+  const body = '~~~md\r\n' + literal + '\r\n~~~\r\n\r\n' + literal;
+  expect(findMediaRanges(body).length).toBe(1);
+  expect(remapMediaReferences(body, new Map([['example','new']]))).toBe('~~~md\r\n' + literal + '\r\n~~~\r\n\r\n' + literal.replace('example','new'));
+  expect(updateMediaTokenWidth(body,'example',0.5)).toBe('~~~md\r\n' + literal + '\r\n~~~\r\n\r\n' + literal.replace('0.75','0.5'));
+});

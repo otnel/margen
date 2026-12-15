@@ -4,7 +4,7 @@ import { sha256Hex } from './sha256';
 import { createEmptySketch, sketchToSvg, validateSketchDocument, SKETCH_FORMAT_VERSION } from './sketch';
 import { canonicalEdgeEndpoints, edgeDedupKey, isEdgeType, EDGE_TYPE_INFO } from './graph';
 import { deriveSummary, estimateTokens } from './text';
-import { findMediaRanges, parseMediaTokenLine } from './mediaTokens';
+import { findMediaRanges } from './mediaTokens';
 
 export const CONTEXT_PACK_SCHEMA = 'margen.context-pack/1';
 export const CONTEXT_PACK_VERSION = 1;
@@ -162,19 +162,19 @@ export function humanizeMediaTokens(
   body: string,
   refs: Map<string, { kind: 'image' | 'file' | 'sketch'; name: string; path: string; svgPath?: string }>,
 ): string {
-  return body
-    .split(/\r?\n/)
-    .map((line) => {
-      const token = parseMediaTokenLine(line);
-      if (!token) return line;
-      const ref = refs.get(token.attachmentId);
-      if (!ref) return '';
-      const label = escapeMarkdownLabel(ref.name);
-      if (ref.kind === 'sketch') return `![Boceto: ${label}](${ref.svgPath ?? ref.path})`;
-      if (ref.kind === 'image') return `![Imagen: ${label}](${ref.path})`;
-      return `[Archivo: ${label}](${ref.path})`;
-    })
-    .join('\n');
+  let result = '', cursor = 0;
+  for (const token of findMediaRanges(body)) {
+    const ref = refs.get(token.attachmentId);
+    if (!ref) continue;
+    const original = body.slice(token.start, token.end);
+    const newline = /(?:\r\n|\n|\r)$/.exec(original)?.[0] ?? '';
+    const label = escapeMarkdownLabel(ref.name);
+    const link = ref.kind === 'sketch' ? `![Boceto: ${label}](${ref.svgPath ?? ref.path})`
+      : ref.kind === 'image' ? `![Imagen: ${label}](${ref.path})` : `[Archivo: ${label}](${ref.path})`;
+    result += body.slice(cursor, token.start) + link + newline;
+    cursor = token.end;
+  }
+  return result + body.slice(cursor);
 }
 
 function buildMarkdown(
