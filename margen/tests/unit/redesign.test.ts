@@ -80,7 +80,7 @@ describe('sistema de composición de notas', () => {
     expect(composeNote(note('Nota', { attachmentCount: 3 })).metaText).toBe('3 adjuntos');
   });
 
-  test('el modo compacto conserva tipografía y reduce altura, sin texto centrado', () => {
+  test('el modo compacto conserva la huella espacial, sin texto centrado', () => {
     const prose = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
     const compact = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
     expect(compact.compactHeight).toBe(compact.estimatedHeight);
