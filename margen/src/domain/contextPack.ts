@@ -165,9 +165,13 @@ export function humanizeMediaTokens(
   let result = '', cursor = 0;
   for (const token of findMediaRanges(body)) {
     const ref = refs.get(token.attachmentId);
-    if (!ref) continue;
     const original = body.slice(token.start, token.end);
     const newline = /(?:\r\n|\n|\r)$/.exec(original)?.[0] ?? '';
+    if (!ref) {
+      result += body.slice(cursor, token.start) + newline;
+      cursor = token.end;
+      continue;
+    }
     const label = escapeMarkdownLabel(ref.name);
     const link = ref.kind === 'sketch' ? `![Boceto: ${label}](${ref.svgPath ?? ref.path})`
       : ref.kind === 'image' ? `![Imagen: ${label}](${ref.path})` : `[Archivo: ${label}](${ref.path})`;
@@ -309,6 +313,9 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
           path: attPath,
         });
       }
+    }
+    for (const token of findMediaRanges(note.body)) {
+      if (!refs.has(token.attachmentId)) throw new Error('La nota contiene un medio no disponible; corrige la referencia antes de exportar.');
     }
     const exportedBody = humanizeMediaTokens(note.body, refs);
     bodyById.set(note.id, exportedBody);
