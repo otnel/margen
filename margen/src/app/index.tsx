@@ -326,7 +326,7 @@ export default function CanvasScreen() {
     }
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
-  const renderLevel = detail === 'compact' ? 'compact' : 'detail';
+  const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
   const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel), [visibleNotes, visibleEdges, renderLevel, detail]);
   const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
   useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
