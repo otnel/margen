@@ -63,19 +63,20 @@ export function NativeMediaBlock({
   onSelect, onOpen, onWidthChange, onRemove, onContinue,
 }: NativeMediaBlockProps) {
   const c = theme.colors;
-  const [ratio, setRatio] = useState(1.5);
-  const [imageError, setImageError] = useState(false);
+  const [imageStatus, setImageStatus] = useState<{ uri: string; ratio?: number; error?: boolean } | null>(null);
+  const ratio = imageStatus?.uri === attachment.localUri ? imageStatus.ratio ?? 1.5 : 1.5;
+  const imageError = imageStatus?.uri === attachment.localUri && imageStatus.error;
   const lastTapRef = useRef(0);
   const committedScale = clampWidthScale(widthScale);
   const [draftScale, setDraftScale] = useState<number | null>(null);
-  const scale = draftScale ?? committedScale;
+  const scale = selected && !readOnly ? draftScale ?? committedScale : committedScale;
   const width = Math.min(mediaWidth, Math.max(1, Math.round(mediaWidth * scale)));
   const resizing = useRef<{ start: number; available: number; cancelled: boolean } | null>(null);
   const targetSize = Platform.OS === 'android' ? 48 : 44;
   const resize = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => { resizing.current = { start: committedScale, available: mediaWidth, cancelled: false }; },
+    onPanResponderGrant: () => { setDraftScale(null); resizing.current = { start: committedScale, available: mediaWidth, cancelled: false }; },
     onPanResponderMove: (_, g) => {
       const session = resizing.current;
       if (!session || session.cancelled) return;
@@ -95,9 +96,8 @@ export function NativeMediaBlock({
     onPanResponderTerminationRequest: () => true,
   }), [committedScale, mediaWidth, onWidthChange]);
   useEffect(() => {
-    if (!selected || readOnly) { resizing.current = null; setDraftScale(null); }
+    if (!selected || readOnly) resizing.current = null;
   }, [selected, readOnly]);
-  useEffect(() => { setImageError(false); }, [attachment.localUri]);
 
   // Selection is an overlay, not an extra border in the document layout.
   const selection = selected && !readOnly ? (
@@ -220,10 +220,10 @@ export function NativeMediaBlock({
       source={{ uri: relativeToUri(attachment.localUri) }}
       style={{ width, aspectRatio: ratio }}
       contentFit="contain"
-      onError={() => setImageError(true)}
+      onError={() => setImageStatus({ uri: attachment.localUri, error: true })}
       onLoad={(e) => {
         const src = (e as unknown as { source?: { width?: number; height?: number } }).source;
-        if (src?.width && src?.height && src.width > 0 && src.height > 0) setRatio(src.width / src.height);
+        if (src?.width && src?.height && src.width > 0 && src.height > 0) setImageStatus({ uri: attachment.localUri, ratio: src.width / src.height });
       }}
       accessible={false}
     />
