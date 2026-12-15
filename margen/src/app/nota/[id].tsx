@@ -87,6 +87,7 @@ export default function NoteEditorScreen() {
   const [formatOpen, setFormatOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [forcedSelection, setForcedSelection] = useState<TextSelection | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -541,9 +542,13 @@ export default function NoteEditorScreen() {
   }, [ensureNoteRow, flushSave, noteId, showToast]);
 
   useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const shown = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardVisible(true);
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
     const hidden = Keyboard.addListener('keyboardDidHide', () => {
       setKeyboardVisible(false);
+      setKeyboardHeight(0);
       setFormatOpen(false);
     });
     return () => { shown.remove(); hidden.remove(); };
@@ -788,7 +793,7 @@ export default function NoteEditorScreen() {
         </ScrollView>
 
         {!previewMode && toolsVisible && !sheet ? (
-          <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: keyboardVisible ? 4 : Math.max(insets.bottom, 8) }}>
+          <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: keyboardVisible && keyboardHeight > 120 ? 4 : Math.max(insets.bottom, 8) + 4 }}>
             {formatOpen ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formatBar} keyboardShouldPersistTaps="always">
                 {formatButtons.map((item) => (
