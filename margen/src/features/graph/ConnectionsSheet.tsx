@@ -13,13 +13,14 @@ interface ConnectionsSheetProps {
   onClose: () => void;
   workspaceId: string;
   noteId: string;
+  focusedEdgeId?: string | null;
   notes: NoteWithPlacement[];
   edges: Edge[];
   onChanged: () => void | Promise<void>;
   onAdd: () => void;
 }
 
-export function ConnectionsSheet({ visible, onClose, workspaceId, noteId, notes, edges, onChanged, onAdd }: ConnectionsSheetProps) {
+export function ConnectionsSheet({ visible, onClose, workspaceId, noteId, focusedEdgeId, notes, edges, onChanged, onAdd }: ConnectionsSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
   const byId = new Map(notes.map((n) => [n.id, n]));
@@ -27,7 +28,8 @@ export function ConnectionsSheet({ visible, onClose, workspaceId, noteId, notes,
     const n = byId.get(id);
     return n ? deriveSummary(n.body).title : 'Nota';
   };
-  const mine = edges.filter((e) => e.sourceId === noteId || e.targetId === noteId);
+  const mine = edges.filter((e) => e.sourceId === noteId || e.targetId === noteId)
+    .sort((a, b) => Number(b.id === focusedEdgeId) - Number(a.id === focusedEdgeId));
 
   const confirmRemove = (edge: Edge) => {
     const other = edge.sourceId === noteId ? edge.targetId : edge.sourceId;
@@ -75,7 +77,8 @@ export function ConnectionsSheet({ visible, onClose, workspaceId, noteId, notes,
           description = `${info?.label ?? edge.type} · ${truncate(titleOf(otherId), 48)}`;
         }
         return (
-          <View key={edge.id} style={[styles.row, { borderBottomColor: c.divider }]}>
+          <View key={edge.id} style={[styles.row, { borderBottomColor: c.divider, backgroundColor: edge.id === focusedEdgeId ? c.accentSoft : c.surface }]}>
+            {edge.id === focusedEdgeId ? <View accessible accessibilityLabel="Conexión seleccionada" style={{ width: 3, alignSelf: 'stretch', backgroundColor: c.accent }} /> : null}
             <View style={{ flex: 1 }}>
               <Text style={[theme.typography.label, { color: c.text }]}>{info?.label ?? edge.type}</Text>
               <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 2 }]}>{description}</Text>
