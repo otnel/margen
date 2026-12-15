@@ -4,7 +4,7 @@ import { sha256Hex } from './sha256';
 import { createEmptySketch, sketchToSvg, validateSketchDocument, SKETCH_FORMAT_VERSION } from './sketch';
 import { canonicalEdgeEndpoints, edgeDedupKey, isEdgeType, EDGE_TYPE_INFO } from './graph';
 import { deriveSummary, estimateTokens } from './text';
-import { parseMediaTokenLine } from './mediaTokens';
+import { findMediaRanges, parseMediaTokenLine } from './mediaTokens';
 
 export const CONTEXT_PACK_SCHEMA = 'margen.context-pack/1';
 export const CONTEXT_PACK_VERSION = 1;
@@ -34,6 +34,10 @@ export interface ManifestNoteEntry {
   path: string;
   size: number;
   sha256: string;
+  /** Optional exact source for lossless restoration; the public Markdown remains portable. */
+  sourcePath?: string;
+  sourceSize?: number;
+  sourceSha256?: string;
 }
 
 export interface ManifestAttachmentEntry {
@@ -310,6 +314,9 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     bodyById.set(note.id, exportedBody);
     const bytes = strToU8(exportedBody);
     files[path] = bytes;
+    const sourcePath = `notas/${note.id}.source.md`;
+    const sourceBytes = exportedBody !== note.body ? strToU8(note.body) : null;
+    if (sourceBytes) files[sourcePath] = sourceBytes;
     manifestNotes.push({
       id: note.id,
       title: titles.get(note.id) ?? 'Sin título',
@@ -317,6 +324,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
       path,
       size: bytes.length,
       sha256: sha256Hex(bytes),
+      ...(sourceBytes ? { sourcePath, sourceSize: sourceBytes.length, sourceSha256: sha256Hex(sourceBytes) } : {}),
     });
     graphNodes.push({
       id: note.id,
@@ -386,6 +394,7 @@ export interface ParsedPackNote {
   id: string;
   title: string;
   body: string;
+  sourceBody?: string;
   revision: number;
   placement: { x: number; y: number; width: number; height: number };
 }
@@ -477,10 +486,18 @@ export function validateContextPack(files: Record<string, Uint8Array>): PackVali
     if (!matchesHash(bytes, item.size, item.sha256)) return fail(`La nota ${id} no coincide con su hash.`);
     const revision = typeof item.revision === 'number' && Number.isInteger(item.revision) && item.revision >= 1 ? item.revision : 1;
     const title = typeof item.title === 'string' ? item.title.slice(0, 200) : 'Sin título';
+    let sourceBody: string | undefined;
+    if (item.sourcePath !== undefined || item.sourceSize !== undefined || item.sourceSha256 !== undefined) {
+      if (item.sourcePath !== `notas/${id}.source.md`) return fail('Ruta de fuente documental inválida.');
+      const sourceBytes = files[item.sourcePath];
+      if (!sourceBytes || !matchesHash(sourceBytes, item.sourceSize, item.sourceSha256)) return fail('La fuente documental no coincide con su hash.');
+      sourceBody = strFromU8(sourceBytes);
+    }
     notesById.set(id, {
       id,
       title,
       body: strFromU8(bytes),
+      sourceBody,
       revision,
       placement: { x: 0, y: 0, width: 208, height: 104 },
     });
@@ -580,6 +597,15 @@ export function validateContextPack(files: Record<string, Uint8Array>): PackVali
       if (!matchesHash(bytes, item.size, item.sha256)) return fail('Un adjunto no coincide con su hash.');
       attIds.add(id);
       attachments.push({ id, noteId: item.noteId, kind: item.kind, name, mime, bytes });
+    }
+  }
+
+  // Source references must belong to the same note, not just the same pack.
+  const attachmentOwners = new Map(attachments.map(a => [a.id, a.noteId]));
+  for (const note of notesById.values()) {
+    if (note.sourceBody === undefined) continue;
+    for (const token of findMediaRanges(note.sourceBody)) {
+      if (attachmentOwners.get(token.attachmentId) !== note.id) return fail('La fuente contiene una referencia multimedia inválida.');
     }
   }
 

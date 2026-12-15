@@ -129,3 +129,26 @@ export function updateMediaTokenWidth(body: string, attachmentId: string, widthS
   const re = new RegExp(`!\\[margen\\]\\(adjunto:\\/\\/${escaped}(?:\\?w=[0-9.]+)?\\)`, 'g');
   return body.replace(re, mediaToken(attachmentId, w));
 }
+
+/** Rewrite only standalone media references, preserving every separator and width. */
+export function remapMediaReferences(body: string, ids: ReadonlyMap<string, string>): string {
+  let result = '', cursor = 0;
+  for (const range of findMediaRanges(body)) {
+    const nextId = ids.get(range.attachmentId);
+    if (!nextId) continue;
+    const original = body.slice(range.start, range.end);
+    result += body.slice(cursor, range.start) + original.replace('adjunto://' + range.attachmentId, 'adjunto://' + nextId);
+    cursor = range.end;
+  }
+  return result + body.slice(cursor);
+}
+
+/** Legacy exports have portable Markdown links, but no exact source or width metadata.
+ * Match only the generated link for an attachment owned by the restored note.
+ */
+export function restoreLegacyMediaLinks(body: string, links: ReadonlyMap<string, string>): string {
+  return body.replace(/[^\r\n]+/g, line => {
+    const token = links.get(line);
+    return token ?? line;
+  });
+}

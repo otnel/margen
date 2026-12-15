@@ -9,6 +9,8 @@ import {
   removeAttachmentToken,
   updateMediaTokenWidth,
   referencedAttachmentIds,
+  remapMediaReferences,
+  restoreLegacyMediaLinks,
 } from '../../src/domain/mediaTokens';
 import { deriveSummary } from '../../src/domain/text';
 import { parseMarkdown } from '../../src/domain/markdown';
@@ -114,8 +116,16 @@ describe('tokens de medios nativos', () => {
     if (validation.ok) {
       expect(validation.pack.attachments.length).toBe(2);
       expect(validation.pack.notes[0].body).toContain('![Imagen: pizarra.png]');
+      expect(validation.pack.notes[0].sourceBody).toBe(body);
+      expect(remapMediaReferences(validation.pack.notes[0].sourceBody!, new Map([['att_img','new_img'],['att_sk','new_sk']]))).toBe(body.replace('att_img','new_img').replace('att_sk','new_sk'));
     }
     // Humanizar sin adjunto conocido elimina el token huérfano
     expect(humanizeMediaTokens('A\n![margen](adjunto://fantasma)\nB', new Map())).toBe('A\n\nB');
   });
+});
+
+test('restore keeps inline media position, width and CRLF', () => {
+  const source = 'A\r\n\r\n![margen](adjunto://old?w=0.75)\r\n\r\nB';
+  expect(remapMediaReferences(source, new Map([['old','new']]))).toBe(source.replace('old','new'));
+  expect(restoreLegacyMediaLinks('A\n![Imagen: photo](adjuntos/old.png)\nB', new Map([['![Imagen: photo](adjuntos/old.png)', mediaToken('new')]]))).toBe('A\n![margen](adjunto://new)\nB');
 });
