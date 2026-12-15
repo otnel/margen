@@ -1,11 +1,20 @@
 import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
 import type { NoteRenderLevel } from './composition';
-import { rectForNote, routeEdge, type Rect, type RoutedConnector } from './layout';
+import { naturalGeometry, rectForNote, routeEdge, type Rect, type RoutedConnector } from './layout';
 
 export type DetailLevel = 'detail' | 'compact' | 'overview';
 export function detailLevel(zoom: number): DetailLevel {
   'worklet';
   return zoom < 0.34 ? 'overview' : zoom < 0.65 ? 'compact' : 'detail';
+}
+
+/** Hysteresis avoids mode flicker around the two zoom thresholds. */
+export function stableDetailLevel(zoom: number, previous: DetailLevel): DetailLevel {
+  if (zoom < 0.30) return 'overview';
+  if (zoom >= 0.70) return 'detail';
+  if (previous === 'overview' && zoom < 0.38) return 'overview';
+  if (previous === 'detail' && zoom >= 0.60) return 'detail';
+  return 'compact';
 }
 
 export function visibleWorld(camera: CameraState, width: number, height: number, overscan = 320): Rect {
@@ -22,12 +31,15 @@ export interface SpatialIndex {
   cells: Map<string, NoteWithPlacement[]>;
   large: NoteWithPlacement[];
   all: NoteWithPlacement[];
+  rects: Map<string, Rect>;
 }
 export function indexNotes(notes: NoteWithPlacement[]): SpatialIndex {
   const cells = new Map<string, NoteWithPlacement[]>();
   const large: NoteWithPlacement[] = [];
+  const rects = new Map<string, Rect>();
   for (const note of notes) {
     const r = rectForNote(note);
+    rects.set(note.id,r);
     const x0 = Math.floor(r.x / CELL), x1 = Math.floor((r.x + r.w) / CELL);
     const y0 = Math.floor(r.y / CELL), y1 = Math.floor((r.y + r.h) / CELL);
     if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) { large.push(note); continue; }
@@ -37,18 +49,18 @@ export function indexNotes(notes: NoteWithPlacement[]): SpatialIndex {
       if (bucket) bucket.push(note); else cells.set(key, [note]);
     }
   }
-  return { cells, large, all: notes };
+  return { cells, large, all: notes, rects };
 }
 
 export function queryNotes(index: SpatialIndex, rect: Rect): NoteWithPlacement[] {
   const x0 = Math.floor(rect.x / CELL), x1 = Math.floor((rect.x + rect.w) / CELL);
   const y0 = Math.floor(rect.y / CELL), y1 = Math.floor((rect.y + rect.h) / CELL);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return index.all.filter(n => intersects(rectForNote(n), rect));
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return index.all.filter(n => intersects(index.rects.get(n.id)!, rect));
   const found = new Map<string, NoteWithPlacement>();
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-    for (const n of index.cells.get(x + ':' + y) ?? []) if (intersects(rectForNote(n), rect)) found.set(n.id, n);
+    for (const n of index.cells.get(x + ':' + y) ?? []) if (intersects(index.rects.get(n.id)!, rect)) found.set(n.id, n);
   }
-  for (const n of index.large) if (intersects(rectForNote(n), rect)) found.set(n.id, n);
+  for (const n of index.large) if (intersects(index.rects.get(n.id)!, rect)) found.set(n.id, n);
   return [...found.values()];
 }
 
@@ -139,11 +151,35 @@ export interface CanvasRoute {
 export function buildCanvasRoutes(notes: NoteWithPlacement[], edges: Edge[], level: NoteRenderLevel): CanvasRoute[] {
   const rects = new Map(notes.map(n => [n.id, rectForNote(n, level)]));
   const result: CanvasRoute[] = [];
+  // Group endpoints by note and facing side, then distribute ports deterministically.
+  type Endpoint = { edgeId: string; end: 'source' | 'target'; preferred: number; span: number };
+  const buckets = new Map<string, Endpoint[]>();
+  const offsets = new Map<string, number>();
+  for (const edge of edges) {
+    const a = rects.get(edge.sourceId), b = rects.get(edge.targetId);
+    if (!a || !b) continue;
+    const g = naturalGeometry(a,b);
+    const horizontal = Math.abs(g.p1x-a.x) < 0.01 || Math.abs(g.p1x-a.x-a.w) < 0.01;
+    const add = (id: string, end: Endpoint['end'], r: Rect, x: number, y: number, other: Rect) => {
+      const side = horizontal ? (Math.abs(x-r.x)<0.01?'left':'right') : (Math.abs(y-r.y)<0.01?'top':'bottom');
+      const key = id + ':' + side;
+      const entry = {edgeId:edge.id,end,preferred:horizontal?other.y+other.h/2:other.x+other.w/2,span:horizontal?r.h:r.w};
+      const list = buckets.get(key);
+      if (list) list.push(entry); else buckets.set(key,[entry]);
+    };
+    add(edge.sourceId,'source',a,g.p1x,g.p1y,b);
+    add(edge.targetId,'target',b,g.p2x,g.p2y,a);
+  }
+  for (const endpoints of buckets.values()) {
+    endpoints.sort((a,b)=>a.preferred-b.preferred || a.edgeId.localeCompare(b.edgeId));
+    const step = Math.min(12, Math.max(0,endpoints[0].span-16)/Math.max(1,endpoints.length-1));
+    endpoints.forEach((e,j)=>offsets.set(e.edgeId+':'+e.end,(j-(endpoints.length-1)/2)*step));
+  }
   for (const edge of edges) {
     const sourceRect = rects.get(edge.sourceId), targetRect = rects.get(edge.targetId);
     if (!sourceRect || !targetRect) continue;
     const obstacles = [...rects].filter(([id]) => id !== edge.sourceId && id !== edge.targetId).map(([, rect]) => rect);
-    result.push({ edge, sourceRect, targetRect, route: routeEdge(sourceRect, targetRect, obstacles, { clearance: 10, cornerRadius: 10 }) });
+    result.push({ edge, sourceRect, targetRect, route: routeEdge(sourceRect, targetRect, obstacles, { clearance: 10, cornerRadius: 10, sourceOffset: offsets.get(edge.id+':source'), targetOffset: offsets.get(edge.id+':target') }) });
   }
   return result;
 }

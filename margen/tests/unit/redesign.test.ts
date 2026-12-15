@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { placePopover } from '../../src/features/canvas/popover';
-import { buildCanvasRoutes, hitCanvasRoutes } from '../../src/features/canvas/spatial';
+import { buildCanvasRoutes, hitCanvasRoutes, stableDetailLevel } from '../../src/features/canvas/spatial';
 import { composeNote } from '../../src/features/canvas/composition';
 import {
   edgeArrowD,
@@ -53,7 +53,9 @@ describe('sistema de composición de notas', () => {
     expect(comp.width).toBeGreaterThan(composeNote(note('Memoria')).width);
     const prose = composeNote(note('Apuntes de lectura\nUna nota larga sobre memoria, aprendizaje y repaso espaciado para recordar mejor.'));
     expect(prose.kind).toBe('prose');
-    expect(prose.displayExcerpt.length).toBeGreaterThan(0);
+    expect(prose.displayExcerpt).toBe('');
+    expect(prose.displayTitle).toContain('Una nota larga');
+    expect(prose.titleFontWeight).toBe('400');
   });
 
   test('una imagen manda y un bloque de código usa monoespaciada', () => {
@@ -76,7 +78,7 @@ describe('sistema de composición de notas', () => {
 
   test('los adjuntos sin texto reciben un título legible y los bocetos se anuncian', () => {
     expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).displayTitle).toBe('Boceto');
-    expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('Boceto');
+    expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('');
     expect(composeNote(note('Nota', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('Boceto');
     expect(composeNote(note('Nota', { attachmentCount: 3 })).metaText).toBe('3 adjuntos');
   });
@@ -186,4 +188,21 @@ test('context menu stays beside its source and inside safe areas', () => {
   expect(result.y).toBeGreaterThanOrEqual(anchor.y + anchor.h);
   expect(result.x).toBeGreaterThanOrEqual(12);
   expect(result.x + 204).toBeLessThanOrEqual(388);
+});
+
+test('zoom thresholds have hysteresis in both directions', () => {
+  expect(stableDetailLevel(0.65,'detail')).toBe('detail');
+  expect(stableDetailLevel(0.65,'compact')).toBe('compact');
+  expect(stableDetailLevel(0.59,'detail')).toBe('compact');
+  expect(stableDetailLevel(0.35,'overview')).toBe('overview');
+  expect(stableDetailLevel(0.35,'compact')).toBe('compact');
+  expect(stableDetailLevel(0.39,'overview')).toBe('compact');
+});
+test('parallel facing relationships have separated and deterministic ports', () => {
+  const a = note('Source'); a.id='a';
+  const b = note('Target'); b.id='b'; b.placement.x=700;
+  const edges = ['1','2','3'].map(id=>({id,workspaceId:'w',sourceId:'a',targetId:'b',type:'relacionada',directed:false,provenance:'manual',createdAt:''} as const));
+  const r = buildCanvasRoutes([a,b],edges,'detail');
+  expect(new Set(r.map(x=>x.route.samples[0].y)).size).toBe(3);
+  expect(buildCanvasRoutes([a,b],[...edges].reverse(),'detail').find(x=>x.edge.id==='1')?.route.d).toBe(r[0].route.d);
 });

@@ -69,8 +69,8 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   const isCode = trimmed.startsWith('```');
   const hasText = summary.title !== 'Sin título';
   const fallbackTitle = hasImage ? 'Imagen' : note.hasSketch ? 'Boceto' : note.attachmentCount > 0 ? 'Archivo adjunto' : 'Sin título';
-  const displayTitle = hasText ? summary.title : fallbackTitle;
-  const displayExcerpt = summary.excerpt;
+  let displayTitle = hasText ? summary.title : fallbackTitle;
+  let displayExcerpt = summary.excerpt;
 
   let kind: NoteCompositionKind;
   if (hasImage) kind = 'media';
@@ -79,6 +79,10 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   else if (hasText && !displayExcerpt && summary.title.length <= 44 && note.attachmentCount === 0) kind = 'fragment';
   else kind = 'prose';
 
+  if (kind === 'prose' && hasText && displayExcerpt) {
+    displayTitle = (displayTitle + '\n' + displayExcerpt).slice(0, 380);
+    displayExcerpt = '';
+  }
   let width: number;
   let paddingX: number;
   let paddingY: number;
@@ -126,13 +130,13 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
       width = 236; paddingX = 16; paddingY = 15; gap = 5;
       titleFontSize = 17; titleLineHeight = 24; titleFontWeight = '400'; titleLetterSpacing = -0.1;
       excerptFontSize = 17; excerptLineHeight = 24;
-      maxTitleLines = 3; maxExcerptLines = 4;
+      maxTitleLines = 7; maxExcerptLines = 0;
       break;
   }
 
   const showTitle = hasText || (!hasImage && note.attachmentCount > 0);
   const innerWidth = Math.max(80, width - paddingX * 2);
-  const metaText = metaFor(note, kind);
+  const metaText = !hasText && note.attachmentCount === 1 ? '' : metaFor(note, kind);
 
   const titleChars = charsPerLine(innerWidth, titleFontSize, titleFontFamily === 'monospace');
   const excerptChars = charsPerLine(innerWidth, excerptFontSize, excerptFontFamily === 'monospace');

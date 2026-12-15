@@ -35,7 +35,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
-import { buildCanvasRoutes, detailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
+import { buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import {
   cameraCenteredOnNote,
@@ -94,7 +94,10 @@ export default function CanvasScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [zoomLabel, setZoomLabel] = useState(100);
-  const [renderCamera, setRenderCamera] = useState<CameraState>({ x: 0, y: 0, z: 1 });
+  const [renderCamera, setCameraSnapshot] = useState<CameraState & { level: ReturnType<typeof detailLevel> }>({ x: 0, y: 0, z: 1, level: 'detail' });
+  const setRenderCamera = useCallback((camera: CameraState) => {
+    setCameraSnapshot(prev => ({ ...camera, level: stableDetailLevel(camera.z, prev.level) }));
+  }, []);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
@@ -155,7 +158,7 @@ export default function CanvasScreen() {
       if (!prev || Math.floor(next.x / 128) !== Math.floor(prev.x / 128) ||
           Math.floor(next.y / 128) !== Math.floor(prev.y / 128) ||
           Math.floor(Math.log(next.z) * 10) !== Math.floor(Math.log(prev.z) * 10) ||
-          detailLevel(next.z) !== detailLevel(prev.z)) runOnJS(setRenderCamera)(next);
+          [0.30, 0.38, 0.60, 0.70].some(t => (next.z < t) !== (prev.z < t))) runOnJS(setRenderCamera)(next);
     },
   );
 
@@ -180,7 +183,7 @@ export default function CanvasScreen() {
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (persist && wid) saveCamera(wid, next).catch(() => {});
-  }, [camX, camY, camZ, reduceMotion]);
+  }, [camX, camY, camZ, reduceMotion, setRenderCamera]);
 
   const persistCameraFromShared = useCallback(() => {
     const next: CameraState = { x: camX.value, y: camY.value, z: camZ.value };
@@ -188,7 +191,7 @@ export default function CanvasScreen() {
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
     if (wid && !loadingWorkspaceRef.current) saveCamera(wid, next).catch(() => {});
-  }, [camX, camY, camZ]);
+  }, [camX, camY, camZ, setRenderCamera]);
 
   const loadWorkspaces = useCallback(async () => {
     const list = await listWorkspaces();
@@ -304,7 +307,7 @@ export default function CanvasScreen() {
   }, []);
 
   const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
-  const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : detailLevel(renderCamera.z);
+  const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : renderCamera.level;
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
   const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
   const visibleIds = useMemo(() => new Set(visibleNotes.map(n => n.id)), [visibleNotes]);
@@ -1103,6 +1106,7 @@ export default function CanvasScreen() {
                   connections={counts.get(note.id) ?? 0}
                   theme={theme}
                   camZ={camZ}
+                  zoom={detail === 'compact' ? renderCamera.z : 1}
                   dragId={dragId}
                   dragX={dragX}
                   dragY={dragY}
