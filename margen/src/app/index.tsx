@@ -164,7 +164,7 @@ export default function CanvasScreen() {
     setRenderCamera(next);
     setZoomLabel(Math.round(next.z * 100));
     const wid = workspaceIdRef.current;
-    if (wid) saveCamera(wid, next).catch(() => {});
+    if (wid && !loadingWorkspaceRef.current) saveCamera(wid, next).catch(() => {});
   }, [camX, camY, camZ]);
 
   const loadWorkspaces = useCallback(async () => {
@@ -301,6 +301,8 @@ export default function CanvasScreen() {
     }
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
+  const hitContextRef = useRef({ spatialIndex, visibleEdges, byId });
+  useEffect(() => { hitContextRef.current = { spatialIndex, visibleEdges, byId }; }, [spatialIndex, visibleEdges, byId]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
   const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - 160, y: g.y - 90, w: 320, h: 180 }, viewRect)), [groups, viewRect]);
   const worldBounds = useMemo(() => {
@@ -353,6 +355,7 @@ export default function CanvasScreen() {
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
     if (loadingWorkspaceRef.current || movingNoteIdRef.current) return;
+    const { spatialIndex, visibleEdges, byId } = hitContextRef.current;
     const insideNode = queryNotes(spatialIndex, { x: worldX - 4, y: worldY - 4, w: 8, h: 8 }).some((n) => {
       const r = n.placement;
       return worldX >= r.x - 4 && worldX <= r.x + r.width + 4 && worldY >= r.y - 4 && worldY <= r.y + r.height + 4;
@@ -381,7 +384,7 @@ export default function CanvasScreen() {
     }
     const spot = findFreeSpot(notesRef.current, worldX - nodeMetrics.width / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
-  }, [openNewNoteAt, spatialIndex, visibleEdges, byId, camZ]);
+  }, [openNewNoteAt, camZ]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
