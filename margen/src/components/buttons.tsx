@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { Icon, type IconName } from './Icon';
 
@@ -41,7 +41,7 @@ export function IconButton({
       style={({ pressed }) => [
         styles.iconButton,
         { width: target, height: target, borderRadius: target / 2, backgroundColor: pressed && variant !== 'accent' && !color ? c.subtle : bg, borderColor: border, borderWidth: variant === 'outlined' ? 1 : 0 },
-        pressed && !disabled && (variant === 'accent' || !!color) && { opacity: 0.94 },
+        pressed && !disabled && (variant === 'accent' || !!color) && { opacity: controlPressedOpacity },
         disabled && styles.disabled,
         style,
       ]}
@@ -82,7 +82,7 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: pressed && !isPrimary ? c.subtle : bg, borderColor: border, minHeight: minimumTarget },
-        pressed && isPrimary && { opacity: 0.94 },
+        pressed && isPrimary && { opacity: controlPressedOpacity },
         (disabled || loading) && styles.disabled,
         style,
       ]}
