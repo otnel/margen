@@ -61,7 +61,7 @@ import {
   createEmptySketch,
   createStroke,
   eraseAt,
-  normalizeInkColor,
+  displayInkColor,
   replaceElement,
   sketchIsEmpty,
   strokeRenderWidth,
@@ -79,8 +79,6 @@ type Tool = 'pen' | 'eraser' | 'ruler' | 'compass' | 'select' | 'hand';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 const INK = '#171717';
-const PAPER = '#FFFFFF';
-const PAPER_BORDER = '#D4D4D4';
 const MAX_HISTORY = 40;
 
 const TOOL_META: Record<Tool, { label: string; icon: IconName; description: string }> = {
@@ -951,9 +949,9 @@ export default function SketchEditorScreen() {
         />,
       );
       parts.push(
-        <SvgCircle key="ruler-p1" cx={rulerGuide.p1.x} cy={rulerGuide.p1.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
-        <SvgCircle key="ruler-p2" cx={rulerGuide.p2.x} cy={rulerGuide.p2.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
-        <SvgCircle key="ruler-center" cx={(rulerGuide.p1.x + rulerGuide.p2.x) / 2} cy={(rulerGuide.p1.y + rulerGuide.p2.y) / 2} r={handleRadius} fill={guideColor} stroke={PAPER} strokeWidth={handleStroke} />,
+        <SvgCircle key="ruler-p1" cx={rulerGuide.p1.x} cy={rulerGuide.p1.y} r={handleRadius} fill={c.canvas} stroke={guideColor} strokeWidth={handleStroke} />,
+        <SvgCircle key="ruler-p2" cx={rulerGuide.p2.x} cy={rulerGuide.p2.y} r={handleRadius} fill={c.canvas} stroke={guideColor} strokeWidth={handleStroke} />,
+        <SvgCircle key="ruler-center" cx={(rulerGuide.p1.x + rulerGuide.p2.x) / 2} cy={(rulerGuide.p1.y + rulerGuide.p2.y) / 2} r={handleRadius} fill={guideColor} stroke={c.canvas} strokeWidth={handleStroke} />,
       );
     }
     if (tool === 'compass' && compassGuide) {
@@ -981,7 +979,7 @@ export default function SketchEditorScreen() {
       if (compassGuide.arc) handles.push(h.start, h.end);
       handles.forEach((pt, index) => {
         parts.push(
-          <SvgCircle key={`compass-h-${index}`} cx={pt.x} cy={pt.y} r={handleRadius} fill={PAPER} stroke={guideColor} strokeWidth={handleStroke} />,
+          <SvgCircle key={`compass-h-${index}`} cx={pt.x} cy={pt.y} r={handleRadius} fill={c.canvas} stroke={guideColor} strokeWidth={handleStroke} />,
         );
       });
     }
@@ -1026,12 +1024,12 @@ export default function SketchEditorScreen() {
         {canvasSize.w > 0 && canvasSize.h > 0 ? (
           <Svg width={canvasSize.w} height={canvasSize.h} pointerEvents="none">
             <G transform={`translate(${view.tx}, ${view.ty}) scale(${view.scale})`}>
-              <Rect x={0} y={0} width={doc.width} height={doc.height} fill={PAPER} stroke={PAPER_BORDER} strokeWidth={1 / view.scale} />
+              <Rect x={0} y={0} width={doc.width} height={doc.height} fill={c.canvas} stroke={c.divider} strokeWidth={1 / view.scale} />
               {doc.strokes.map((stroke) => (
                 <SvgPath
                   key={stroke.id}
                   d={buildStrokePath(stroke.points)}
-                  stroke={normalizeInkColor(stroke.color)}
+                  stroke={displayInkColor(stroke.color, c.text)}
                   strokeWidth={strokeRenderWidth(stroke)}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -1041,7 +1039,7 @@ export default function SketchEditorScreen() {
               {liveStroke ? (
                 <SvgPath
                   d={buildStrokePath(liveStroke.points)}
-                  stroke={INK}
+                  stroke={c.text}
                   strokeWidth={strokeRenderWidth(liveStroke)}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -1054,7 +1052,7 @@ export default function SketchEditorScreen() {
                   <SvgPath
                     key={el.id}
                     d={elementPath(el)}
-                    stroke={isSelected ? c.accent : INK}
+                    stroke={isSelected ? c.accent : c.text}
                     strokeWidth={isSelected ? 3 : 2}
                     strokeLinecap="round"
                     fill="none"
@@ -1067,7 +1065,7 @@ export default function SketchEditorScreen() {
                   y1={rulerPreview.start.y}
                   x2={rulerPreview.end.x}
                   y2={rulerPreview.end.y}
-                  stroke={INK}
+                  stroke={c.text}
                   strokeWidth={2}
                   strokeLinecap="round"
                 />

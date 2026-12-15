@@ -146,9 +146,9 @@ export function NativeMediaBlock({
   if (attachment.kind === 'sketch') {
     const height = sketchDoc ? Math.max(80, Math.round(width * (sketchDoc.height / Math.max(1, sketchDoc.width)))) : 120;
     const visual = sketchDoc ? (
-      <SketchPreview doc={sketchDoc} width={width} height={height} background="#FFFFFF" />
+      <SketchPreview doc={sketchDoc} width={width} height={height} background={null} foreground={c.text} geometryColor={c.text} />
     ) : (
-      <View style={{ width, height }} />
+      <View style={{ width, minHeight: 48, justifyContent: 'center' }}><Text style={[theme.typography.metadata, { color: c.muted }]}>Boceto no disponible</Text></View>
     );
     if (readOnly) {
       return (
