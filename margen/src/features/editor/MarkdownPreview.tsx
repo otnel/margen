@@ -3,7 +3,7 @@ import { Linking, StyleSheet, Text, View } from 'react-native';
 import { parseMarkdown, type InlineSpan, type MarkdownBlock } from '@/domain/markdown';
 import type { Theme } from '@/design/theme';
 
-function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string) {
+function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string, interactive: boolean) {
   const c = theme.colors;
   return spans.map((span, index) => {
     const style: object[] = [{ color: c.text }];
@@ -11,7 +11,7 @@ function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string) {
     if (span.italic) style.push({ fontStyle: 'italic' });
     if (span.code) style.push({ fontFamily: 'monospace', fontSize: 15, backgroundColor: c.subtle });
     if (span.link) style.push({ color: c.accent, textDecorationLine: 'underline' });
-    const onPress = span.link
+    const onPress = interactive && span.link
       ? () => {
           Linking.openURL(span.link as string).catch(() => {});
         }
@@ -21,8 +21,8 @@ function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string) {
         key={`${keyPrefix}-${index}`}
         style={style}
         onPress={onPress}
-        accessibilityRole={span.link ? 'link' : undefined}
-        accessibilityLabel={span.link ? `${span.text}, enlace` : undefined}
+        accessibilityRole={interactive && span.link ? 'link' : undefined}
+        accessibilityLabel={interactive && span.link ? `${span.text}, enlace` : undefined}
       >
         {span.text}
       </Text>
@@ -30,7 +30,7 @@ function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string) {
   });
 }
 
-function Block({ block, index, theme }: { block: MarkdownBlock; index: number; theme: Theme }) {
+function Block({ block, index, theme, interactive }: { block: MarkdownBlock; index: number; theme: Theme; interactive: boolean }) {
   const c = theme.colors;
   const key = `b${index}`;
   switch (block.type) {
@@ -39,21 +39,21 @@ function Block({ block, index, theme }: { block: MarkdownBlock; index: number; t
       const lineHeight = fontSize + 8;
       return (
         <Text style={[theme.typography.noteHeading, { color: c.text, fontSize, lineHeight, marginTop: index === 0 ? 0 : 8, marginBottom: 10 }]} accessibilityRole="header">
-          {renderSpans(block.spans, theme, key)}
+          {renderSpans(block.spans, theme, key, interactive)}
         </Text>
       );
     }
     case 'paragraph':
       return (
-        <Text style={[theme.typography.noteBody, { color: c.text, marginBottom: 14 }]} selectable>
-          {renderSpans(block.spans, theme, key)}
+        <Text style={[theme.typography.noteBody, { color: c.text, marginBottom: 14 }]} selectable={interactive}>
+          {renderSpans(block.spans, theme, key, interactive)}
         </Text>
       );
     case 'quote':
       return (
         <View style={{ borderLeftWidth: 2, borderLeftColor: c.divider, paddingLeft: 12, marginBottom: 14 }}>
-          <Text style={[theme.typography.noteBody, { color: c.muted, fontStyle: 'italic' }]} selectable>
-            {renderSpans(block.spans, theme, key)}
+          <Text style={[theme.typography.noteBody, { color: c.muted, fontStyle: 'italic' }]} selectable={interactive}>
+            {renderSpans(block.spans, theme, key, interactive)}
           </Text>
         </View>
       );
@@ -63,8 +63,8 @@ function Block({ block, index, theme }: { block: MarkdownBlock; index: number; t
           {block.items.map((item, itemIndex) => (
             <View key={`${key}-${itemIndex}`} style={styles.listRow}>
               <Text style={[theme.typography.noteBody, { color: c.muted, width: 16 }]}>•</Text>
-              <Text style={[theme.typography.noteBody, { color: c.text, flex: 1 }]} selectable>
-                {renderSpans(item, theme, `${key}-${itemIndex}`)}
+              <Text style={[theme.typography.noteBody, { color: c.text, flex: 1 }]} selectable={interactive}>
+                {renderSpans(item, theme, `${key}-${itemIndex}`, interactive)}
               </Text>
             </View>
           ))}
@@ -73,7 +73,7 @@ function Block({ block, index, theme }: { block: MarkdownBlock; index: number; t
     case 'code':
       return (
         <View style={{ backgroundColor: c.subtle, borderRadius: 6, padding: 12, marginBottom: 14 }}>
-          <Text style={[theme.typography.code, { color: c.text }]} selectable>{block.text}</Text>
+          <Text style={[theme.typography.code, { color: c.text }]} selectable={interactive}>{block.text}</Text>
         </View>
       );
     default:
@@ -82,7 +82,7 @@ function Block({ block, index, theme }: { block: MarkdownBlock; index: number; t
 }
 
 /** Vista previa de lectura: renderiza Markdown básico sin HTML ni scripts. */
-export function MarkdownPreview({ markdown, theme }: { markdown: string; theme: Theme }) {
+export function MarkdownPreview({ markdown, theme, interactive = true }: { markdown: string; theme: Theme; interactive?: boolean }) {
   const blocks = parseMarkdown(markdown);
   if (!blocks.length) {
     return <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Esta nota está vacía.</Text>;
@@ -90,7 +90,7 @@ export function MarkdownPreview({ markdown, theme }: { markdown: string; theme: 
   return (
     <View>
       {blocks.map((block, index) => (
-        <Block key={index} block={block} index={index} theme={theme} />
+        <Block key={index} block={block} index={index} theme={theme} interactive={interactive} />
       ))}
     </View>
   );
