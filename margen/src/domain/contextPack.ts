@@ -314,7 +314,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     bodyById.set(note.id, exportedBody);
     const bytes = strToU8(exportedBody);
     files[path] = bytes;
-    const sourcePath = `notas/${note.id}.source.md`;
+    const sourcePath = `derivados/source/${note.id}.md`;
     const sourceBytes = exportedBody !== note.body ? strToU8(note.body) : null;
     if (sourceBytes) files[sourcePath] = sourceBytes;
     manifestNotes.push({
@@ -488,7 +488,7 @@ export function validateContextPack(files: Record<string, Uint8Array>): PackVali
     const title = typeof item.title === 'string' ? item.title.slice(0, 200) : 'Sin título';
     let sourceBody: string | undefined;
     if (item.sourcePath !== undefined || item.sourceSize !== undefined || item.sourceSha256 !== undefined) {
-      if (item.sourcePath !== `notas/${id}.source.md`) return fail('Ruta de fuente documental inválida.');
+      if (item.sourcePath !== `derivados/source/${id}.md`) return fail('Ruta de fuente documental inválida.');
       const sourceBytes = files[item.sourcePath];
       if (!sourceBytes || !matchesHash(sourceBytes, item.sourceSize, item.sourceSha256)) return fail('La fuente documental no coincide con su hash.');
       sourceBody = strFromU8(sourceBytes);
