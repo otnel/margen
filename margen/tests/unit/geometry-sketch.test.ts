@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { decodeStoredSketch } from '../../src/domain/sketch';
 import { displayInkColor } from '../../src/domain/sketch';
 import {
   TAU, DEG_TO_RAD, angleOnArc, arcEndPoint, arcPath, arcStartPoint, circlePath, compassGuideToElement, compassHandleAt,
@@ -119,4 +120,13 @@ test('theme-aware sketch ink preserves explicit colors and stored/exported ink',
   expect(displayInkColor('#171717','#F5F5F5')).toBe('#F5F5F5');
   expect(displayInkColor('#FF3300','#F5F5F5')).toBe('#FF3300');
   expect(displayInkColor('#171717','#171717')).toBe('#171717');
+});
+
+test('stored sketch decoding distinguishes a valid empty drawing from damaged source', () => {
+  const doc=createEmptySketch();
+  expect(decodeStoredSketch(JSON.stringify(doc),[],doc.width,doc.height)).toEqual(doc);
+  expect(()=>decodeStoredSketch('{}',[],doc.width,doc.height)).toThrow();
+  expect(()=>decodeStoredSketch('{"strokes":[]}',[],doc.width,doc.height)).toThrow();
+  expect(()=>decodeStoredSketch(JSON.stringify({...doc,strokes:[{}]}),[],doc.width,doc.height)).toThrow();
+  expect(()=>decodeStoredSketch(JSON.stringify(doc),[],doc.width+1,doc.height)).toThrow();
 });

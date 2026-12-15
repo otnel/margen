@@ -1,8 +1,8 @@
 import { newId } from '@/domain/ids';
 import { safeExtension } from '@/domain/contextPack';
 import { utf8Encode } from '@/domain/sha256';
-import { sanitizeStroke } from '@/domain/sketch';
-import type { Attachment, SketchDocument, SketchMeta, Stroke } from '@/domain/types';
+import { decodeStoredSketch } from '@/domain/sketch';
+import type { Attachment, SketchDocument, SketchMeta } from '@/domain/types';
 import {
   deleteAttachment,
   getSketchRecord,
@@ -161,23 +161,12 @@ export async function createSketchForNote(
 export async function loadSketchForEdit(attachmentId: string): Promise<{ attachment: Attachment; doc: SketchDocument } | null> {
   const record = await getSketchRecord(attachmentId);
   if (!record) return null;
-  let strokes: Stroke[] = [];
-  let width = record.meta.width;
-  let height = record.meta.height;
   try {
-    const raw = JSON.parse(await readText(record.meta.sourceUri)) as Record<string, unknown>;
-    if (Array.isArray(raw.strokes)) {
-      strokes = raw.strokes.map((s, i) => sanitizeStroke(s, i)).filter((s): s is Stroke => !!s);
-    }
-    if (typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width >= 100) width = raw.width;
-    if (typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height >= 100) height = raw.height;
+    const doc = decodeStoredSketch(await readText(record.meta.sourceUri), record.elements, record.meta.width, record.meta.height);
+    return { attachment: record.attachment, doc };
   } catch {
-    strokes = [];
+    throw new Error('No se pudo leer el boceto sin riesgo de pérdida. El archivo original no se ha modificado.');
   }
-  return {
-    attachment: record.attachment,
-    doc: { formatVersion: 1, width, height, strokes, elements: record.elements },
-  };
 }
 
 /** Persiste trazos (archivo JSON) y elementos geométricos (SQLite) de forma coordinada. */

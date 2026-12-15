@@ -288,3 +288,14 @@ export function sketchSummary(doc: SketchDocument): string {
   if (elements) parts.push(`${elements} ${elements === 1 ? 'elemento' : 'elementos'}`);
   return parts.length ? parts.join(' · ') : 'Boceto vacío';
 }
+
+/** Stored freehand source is not an empty drawing when reading or decoding fails. */
+export function decodeStoredSketch(source: string, elements: GeometryElement[], width: number, height: number): SketchDocument {
+  const raw: unknown = JSON.parse(source);
+  if (!raw || typeof raw !== 'object') throw new Error('El archivo del boceto está dañado.');
+  const data = raw as Record<string, unknown>;
+  if (data.width !== width || data.height !== height) throw new Error('Las dimensiones del boceto no coinciden con su registro.');
+  const doc = validateSketchDocument({ ...data, elements });
+  if (!doc) throw new Error('El archivo del boceto está dañado.');
+  return doc;
+}

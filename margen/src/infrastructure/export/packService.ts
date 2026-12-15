@@ -14,11 +14,10 @@ import {
   type PackScope,
   type ParsedContextPack,
 } from '@/domain/contextPack';
-import { createEmptySketch, sanitizeStroke, sketchToSvg, cloneSketch, type SvgOptions } from '@/domain/sketch';
-import type { Attachment, Edge, GeometryElement, Note, Placement, SketchDocument, Stroke, Workspace } from '@/domain/types';
+import { createEmptySketch, sketchToSvg, cloneSketch, type SvgOptions } from '@/domain/sketch';
+import type { Attachment, Edge, GeometryElement, Note, Placement, SketchDocument, Workspace } from '@/domain/types';
 import {
   createWorkspace,
-  getSketchRecord,
   listAllAttachmentsForWorkspace,
   listWorkspaces,
   loadWorkspaceGraph,
@@ -30,11 +29,11 @@ import {
   deleteRelativeFile,
   deleteWorkspaceDir,
   readBytes,
-  readText,
   writeBytes,
   writeCacheExportFile,
   sketchSourceRelativePath,
 } from '@/infrastructure/files/fileStore';
+import { loadSketchForEdit } from '@/application/attachments';
 import { unzipPackBytes, zipPackFiles } from './zipService';
 
 export const SKETCH_MIME = 'application/vnd.margen.sketch+json';
@@ -73,27 +72,9 @@ export async function gatherPackNotes(workspaceId: string, noteIds: string[]): P
     const packedAttachments: PackNoteInput['attachments'] = [];
     for (const attachment of attachments) {
       if (attachment.kind === 'sketch') {
-        const record = await getSketchRecord(attachment.id);
-        if (!record || record.meta.sourceUri !== attachment.localUri) {
-          throw new Error(`No se pudo cargar el boceto "${attachment.name}".`);
-        }
-        let strokes: Stroke[] = [];
-        try {
-          const raw = JSON.parse(await readText(record.meta.sourceUri));
-          if (Array.isArray(raw?.strokes)) {
-            strokes = raw.strokes.map((s: unknown, i: number) => sanitizeStroke(s, i)).filter((s: Stroke | null): s is Stroke => !!s);
-          }
-        } catch {
-          throw new Error(`El archivo del boceto "${attachment.name}" está dañado.`);
-        }
-        const sketch: SketchDocument = {
-          formatVersion: 1,
-          width: record.meta.width,
-          height: record.meta.height,
-          strokes,
-          elements: record.elements,
-        };
-        packedAttachments.push({ attachment, bytes: null, sketch });
+        const record = await loadSketchForEdit(attachment.id);
+        if (!record) throw new Error(`No se pudo cargar el boceto "${attachment.name}".`);
+        packedAttachments.push({ attachment: record.attachment, bytes: null, sketch: record.doc });
       } else {
         const bytes = await readBytes(attachment.localUri);
         packedAttachments.push({ attachment, bytes });
