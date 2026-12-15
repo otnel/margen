@@ -41,7 +41,7 @@ export function IconButton({
       style={({ pressed }) => [
         styles.iconButton,
         { width: target, height: target, borderRadius: target / 2, backgroundColor: pressed && variant !== 'accent' && !color ? c.subtle : bg, borderColor: border, borderWidth: variant === 'outlined' ? 1 : 0 },
-        pressed && !disabled && (variant === 'accent' || !!color) && { opacity: 0.82 },
+        pressed && !disabled && (variant === 'accent' || !!color) && { opacity: 0.94 },
         disabled && styles.disabled,
         style,
       ]}
@@ -82,7 +82,7 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: pressed && !isPrimary ? c.subtle : bg, borderColor: border, minHeight: minimumTarget },
-        pressed && isPrimary && { opacity: 0.88 },
+        pressed && isPrimary && { opacity: 0.94 },
         (disabled || loading) && styles.disabled,
         style,
       ]}
