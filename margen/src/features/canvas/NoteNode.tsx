@@ -73,9 +73,10 @@ export const NoteNode = memo(function NoteNode({
       })
       .onEnd((e) => {
         'worklet';
-        if (dragId.value !== note.id || e.numberOfPointers > 1) return;
-        const nx = startX.value + dragX.value;
-        const ny = startY.value + dragY.value;
+        if (dragId.value !== note.id) return;
+        if (e.numberOfPointers > 1) { dragId.value = ''; dragX.value = 0; dragY.value = 0; return; }
+        const nx = startX.value + e.translationX / camZ.value;
+        const ny = startY.value + e.translationY / camZ.value;
         dragId.value = '';
         dragX.value = 0;
         dragY.value = 0;
