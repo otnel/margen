@@ -4,6 +4,7 @@ import {
   Alert,
   AppState,
   BackHandler,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -21,6 +22,7 @@ import * as Sharing from 'expo-sharing';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, type Theme } from '@/design/theme';
+import { touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Button, IconButton, RowAction } from '@/components/buttons';
 import { Icon, type IconName } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
@@ -78,6 +80,7 @@ export default function NoteEditorScreen() {
   const [previewMode, setPreviewMode] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [forcedSelection, setForcedSelection] = useState<TextSelection | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -530,6 +533,15 @@ export default function NoteEditorScreen() {
     }
   }, [ensureNoteRow, flushSave, noteId, showToast]);
 
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardVisible(false);
+      setFormatOpen(false);
+    });
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
+
   const handleBack = useCallback(async () => {
     if (leavingRef.current) return;
     leavingRef.current = true;
@@ -538,20 +550,14 @@ export default function NoteEditorScreen() {
         clearTimeout(debounceRef.current);
         debounceRef.current = null;
       }
+      // A blank, never-persisted draft can be discarded. Existing notes may
+      // have edges or attachments even when their text is empty.
+      if (workerRef.current) await workerRef.current.catch(() => false);
+      if (!savedExistsRef.current && await noteExists(noteId)) savedExistsRef.current = true;
       const current = bodyRef.current;
-      const isEmpty = !current.trim() && attachmentsCountRef.current === 0;
-      if (isEmpty) {
+      if (!savedExistsRef.current && !current.trim() && attachmentsCountRef.current === 0) {
         desiredDirtyRef.current = false;
-        if (workerRef.current) await workerRef.current.catch(() => false);
-        const wid = workspaceIdRef.current;
-        if (wid && (savedExistsRef.current || (await noteExists(noteId)))) {
-          try {
-            const res = await deleteNote(noteId, wid);
-            deleteRelativeFiles(res.localUris);
-          } catch {
-            // si no se puede limpiar el borrador vacío, no bloqueamos la salida
-          }
-        }
+        deletedRef.current = true; // Prevent unmount cleanup from recreating this draft.
         router.back();
         return;
       }
@@ -568,13 +574,14 @@ export default function NoteEditorScreen() {
     }
   }, [flushSave, noteId, router]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    if (!loaded) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       void handleBack();
       return true;
     });
     return () => sub.remove();
-  }, [handleBack]);
+  }, [handleBack, loaded]));
 
   const handleDeleteFromEditor = useCallback(() => {
     Alert.alert('Eliminar nota', '¿Eliminar esta nota? Se quitarán sus conexiones y adjuntos. Esta acción no se puede deshacer.', [
@@ -608,6 +615,7 @@ export default function NoteEditorScreen() {
     ]);
   }, [noteId, router]);
 
+  const toolsVisible = formatOpen || (inputFocused && (Platform.OS === 'web' || keyboardVisible));
   const savedLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'No se guardó' : '';
   const savedColor = saveState === 'error' ? c.danger : c.muted;
   const isNewDraft = isNewParam || !existingNote;
@@ -649,6 +657,9 @@ export default function NoteEditorScreen() {
               {savedLabel}
             </Text>
           ) : null}
+          {previewMode ? (
+            <IconButton icon="edit" label="Volver a edición" onPress={() => setPreviewMode(false)} testID="edit-note" />
+          ) : null}
           <IconButton icon="more" label="Acciones de nota" onPress={() => setSheet('menu')} testID="editor-menu" />
         </View>
 
@@ -669,18 +680,13 @@ export default function NoteEditorScreen() {
           </View>
         ) : null}
 
-        {previewMode ? (
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.editorInner} showsVerticalScrollIndicator={false}>
-            <MarkdownPreview markdown={body} theme={theme} />
-          </ScrollView>
-        ) : (
-          <ScrollView
-            ref={scrollRef}
-            style={{ flex: 1 }}
-            contentContainerStyle={styles.editorInner}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
+        <ScrollView
+          ref={scrollRef}
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.editorInner, { paddingBottom: Math.max(insets.bottom, 24) + 24 }]}
+          keyboardShouldPersistTaps="handled"
+        >
+          {previewMode ? <MarkdownPreview markdown={body} theme={theme} /> : (
             <TextInput
               ref={inputRef}
               multiline
@@ -699,13 +705,14 @@ export default function NoteEditorScreen() {
               placeholder="Escribe…"
               placeholderTextColor={c.muted}
               style={[theme.typography.noteBody, styles.noteInput, { color: c.text }]}
-              autoFocus={isNewDraft}
+              autoFocus={isNewDraft && !body}
               scrollEnabled={false}
               textAlignVertical="top"
               accessibilityLabel="Contenido de la nota"
               accessibilityHint="Escribe en Markdown. Los cambios se guardan automáticamente."
               testID="editor-input"
             />
+          )}
 
             {attachments.length > 0 ? (
               <View style={styles.attachments}>
@@ -731,7 +738,7 @@ export default function NoteEditorScreen() {
                           ) : isSketch ? (
                             <Icon name="sketch" size={22} color={c.text} />
                           ) : isImage ? (
-                            <Image source={{ uri: relativeToUri(att.localUri) }} style={{ width: 52, height: 52 }} contentFit="cover" accessible={false} />
+                            <Image source={{ uri: relativeToUri(att.localUri) }} style={{ width: 52, height: 52 }} contentFit="contain" accessible={false} />
                           ) : (
                             <Icon name="file" size={22} color={c.text} />
                           )}
@@ -746,21 +753,16 @@ export default function NoteEditorScreen() {
                       {!isSketch ? (
                         <IconButton icon="share" label={`Compartir ${att.name}`} onPress={() => void shareAttachment(att)} size={44} iconSize={19} />
                       ) : null}
-                      <IconButton icon="trash" label={`Quitar ${att.name}`} color={c.danger} onPress={() => confirmRemoveAttachment(att)} size={44} iconSize={19} />
+                      {!previewMode ? <IconButton icon="trash" label={`Quitar ${att.name}`} color={c.danger} onPress={() => confirmRemoveAttachment(att)} size={44} iconSize={19} /> : null}
                     </View>
                   );
                 })}
               </View>
             ) : null}
-          </ScrollView>
-        )}
+        </ScrollView>
 
-        {previewMode ? (
-          <View style={[styles.previewFooter, { paddingBottom: Math.max(insets.bottom, 12) + 8, borderTopColor: c.divider }]}>
-            <Button label="Volver a edición" icon="edit" variant="primary" onPress={() => setPreviewMode(false)} />
-          </View>
-        ) : (inputFocused || formatOpen) ? (
-          <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: Math.max(insets.bottom, 8) }}>
+        {!previewMode && toolsVisible && !sheet ? (
+          <View style={{ borderTopColor: c.divider, borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: keyboardVisible ? 4 : Math.max(insets.bottom, 8) }}>
             {formatOpen ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formatBar} keyboardShouldPersistTaps="always">
                 {formatButtons.map((item) => (
@@ -799,7 +801,7 @@ export default function NoteEditorScreen() {
             icon="eye"
             label={previewMode ? 'Volver a edición' : 'Vista previa'}
             description={previewMode ? 'Seguir escribiendo en Markdown' : 'Leer la nota con formato renderizado'}
-            onPress={() => { setPreviewMode((v) => !v); setSheet(null); }}
+            onPress={() => { Keyboard.dismiss(); setFormatOpen(false); setPreviewMode((v) => !v); setSheet(null); }}
           />
           {!previewMode ? (
             <>
@@ -892,6 +894,8 @@ function ToolButton({ label, icon, active, onPress, theme, testID, a11yLabel }: 
   );
 }
 
+const editorTouchTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
@@ -900,17 +904,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginBottom: 8,
     borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10,
   },
-  editorInner: { maxWidth: 720, width: '100%', alignSelf: 'center', paddingHorizontal: 24, paddingTop: 26, paddingBottom: 120 },
+  editorInner: { maxWidth: 720, width: '100%', alignSelf: 'center', paddingHorizontal: 24, paddingTop: 24 },
   noteInput: { minHeight: 240, padding: 0 },
   attachments: { marginTop: 28 },
   attRow: { flexDirection: 'row', alignItems: 'center', gap: 2, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 64 },
   attMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingRight: 4, borderRadius: 8, minHeight: 56 },
   thumbBox: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  previewFooter: { paddingHorizontal: 24, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, alignItems: 'center' },
   formatBar: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2, gap: 8 },
-  formatChip: { minHeight: 44, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  formatChip: { minHeight: editorTouchTarget, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 6, paddingBottom: 2, gap: 4 },
-  toolButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8 },
+  toolButton: { minHeight: editorTouchTarget, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 8 },
   imageBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)' },
   imageHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 4 },
   busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
