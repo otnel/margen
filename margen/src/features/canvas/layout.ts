@@ -1,12 +1,16 @@
-import { nodeMetrics } from '@/design/tokens';
 import type { CameraState, NoteWithPlacement } from '@/domain/types';
-import { deriveSummary, truncate } from '@/domain/text';
+import { composeNote, type NoteRenderLevel } from './composition';
 
 export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
 }
 
 export const MIN_ZOOM = 0.15;
@@ -16,120 +20,60 @@ export function clampZoom(z: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 }
 
-/** Estimación determinista de la altura del nodo; onLayout la corrige con la altura real. */
+// ---------------------------------------------------------------------------
+// Composición de notas y geometría del mundo
+// ---------------------------------------------------------------------------
+
+/** Altura estimada por el sistema de composición; onLayout la corrige en detalle. */
 export function estimateNodeHeight(note: Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch'>): number {
-  const { title, excerpt } = deriveSummary(note.body);
-  const titleLines = Math.max(1, Math.min(nodeMetrics.maxTitleLines, Math.ceil(truncate(title, 120).length / 23)));
-  const excerptLines = excerpt ? Math.min(nodeMetrics.maxExcerptLines, Math.ceil(truncate(excerpt, 180).length / 30)) : 0;
-  let h = nodeMetrics.padding * 2;
-  h += titleLines * 21;
-  if (excerptLines > 0) h += 4 + excerptLines * 18;
-  if (note.imageUri) h += 8 + nodeMetrics.thumbnailHeight;
-  if (note.attachmentCount > 0) h += 6 + 16;
-  return Math.max(nodeMetrics.minHeight, Math.round(h));
+  return composeNote(note).estimatedHeight;
 }
 
-export function noteHeight(note: NoteWithPlacement): number {
-  return note.placement.height > 20 ? note.placement.height : estimateNodeHeight(note);
+export function noteHeight(note: NoteWithPlacement, level: NoteRenderLevel = 'detail'): number {
+  const comp = composeNote(note);
+  if (level === 'compact') return comp.compactHeight;
+  return note.placement.height > 20 ? note.placement.height : comp.estimatedHeight;
 }
 
-export function rectForNote(note: NoteWithPlacement): Rect {
-  return { x: note.placement.x, y: note.placement.y, w: note.placement.width, h: noteHeight(note) };
+/** Rectángulo visible de una nota: ancho editorial según contenido + alto medido o compacto. */
+export function rectForNote(note: NoteWithPlacement, level: NoteRenderLevel = 'detail'): Rect {
+  const comp = composeNote(note);
+  const h = level === 'compact' ? comp.compactHeight : note.placement.height > 20 ? note.placement.height : comp.estimatedHeight;
+  return { x: note.placement.x, y: note.placement.y, w: comp.width, h };
 }
 
-function fmt(n: number): string {
-  'worklet';
-  const r = Math.round(n * 100) / 100;
-  return Object.is(r, -0) ? '0' : String(r);
-}
-
-/** Curva de Bézier cúbica entre los bordes visibles de dos rectángulos. */
-export function edgeAnchors(a: Rect, b: Rect): { p1x: number; p1y: number; c1x: number; c1y: number; c2x: number; c2y: number; p2x: number; p2y: number } {
-  'worklet';
-  const acx = a.x + a.w / 2;
-  const acy = a.y + a.h / 2;
-  const bcx = b.x + b.w / 2;
-  const bcy = b.y + b.h / 2;
-  const dx = bcx - acx;
-  const dy = bcy - acy;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    const dir = dx >= 0 ? 1 : -1;
-    const p1x = dir > 0 ? a.x + a.w : a.x;
-    const p1y = acy;
-    const p2x = dir > 0 ? b.x : b.x + b.w;
-    const p2y = bcy;
-    const c = Math.max(36, Math.abs(p2x - p1x) * 0.45);
-    return { p1x, p1y, c1x: p1x + dir * c, c1y: p1y, c2x: p2x - dir * c, c2y: p2y, p2x, p2y };
-  }
-  const dir = dy >= 0 ? 1 : -1;
-  const p1x = acx;
-  const p1y = dir > 0 ? a.y + a.h : a.y;
-  const p2x = bcx;
-  const p2y = dir > 0 ? b.y : b.y + b.h;
-  const c = Math.max(36, Math.abs(p2y - p1y) * 0.45);
-  return { p1x, p1y, c1x: p1x, c1y: p1y + dir * c, c2x: p2x, c2y: p2y - dir * c, p2x, p2y };
-}
-
-export function edgePathD(a: Rect, b: Rect): string {
-  'worklet';
-  const p = edgeAnchors(a, b);
-  return `M${fmt(p.p1x)} ${fmt(p.p1y)}C${fmt(p.c1x)} ${fmt(p.c1y)} ${fmt(p.c2x)} ${fmt(p.c2y)} ${fmt(p.p2x)} ${fmt(p.p2y)}`;
-}
-
-/** Triángulo de flecha para relaciones dirigidas, apoyado en el extremo destino. */
-export function edgeArrowPoints(a: Rect, b: Rect, zoom = 1): string {
-  'worklet';
-  const p = edgeAnchors(a, b);
-  let tx = p.p2x - p.c2x;
-  let ty = p.p2y - p.c2y;
-  const len = Math.hypot(tx, ty);
-  if (len < 0.001) {
-    tx = p.p2x - p.p1x;
-    ty = p.p2y - p.p1y;
-  }
-  const l2 = Math.hypot(tx, ty) || 1;
-  const ux = tx / l2;
-  const uy = ty / l2;
-  const scale = Math.max(0.15, zoom);
-  const size = 9 / scale;
-  const half = 4.2 / scale;
-  const tipX = p.p2x;
-  const tipY = p.p2y;
-  const baseX = tipX - ux * size;
-  const baseY = tipY - uy * size;
-  const px = -uy;
-  const py = ux;
-  const leftX = baseX + px * half;
-  const leftY = baseY + py * half;
-  const rightX = baseX - px * half;
-  const rightY = baseY - py * half;
-  return `${fmt(tipX)},${fmt(tipY)} ${fmt(leftX)},${fmt(leftY)} ${fmt(rightX)},${fmt(rightY)}`;
-}
-
-export function edgeLabelPoint(a: Rect, b: Rect): { x: number; y: number } {
-  const p = edgeAnchors(a, b);
-  // Punto medio de la curva cúbica en t = 0.5.
-  const x = 0.125 * p.p1x + 0.375 * p.c1x + 0.375 * p.c2x + 0.125 * p.p2x;
-  const y = 0.125 * p.p1y + 0.375 * p.c1y + 0.375 * p.c2y + 0.125 * p.p2y;
-  return { x, y };
-}
+type SpotNote = Pick<NoteWithPlacement, 'placement'> & Partial<Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch'>>;
 
 /** Busca una posición libre (sin solapar notas) cerca del punto deseado. */
 export function findFreeSpot(
-  notes: Pick<NoteWithPlacement, 'placement'>[],
+  notes: SpotNote[],
   x: number,
   y: number,
-  width = nodeMetrics.width,
-  estimatedHeight = 100,
+  width = 236,
+  estimatedHeight = 96,
 ): { x: number; y: number } {
+  const sizeOf = (n: SpotNote) => {
+    if (typeof n.body === 'string') {
+      const comp = composeNote({
+        body: n.body,
+        attachmentCount: n.attachmentCount ?? 0,
+        imageUri: n.imageUri ?? null,
+        hasSketch: !!n.hasSketch,
+      });
+      return { w: comp.width, h: comp.estimatedHeight };
+    }
+    return { w: n.placement.width, h: n.placement.height };
+  };
   const overlap = (px: number, py: number) =>
-    notes.some(
-      (n) =>
-        px < n.placement.x + n.placement.width + 24 &&
+    notes.some((n) => {
+      const s = sizeOf(n);
+      return (
+        px < n.placement.x + s.w + 24 &&
         px + width + 24 > n.placement.x &&
-        py < n.placement.y + n.placement.height + 24 &&
-        py + estimatedHeight + 24 > n.placement.y,
-    );
+        py < n.placement.y + s.h + 24 &&
+        py + estimatedHeight + 24 > n.placement.y
+      );
+    });
   let cx = x;
   let cy = y;
   for (let i = 0; i < 24 && overlap(cx, cy); i += 1) {
@@ -173,9 +117,9 @@ export function computeFitCamera(notes: NoteWithPlacement[], viewport: FitViewpo
 }
 
 /** Cámara que centra una nota en el viewport conservando el zoom actual. */
-export function cameraCenteredOnNote(note: Pick<NoteWithPlacement, 'placement'>, viewport: { width: number; height: number; top: number; bottom: number }, zoom: number): CameraState {
+export function cameraCenteredOnNote(note: NoteWithPlacement, viewport: { width: number; height: number; top: number; bottom: number }, zoom: number): CameraState {
   const z = clampZoom(Math.max(zoom, 0.8));
-  const r = { x: note.placement.x, y: note.placement.y, w: note.placement.width, h: note.placement.height };
+  const r = rectForNote(note);
   return {
     z,
     x: viewport.width / 2 - (r.x + r.w / 2) * z,
@@ -183,11 +127,11 @@ export function cameraCenteredOnNote(note: Pick<NoteWithPlacement, 'placement'>,
   };
 }
 
-export function edgeBounds(notes: NoteWithPlacement[]): { x: number; y: number; w: number; h: number } | null {
+export function edgeBounds(notes: NoteWithPlacement[], level: NoteRenderLevel = 'detail'): { x: number; y: number; w: number; h: number } | null {
   if (!notes.length) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const n of notes) {
-    const r = rectForNote(n);
+    const r = rectForNote(n, level);
     minX = Math.min(minX, r.x);
     minY = Math.min(minY, r.y);
     maxX = Math.max(maxX, r.x + r.w);
@@ -196,4 +140,405 @@ export function edgeBounds(notes: NoteWithPlacement[]): { x: number; y: number; 
   const pad = 320;
   minX -= pad; minY -= pad; maxX += pad; maxY += pad;
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+// ---------------------------------------------------------------------------
+// Conectores: geometría natural (rectas alineadas / curvas controladas)
+// ---------------------------------------------------------------------------
+
+function fmt(n: number): string {
+  'worklet';
+  const r = Math.round(n * 100) / 100;
+  return Object.is(r, -0) ? '0' : String(r);
+}
+
+export interface EdgeGeometry {
+  kind: 'straight' | 'curve';
+  p1x: number; p1y: number;
+  c1x: number; c1y: number;
+  c2x: number; c2y: number;
+  p2x: number; p2y: number;
+  labelX: number; labelY: number;
+}
+
+function prefersHorizontal(a: Rect, b: Rect): boolean {
+  'worklet';
+  const dx = (b.x + b.w / 2) - (a.x + a.w / 2);
+  const dy = (b.y + b.h / 2) - (a.y + a.h / 2);
+  const hGap = Math.abs(dx) - (a.w + b.w) / 2;
+  const vGap = Math.abs(dy) - (a.h + b.h) / 2;
+  return hGap > vGap || (hGap === vGap && Math.abs(dx) >= Math.abs(dy));
+}
+
+/**
+ * Decide puertos y curvatura de una conexión entre dos hojas:
+ * - Si las notas se solapan en el eje perpendicular, se traza una línea recta
+ *   arquitectónica en el centro de la banda compartida.
+ * - Si están en diagonal, una curva corta con tangentes perpendiculares a las caras.
+ */
+export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
+  'worklet';
+  const acx = a.x + a.w / 2;
+  const acy = a.y + a.h / 2;
+  const bcx = b.x + b.w / 2;
+  const bcy = b.y + b.h / 2;
+  if (prefersHorizontal(a, b)) {
+    const dir = bcx >= acx ? 1 : -1;
+    const p1x = dir > 0 ? a.x + a.w : a.x;
+    const p2x = dir > 0 ? b.x : b.x + b.w;
+    const gap = (p2x - p1x) * dir;
+    const lo = Math.max(a.y, b.y);
+    const hi = Math.min(a.y + a.h, b.y + b.h);
+    if (hi > lo + 0.5 && gap > 0.5) {
+      const y = (lo + hi) / 2;
+      return { kind: 'straight', p1x, p1y: y, c1x: p1x, c1y: y, c2x: p2x, c2y: y, p2x, p2y: y, labelX: (p1x + p2x) / 2, labelY: y };
+    }
+    const p1y = acy;
+    const p2y = bcy;
+    const c = Math.max(18, Math.min(88, Math.abs(gap) * 0.42 + 8));
+    const c1x = p1x + dir * c;
+    const c2x = p2x - dir * c;
+    return { kind: 'curve', p1x, p1y, c1x, c1y: p1y, c2x, c2y: p2y, p2x, p2y, labelX: (p1x + 3 * c1x + 3 * c2x + p2x) / 8, labelY: (p1y + 3 * p1y + 3 * p2y + p2y) / 8 };
+  }
+  const dir = bcy >= acy ? 1 : -1;
+  const p1y = dir > 0 ? a.y + a.h : a.y;
+  const p2y = dir > 0 ? b.y : b.y + b.h;
+  const gap = (p2y - p1y) * dir;
+  const lo = Math.max(a.x, b.x);
+  const hi = Math.min(a.x + a.w, b.x + b.w);
+  if (hi > lo + 0.5 && gap > 0.5) {
+    const x = (lo + hi) / 2;
+    return { kind: 'straight', p1x: x, p1y, c1x: x, c1y: p1y, c2x: x, c2y: p2y, p2x: x, p2y, labelX: x, labelY: (p1y + p2y) / 2 };
+  }
+  const p1x = acx;
+  const p2x = bcx;
+  const c = Math.max(18, Math.min(88, Math.abs(gap) * 0.42 + 8));
+  const c1y = p1y + dir * c;
+  const c2y = p2y - dir * c;
+  return { kind: 'curve', p1x, p1y, c1x: p1x, c1y, c2x: p2x, c2y, p2x, p2y, labelX: (p1x + 3 * p1x + 3 * p2x + p2x) / 8, labelY: (p1y + 3 * c1y + 3 * c2y + p2y) / 8 };
+}
+
+function geometryToD(g: EdgeGeometry): string {
+  'worklet';
+  return g.kind === 'straight'
+    ? `M${fmt(g.p1x)} ${fmt(g.p1y)}L${fmt(g.p2x)} ${fmt(g.p2y)}`
+    : `M${fmt(g.p1x)} ${fmt(g.p1y)}C${fmt(g.c1x)} ${fmt(g.c1y)} ${fmt(g.c2x)} ${fmt(g.c2y)} ${fmt(g.p2x)} ${fmt(g.p2y)}`;
+}
+
+/** Ruta natural (sin obstáculos) entre dos rectángulos. Worklet para arrastre en vivo. */
+export function edgePathD(a: Rect, b: Rect): string {
+  'worklet';
+  return geometryToD(naturalGeometry(a, b));
+}
+
+/** Punta de flecha abierta (chevron) de tamaño constante en pantalla. Worklet. */
+export function arrowPathFromBase(tipX: number, tipY: number, ux: number, uy: number, zoom = 1): string {
+  'worklet';
+  const scale = Math.max(0.15, zoom);
+  const len = 8 / scale;
+  const half = 3.8 / scale;
+  const pull = 1 / scale;
+  const bx = tipX - ux * len;
+  const by = tipY - uy * len;
+  const px = -uy;
+  const py = ux;
+  const lx = bx + px * half;
+  const ly = by + py * half;
+  const rx = bx - px * half;
+  const ry = by - py * half;
+  const tx = tipX - ux * pull;
+  const ty = tipY - uy * pull;
+  return `M${fmt(lx)} ${fmt(ly)}L${fmt(tx)} ${fmt(ty)}L${fmt(rx)} ${fmt(ry)}`;
+}
+
+export function edgeArrowD(a: Rect, b: Rect, zoom = 1): string {
+  'worklet';
+  const g = naturalGeometry(a, b);
+  let tx = g.kind === 'straight' ? g.p2x - g.p1x : g.p2x - g.c2x;
+  let ty = g.kind === 'straight' ? g.p2y - g.p1y : g.p2y - g.c2y;
+  let len = Math.hypot(tx, ty);
+  if (len < 1e-4) {
+    tx = g.p2x - g.p1x;
+    ty = g.p2y - g.p1y;
+    len = Math.hypot(tx, ty) || 1;
+  }
+  return arrowPathFromBase(g.p2x, g.p2y, tx / len, ty / len, zoom);
+}
+
+export function edgeLabelPoint(a: Rect, b: Rect): Point {
+  const g = naturalGeometry(a, b);
+  return { x: g.labelX, y: g.labelY };
+}
+
+export function sampleGeometry(g: EdgeGeometry, steps = 18): Point[] {
+  if (g.kind === 'straight') {
+    const n = Math.max(2, Math.ceil(steps));
+    const pts: Point[] = [];
+    for (let i = 0; i <= n; i += 1) {
+      const t = i / n;
+      pts.push({ x: g.p1x + (g.p2x - g.p1x) * t, y: g.p1y + (g.p2y - g.p1y) * t });
+    }
+    return pts;
+  }
+  const pts: Point[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const u = 1 - t;
+    pts.push({
+      x: u * u * u * g.p1x + 3 * u * u * t * g.c1x + 3 * u * t * t * g.c2x + t * t * t * g.p2x,
+      y: u * u * u * g.p1y + 3 * u * u * t * g.c1y + 3 * u * t * t * g.c2y + t * t * t * g.p2y,
+    });
+  }
+  return pts;
+}
+
+// ---------------------------------------------------------------------------
+// Conectores: enrutado con conciencia de obstáculos (arquitectónico)
+// ---------------------------------------------------------------------------
+
+export interface ArrowBase {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+}
+
+export interface RoutedConnector {
+  kind: 'straight' | 'curve' | 'detour';
+  d: string;
+  arrowBase: ArrowBase;
+  labelPoint: Point;
+  samples: Point[];
+}
+
+export interface RouteOptions {
+  clearance?: number;
+  cornerRadius?: number;
+}
+
+function pointInInflated(p: Point, o: Rect, inflate: number): boolean {
+  return p.x >= o.x - inflate && p.x <= o.x + o.w + inflate && p.y >= o.y - inflate && p.y <= o.y + o.h + inflate;
+}
+
+function arrowBaseOfGeometry(g: EdgeGeometry): ArrowBase {
+  let tx = g.kind === 'straight' ? g.p2x - g.p1x : g.p2x - g.c2x;
+  let ty = g.kind === 'straight' ? g.p2y - g.p1y : g.p2y - g.c2y;
+  let len = Math.hypot(tx, ty);
+  if (len < 1e-4) {
+    tx = g.p2x - g.p1x;
+    ty = g.p2y - g.p1y;
+    len = Math.hypot(tx, ty) || 1;
+  }
+  return { x: g.p2x, y: g.p2y, ux: tx / len, uy: ty / len };
+}
+
+function simplifyPolyline(points: Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of points) {
+    const last = out[out.length - 1];
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 0.5) continue;
+    out.push(p);
+  }
+  const clean: Point[] = [];
+  for (let i = 0; i < out.length; i += 1) {
+    if (i > 0 && i < out.length - 1) {
+      const a = clean[clean.length - 1] ?? out[i - 1];
+      const b = out[i];
+      const c = out[i + 1];
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      const dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+      if (Math.abs(cross) < 0.01 && dot >= 0) continue;
+    }
+    clean.push(out[i]);
+  }
+  return clean;
+}
+
+/** Polilínea ortogonal con esquinas redondeadas; base del trazado arquitectónico. */
+export function roundedPolylinePath(points: Point[], radius: number): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M${fmt(points[0].x)} ${fmt(points[0].y)}`;
+  const out: string[] = [`M${fmt(points[0].x)} ${fmt(points[0].y)}`];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    const next = points[i + 1];
+    const inDx = cur.x - prev.x;
+    const inDy = cur.y - prev.y;
+    const outDx = next.x - cur.x;
+    const outDy = next.y - cur.y;
+    const inLen = Math.hypot(inDx, inDy);
+    const outLen = Math.hypot(outDx, outDy);
+    if (inLen < 0.1 || outLen < 0.1) continue;
+    const cross = inDx * outDy - inDy * outDx;
+    const dot = inDx * outDx + inDy * outDy;
+    if (Math.abs(cross) < 1e-4 && dot > 0) {
+      out.push(`L${fmt(cur.x)} ${fmt(cur.y)}`);
+      continue;
+    }
+    const r = Math.min(radius, inLen / 2, outLen / 2);
+    const ax = cur.x - (inDx / inLen) * r;
+    const ay = cur.y - (inDy / inLen) * r;
+    const bx = cur.x + (outDx / outLen) * r;
+    const by = cur.y + (outDy / outLen) * r;
+    out.push(`L${fmt(ax)} ${fmt(ay)}`, `Q${fmt(cur.x)} ${fmt(cur.y)} ${fmt(bx)} ${fmt(by)}`);
+  }
+  const last = points[points.length - 1];
+  out.push(`L${fmt(last.x)} ${fmt(last.y)}`);
+  return out.join('');
+}
+
+interface PolylineGeometry {
+  d: string;
+  samples: Point[];
+  labelPoint: Point;
+  arrowBase: ArrowBase;
+  length: number;
+}
+
+function buildPolylineGeometry(rawPoints: Point[], radius: number): PolylineGeometry {
+  const pts = simplifyPolyline(rawPoints);
+  if (pts.length < 2) {
+    const p = pts[0] ?? { x: 0, y: 0 };
+    return { d: `M${fmt(p.x)} ${fmt(p.y)}`, samples: [p], labelPoint: p, arrowBase: { x: p.x, y: p.y, ux: 1, uy: 0 }, length: 0 };
+  }
+  const segLens: number[] = [];
+  let length = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    segLens.push(l);
+    length += l;
+  }
+  const samples: Point[] = [];
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const l = segLens[i];
+    const steps = Math.max(1, Math.ceil(l / 8));
+    for (let s = 0; s < steps; s += 1) {
+      const t = s / steps;
+      samples.push({ x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t });
+    }
+  }
+  samples.push(pts[pts.length - 1]);
+  let remaining = length / 2;
+  let labelPoint = pts[pts.length - 1];
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    if (remaining <= segLens[i] || i === pts.length - 2) {
+      const t = segLens[i] > 0 ? Math.max(0, Math.min(1, remaining / segLens[i])) : 0;
+      labelPoint = { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t };
+      break;
+    }
+    remaining -= segLens[i];
+  }
+  let k = pts.length - 2;
+  while (k > 0 && segLens[k] < 0.5) k -= 1;
+  const prev = pts[k];
+  const last = pts[pts.length - 1];
+  let tx = last.x - prev.x;
+  let ty = last.y - prev.y;
+  const l = Math.hypot(tx, ty) || 1;
+  tx /= l;
+  ty /= l;
+  return {
+    d: roundedPolylinePath(pts, radius),
+    samples,
+    labelPoint,
+    arrowBase: { x: last.x, y: last.y, ux: tx, uy: ty },
+    length,
+  };
+}
+
+/**
+ * Enruta una conexión entre dos notas evitando otras notas visibles.
+ * Sin obstáculos usa recta/curva natural; si el corredor está bloqueado,
+ * rodea por un pasillo superior/inferior (o izquierdo/derecho) con curvas suaves.
+ */
+export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: RouteOptions = {}): RoutedConnector {
+  const clearance = options.clearance ?? 10;
+  const cornerRadius = options.cornerRadius ?? 10;
+  const g = naturalGeometry(a, b);
+  const naturalSamples = sampleGeometry(g, 20);
+  const blocked = obstacles.some((o) => naturalSamples.some((p) => pointInInflated(p, o, clearance)));
+  if (!blocked) {
+    return {
+      kind: g.kind,
+      d: geometryToD(g),
+      arrowBase: arrowBaseOfGeometry(g),
+      labelPoint: { x: g.labelX, y: g.labelY },
+      samples: naturalSamples,
+    };
+  }
+
+  const acx = a.x + a.w / 2;
+  const acy = a.y + a.h / 2;
+  const bcx = b.x + b.w / 2;
+  const bcy = b.y + b.h / 2;
+  const candidates: PolylineGeometry[] = [];
+
+  if (prefersHorizontal(a, b)) {
+    const dir = bcx >= acx ? 1 : -1;
+    const p1 = { x: dir > 0 ? a.x + a.w : a.x, y: acy };
+    const p2 = { x: dir > 0 ? b.x : b.x + b.w, y: bcy };
+    const gap = (p2.x - p1.x) * dir;
+    const stub = Math.max(14, Math.min(40, gap > 0 ? gap * 0.28 : 24));
+    const x1 = p1.x + dir * stub;
+    const x2 = p2.x - dir * stub;
+    const spanLeft = Math.min(x1, x2, a.x, b.x);
+    const spanRight = Math.max(x1, x2, a.x + a.w, b.x + b.w);
+    const bandTop = Math.min(a.y, b.y);
+    const bandBottom = Math.max(a.y + a.h, b.y + b.h);
+    const relevant = obstacles.filter(
+      (o) => o.x - clearance <= spanRight && o.x + o.w + clearance >= spanLeft && o.y - clearance <= bandBottom && o.y + o.h + clearance >= bandTop,
+    );
+    let topLane = bandTop - clearance - 4;
+    let bottomLane = bandBottom + clearance + 4;
+    for (const o of relevant) {
+      topLane = Math.min(topLane, o.y - clearance - 4);
+      bottomLane = Math.max(bottomLane, o.y + o.h + clearance + 4);
+    }
+    for (const laneY of [topLane, bottomLane]) {
+      candidates.push(buildPolylineGeometry(
+        [p1, { x: x1, y: p1.y }, { x: x1, y: laneY }, { x: x2, y: laneY }, { x: x2, y: p2.y }, p2],
+        cornerRadius,
+      ));
+    }
+  } else {
+    const dir = bcy >= acy ? 1 : -1;
+    const p1 = { x: acx, y: dir > 0 ? a.y + a.h : a.y };
+    const p2 = { x: bcx, y: dir > 0 ? b.y : b.y + b.h };
+    const gap = (p2.y - p1.y) * dir;
+    const stub = Math.max(14, Math.min(40, gap > 0 ? gap * 0.28 : 24));
+    const y1 = p1.y + dir * stub;
+    const y2 = p2.y - dir * stub;
+    const spanTop = Math.min(y1, y2, a.y, b.y);
+    const spanBottom = Math.max(y1, y2, a.y + a.h, b.y + b.h);
+    const bandLeft = Math.min(a.x, b.x);
+    const bandRight = Math.max(a.x + a.w, b.x + b.w);
+    const relevant = obstacles.filter(
+      (o) => o.y - clearance <= spanBottom && o.y + o.h + clearance >= spanTop && o.x - clearance <= bandRight && o.x + o.w + clearance >= bandLeft,
+    );
+    let leftLane = bandLeft - clearance - 4;
+    let rightLane = bandRight + clearance + 4;
+    for (const o of relevant) {
+      leftLane = Math.min(leftLane, o.x - clearance - 4);
+      rightLane = Math.max(rightLane, o.x + o.w + clearance + 4);
+    }
+    for (const laneX of [leftLane, rightLane]) {
+      candidates.push(buildPolylineGeometry(
+        [p1, { x: p1.x, y: y1 }, { x: laneX, y: y1 }, { x: laneX, y: y2 }, { x: p2.x, y: y2 }, p2],
+        cornerRadius,
+      ));
+    }
+  }
+
+  let best = candidates[0];
+  let bestScore = Infinity;
+  for (const candidate of candidates) {
+    const collisions = candidate.samples.filter((p) => obstacles.some((o) => pointInInflated(p, o, clearance))).length;
+    const score = collisions * 100000 + candidate.length;
+    if (score < bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  return { kind: 'detour', d: best.d, arrowBase: best.arrowBase, labelPoint: best.labelPoint, samples: best.samples };
 }

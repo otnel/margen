@@ -1,5 +1,6 @@
 import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
-import { edgeAnchors, rectForNote, type Rect } from './layout';
+import type { NoteRenderLevel } from './composition';
+import { rectForNote, routeEdge, type Rect } from './layout';
 
 export type DetailLevel = 'detail' | 'compact' | 'overview';
 export function detailLevel(zoom: number): DetailLevel {
@@ -80,20 +81,32 @@ function segmentDistance(px: number, py: number, ax: number, ay: number, bx: num
   return Math.hypot(px - ax - t * dx, py - ay - t * dy);
 }
 
-export function nearestEdge(edges: Edge[], byId: Map<string, NoteWithPlacement>, x: number, y: number, tolerance: number): Edge | null {
-  let best: Edge | null = null, distance = tolerance;
+export function nearestEdge(
+  edges: Edge[],
+  byId: Map<string, NoteWithPlacement>,
+  x: number,
+  y: number,
+  tolerance: number,
+  level: NoteRenderLevel = 'detail',
+): Edge | null {
+  const rects = new Map<string, Rect>();
+  for (const [id, n] of byId) rects.set(id, rectForNote(n, level));
+  let best: Edge | null = null;
+  let bestDistance = tolerance;
   for (const e of edges) {
-    const a = byId.get(e.sourceId), b = byId.get(e.targetId);
+    const a = rects.get(e.sourceId);
+    const b = rects.get(e.targetId);
     if (!a || !b) continue;
-    const p = edgeAnchors(rectForNote(a), rectForNote(b));
-    let ax = p.p1x, ay = p.p1y;
-    for (let i = 1; i <= 32; i++) {
-      const t = i / 32, u = 1 - t;
-      const bx = u*u*u*p.p1x + 3*u*u*t*p.c1x + 3*u*t*t*p.c2x + t*t*t*p.p2x;
-      const by = u*u*u*p.p1y + 3*u*u*t*p.c1y + 3*u*t*t*p.c2y + t*t*t*p.p2y;
-      const d = segmentDistance(x, y, ax, ay, bx, by);
-      if (d < distance) { distance = d; best = e; }
-      ax = bx; ay = by;
+    const obstacles: Rect[] = [];
+    for (const [id, r] of rects) if (id !== e.sourceId && id !== e.targetId) obstacles.push(r);
+    const route = routeEdge(a, b, obstacles, { clearance: 10, cornerRadius: 10 });
+    const pts = route.samples;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const d = segmentDistance(x, y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = e;
+      }
     }
   }
   return best;

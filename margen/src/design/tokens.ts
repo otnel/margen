@@ -17,6 +17,10 @@ export interface ColorTokens {
   success: string;
   backdrop: string;
   scrim: string;
+  /** Superficie de papel para notas en el lienzo (distinta del blanco del lienzo). */
+  noteSurface: string;
+  /** Línea de hoja muy tenue que separa la nota del lienzo sin parecer un campo de formulario. */
+  noteHairline: string;
 }
 
 export const lightColors: ColorTokens = {
@@ -35,6 +39,8 @@ export const lightColors: ColorTokens = {
   success: '#146C43',
   backdrop: 'rgba(23, 23, 23, 0.32)',
   scrim: 'rgba(23, 23, 23, 0.45)',
+  noteSurface: '#F7F7F7',
+  noteHairline: '#E8E8E8',
 };
 
 export const darkColors: ColorTokens = {
@@ -53,6 +59,8 @@ export const darkColors: ColorTokens = {
   success: '#83D6A4',
   backdrop: 'rgba(0, 0, 0, 0.55)',
   scrim: 'rgba(0, 0, 0, 0.65)',
+  noteSurface: '#1B1B1B',
+  noteHairline: '#2C2C2C',
 };
 
 export const spacing = {

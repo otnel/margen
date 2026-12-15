@@ -1,0 +1,167 @@
+import { describe, expect, test } from 'bun:test';
+import { composeNote } from '../../src/features/canvas/composition';
+import {
+  edgeArrowD,
+  edgePathD,
+  naturalGeometry,
+  routeEdge,
+  sampleGeometry,
+  type Rect,
+} from '../../src/features/canvas/layout';
+import type { NoteWithPlacement } from '../../src/domain/types';
+import { controlPressedOpacity, darkColors, lightColors } from '../../src/design/tokens';
+
+function note(body: string, extra: Partial<NoteWithPlacement> = {}): NoteWithPlacement {
+  return {
+    id: 'n',
+    workspaceId: 'w',
+    bodyFormat: 'markdown',
+    body,
+    preview: '',
+    revision: 1,
+    createdAt: '',
+    updatedAt: '',
+    placement: { noteId: 'n', workspaceId: 'w', x: 0, y: 0, width: 208, height: 104 },
+    attachmentCount: 0,
+    imageUri: null,
+    hasSketch: false,
+    ...extra,
+  };
+}
+
+describe('sistema de composición de notas', () => {
+  test('un pensamiento breve es un fragmento grande y compacto', () => {
+    const comp = composeNote(note('Memoria'));
+    expect(comp.kind).toBe('fragment');
+    expect(comp.width).toBeLessThan(200);
+    expect(comp.titleFontSize).toBeGreaterThanOrEqual(19);
+    expect(comp.showTitle).toBe(true);
+    expect(comp.displayExcerpt).toBe('');
+    expect(comp.maxExcerptLines).toBe(0);
+    expect(comp.estimatedHeight).toBeLessThan(80);
+  });
+
+  test('un párrafo usa prosa con extracto multilínea y más ancho', () => {
+    const comp = composeNote(note('# Idea de producto\n\nUn bloc de notas que conecta ideas y conserva el contexto de cada pensamiento.'));
+    expect(comp.kind).toBe('heading');
+    expect(comp.titleFontSize).toBeGreaterThan(18);
+    expect(comp.displayTitle).toBe('Idea de producto');
+    expect(comp.displayExcerpt).toContain('Un bloc de notas');
+    expect(comp.maxExcerptLines).toBeGreaterThanOrEqual(3);
+    expect(comp.width).toBeGreaterThan(composeNote(note('Memoria')).width);
+    const prose = composeNote(note('Apuntes de lectura\nUna nota larga sobre memoria, aprendizaje y repaso espaciado para recordar mejor.'));
+    expect(prose.kind).toBe('prose');
+    expect(prose.displayExcerpt.length).toBeGreaterThan(0);
+  });
+
+  test('una imagen manda y un bloque de código usa monoespaciada', () => {
+    const media = composeNote(note('Foto del pizarrón\nIdeas de la sesión', { imageUri: 'file:///foto.png', attachmentCount: 1 }));
+    expect(media.kind).toBe('media');
+    expect(media.mediaHeight).toBeGreaterThan(100);
+    expect(media.metaText).toBe('');
+    expect(media.width).toBeGreaterThan(240);
+    const onlyImage = composeNote(note('', { imageUri: 'file:///foto.png', attachmentCount: 1 }));
+    expect(onlyImage.kind).toBe('media');
+    expect(onlyImage.showTitle).toBe(false);
+    expect(onlyImage.displayTitle).toBe('Imagen');
+    const two = composeNote(note('Dos adjuntos', { imageUri: 'file:///foto.png', attachmentCount: 2 }));
+    expect(two.metaText).toBe('2 adjuntos');
+    const code = composeNote(note('```ts\nconst memoria = 1;\n```'));
+    expect(code.kind).toBe('code');
+    expect(code.titleFontFamily).toBe('monospace');
+    expect(code.excerptFontFamily).toBe('monospace');
+  });
+
+  test('los adjuntos sin texto reciben un título legible y los bocetos se anuncian', () => {
+    expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).displayTitle).toBe('Boceto');
+    expect(composeNote(note('', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('Boceto');
+    expect(composeNote(note('Nota', { hasSketch: true, attachmentCount: 1 })).metaText).toBe('Boceto');
+    expect(composeNote(note('Nota', { attachmentCount: 3 })).metaText).toBe('3 adjuntos');
+  });
+
+  test('el modo compacto conserva tipografía y reduce altura, sin texto centrado', () => {
+    const prose = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
+    const compact = composeNote(note('Título de la nota\nExtracto largo que se oculta en zoom compacto.'));
+    expect(compact.compactHeight).toBeLessThan(compact.estimatedHeight);
+    expect(compact.titleFontSize).toBe(prose.titleFontSize);
+    expect(compact.titleFontWeight).toBe(prose.titleFontWeight);
+  });
+});
+
+describe('conectores arquitectónicos', () => {
+  const a: Rect = { x: 0, y: 100, w: 176, h: 60 };
+  const b: Rect = { x: 520, y: 100, w: 236, h: 80 };
+
+  test('sin obstáculos conserva la ruta natural y el vector de llegada', () => {
+    const route = routeEdge(a, b, []);
+    expect(route.kind).toBe('straight');
+    expect(route.d).toBe(edgePathD(a, b));
+    expect(route.arrowBase.x).toBe(b.x);
+    expect(route.arrowBase.ux).toBeCloseTo(1);
+    expect(route.arrowBase.uy).toBeCloseTo(0);
+    const diag = routeEdge(a, { x: 520, y: 620, w: 236, h: 80 }, []);
+    expect(diag.kind).toBe('curve');
+    expect(diag.d).toBe(edgePathD(a, { x: 520, y: 620, w: 236, h: 80 }));
+  });
+
+  test('rodea una nota intermedia por un pasillo libre con esquinas suaves', () => {
+    const obstacle: Rect = { x: 250, y: 60, w: 140, h: 140 };
+    const route = routeEdge(a, b, [obstacle], { clearance: 10, cornerRadius: 10 });
+    expect(route.kind).toBe('detour');
+    // Polilínea redondeada: líneas + curvas cuadráticas de esquina.
+    expect(route.d).toContain('Q');
+    expect(route.d).not.toContain('C 0');
+    // Ningún punto muestreado entra en el obstáculo (con su holgura).
+    for (const p of route.samples) {
+      const inside = p.x > obstacle.x - 10 && p.x < obstacle.x + obstacle.w + 10 && p.y > obstacle.y - 10 && p.y < obstacle.y + obstacle.h + 10;
+      // los extremos tocan las notas, no el obstáculo
+      expect(inside).toBe(false);
+    }
+    expect(route.arrowBase.x).toBe(b.x);
+    expect(route.arrowBase.ux).toBeCloseTo(1);
+    expect(Number.isFinite(route.labelPoint.x)).toBe(true);
+    expect(Number.isFinite(route.labelPoint.y)).toBe(true);
+  });
+
+  test('rodea un obstáculo en una conexión vertical', () => {
+    const top: Rect = { x: 0, y: 0, w: 236, h: 60 };
+    const bottom: Rect = { x: 0, y: 520, w: 236, h: 80 };
+    const blocker: Rect = { x: 40, y: 200, w: 160, h: 100 };
+    const route = routeEdge(top, bottom, [blocker], { clearance: 10, cornerRadius: 10 });
+    expect(route.kind).toBe('detour');
+    expect(route.d).toContain('Q');
+    for (const p of route.samples) {
+      const inside = p.x > blocker.x - 10 && p.x < blocker.x + blocker.w + 10 && p.y > blocker.y - 10 && p.y < blocker.y + blocker.h + 10;
+      expect(inside).toBe(false);
+    }
+    expect(route.arrowBase.y).toBe(bottom.y);
+    expect(Math.abs(route.arrowBase.uy)).toBeCloseTo(1);
+  });
+
+  test('la flecha es un chevron abierto y las muestras de la curva son finitas', () => {
+    const diag: Rect = { x: 520, y: 420, w: 236, h: 80 };
+    const g = naturalGeometry(a, diag);
+    expect(g.kind).toBe('curve');
+    const samples = sampleGeometry(g, 8);
+    expect(samples.length).toBe(9);
+    for (const p of samples) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+    const arrow = edgeArrowD(a, diag, 1);
+    expect(arrow).toMatch(/^M[^A-Z]+L[^A-Z]+L/);
+    expect(arrow).not.toContain('Z');
+  });
+
+  test('tokens de papel: la superficie de nota mantiene contraste de texto', () => {
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const lum = (v: number[]) => {
+      const l = v.map((x) => { const s = x / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+      return l[0] * 0.2126 + l[1] * 0.7152 + l[2] * 0.0722;
+    };
+    const ratio = (x: number[], y: number[]) => (Math.max(lum(x), lum(y)) + 0.05) / (Math.min(lum(x), lum(y)) + 0.05);
+    for (const c of [lightColors, darkColors]) {
+      expect(ratio(rgb(c.text), rgb(c.noteSurface))).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(rgb(c.muted), rgb(c.noteSurface))).toBeGreaterThanOrEqual(4.5);
+      expect(c.noteSurface).not.toBe(c.canvas);
+    }
+    expect(controlPressedOpacity).toBeLessThan(1);
+  });
+});

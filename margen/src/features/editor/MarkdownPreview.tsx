@@ -30,7 +30,15 @@ function renderSpans(spans: InlineSpan[], theme: Theme, keyPrefix: string, inter
   });
 }
 
-function Block({ block, index, theme, interactive }: { block: MarkdownBlock; index: number; theme: Theme; interactive: boolean }) {
+interface BlockProps {
+  block: MarkdownBlock;
+  index: number;
+  theme: Theme;
+  interactive: boolean;
+  renderMedia?: (attachmentId: string, widthScale: number) => React.ReactNode;
+}
+
+function Block({ block, index, theme, interactive, renderMedia }: BlockProps) {
   const c = theme.colors;
   const key = `b${index}`;
   switch (block.type) {
@@ -76,13 +84,25 @@ function Block({ block, index, theme, interactive }: { block: MarkdownBlock; ind
           <Text style={[theme.typography.code, { color: c.text }]} selectable={interactive}>{block.text}</Text>
         </View>
       );
+    case 'media':
+      return renderMedia ? <>{renderMedia(block.attachmentId, block.widthScale)}</> : null;
     default:
       return null;
   }
 }
 
 /** Vista previa de lectura: renderiza Markdown básico sin HTML ni scripts. */
-export function MarkdownPreview({ markdown, theme, interactive = true }: { markdown: string; theme: Theme; interactive?: boolean }) {
+export function MarkdownPreview({
+  markdown,
+  theme,
+  interactive = true,
+  renderMedia,
+}: {
+  markdown: string;
+  theme: Theme;
+  interactive?: boolean;
+  renderMedia?: (attachmentId: string, widthScale: number) => React.ReactNode;
+}) {
   const blocks = parseMarkdown(markdown);
   if (!blocks.length) {
     return <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Esta nota está vacía.</Text>;
@@ -90,7 +110,7 @@ export function MarkdownPreview({ markdown, theme, interactive = true }: { markd
   return (
     <View>
       {blocks.map((block, index) => (
-        <Block key={index} block={block} index={index} theme={theme} interactive={interactive} />
+        <Block key={index} block={block} index={index} theme={theme} interactive={interactive} renderMedia={renderMedia} />
       ))}
     </View>
   );

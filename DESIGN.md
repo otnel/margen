@@ -16,6 +16,8 @@ colors:
   on-accent: "#FFFFFF"
   danger: "#B42318"
   success: "#146C43"
+  note-surface: "#F7F7F7"
+  note-hairline: "#E8E8E8"
   dark:
     canvas: "#101010"
     surface: "#171717"
@@ -30,6 +32,8 @@ colors:
     on-accent: "#101010"
     danger: "#FFB4AB"
     success: "#83D6A4"
+    note-surface: "#1B1B1B"
+    note-hairline: "#2C2C2C"
 typography:
   note-body:
     fontFamily: "system-ui"
@@ -84,17 +88,17 @@ motion:
     timingFunction: ease-out
 components:
   note-node:
-    backgroundColor: "{colors.surface}"
+    backgroundColor: "{colors.note-surface}"
+    borderColor: "{colors.note-hairline}"
     textColor: "{colors.text}"
-    typography: "{typography.node-text}"
     rounded: "{rounded.md}"
-    padding: "{spacing.md}"
+    padding: "12–17px según composición editorial"
   note-node-selected:
     backgroundColor: "{colors.accent-soft}"
+    borderColor: "{colors.accent}"
     textColor: "{colors.text}"
-    typography: "{typography.node-text}"
     rounded: "{rounded.md}"
-    padding: "{spacing.md}"
+    padding: "12–17px según composición editorial"
   action-primary:
     backgroundColor: "{colors.accent}"
     textColor: "{colors.on-accent}"
@@ -228,6 +232,53 @@ Texto corto y descriptivo: «Nueva nota», «Volver al lienzo», «Guardar», «
 - **No:** reordenar, resumir, borrar o fusionar ideas silenciosamente; crear relaciones falsas o mezclar workspaces sin autorización.
 - **Sí:** accesibilidad y recuperación de datos por diseño.
 - **No:** interpretar «sin opciones» como ausencia de salida, ayuda, foco, búsqueda o alternativa a gestos.
+
+## Composición espacial, conectores, zoom semántico, manipulación directa y documento nativo (v0.3)
+
+Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no como un editor de diagramas genérico:
+
+### 1. Composición de notas — el contenido decide la forma
+
+- La nota es una **hoja de papel** (`note-surface` `#F7F7F7` claro / `#1B1B1B` oscuro) con línea de hoja (`note-hairline`), radio 8 y **sin borde de control gris**. El azul queda reservado para selección, foco y sugerencias.
+- Alineación superior izquierda, sin centrado vertical; altura proporcional al contenido (medida con `onLayout` y persistida en `placements.height`).
+- Clases deterministas en `src/features/canvas/composition.ts`:
+  - **Fragmento**: una línea breve sin extracto ni adjuntos → 176 u, título 20/27 (peso 500), compacta.
+  - **Prosa**: título y extracto multilínea (hasta 4 líneas) → 236 u, título 17/24, extracto 14/21.
+  - **Encabezado**: la nota empieza con `#` → 252 u, título 22/29 (peso 600).
+  - **Código**: bloque ``` → 268 u, monoespaciada 14/21 y 13/20.
+  - **Media**: adjunto de imagen → 264 u, imagen a sangre (148 u, `contain`) y pie tipográfico debajo.
+- Los adjuntos sin texto reciben título legible («Boceto», «Imagen», «Archivo adjunto») y los metadatos solo aparecen cuando aportan (varios adjuntos o bocetos).
+
+### 2. Conectores — líneas de dibujo arquitectónico
+
+- Puertos en las caras enfrentadas según el **hueco real** entre rectángulos, no solo la diferencia de centros.
+- Si las notas se solapan en el eje perpendicular se dibuja una **recta** en el centro de la banda compartida; si están en diagonal, una curva corta con tangentes perpendiculares a las caras y controles acotados (18–88 u).
+- **Enrutado con conciencia de obstáculos**: si la ruta natural cruza otra nota visible, se rodea por un pasillo superior/inferior (o izquierdo/derecho) con polilínea ortogonal de esquinas redondeadas (radio 10 u, holgura 10 u). Durante el arrastre se usa la ruta natural viva; al soltar se recalcula.
+- Grosor constante en pantalla: 1.15 px normal y 1.7 px al resaltar (notas seleccionadas o relación enfocada). **Puntas abiertas** (chevron de 8 px) solo en relaciones dirigidas; nunca triángulos rellenos. Las relaciones simétricas no llevan flecha.
+- Las descripciones de relación aparecen solo durante la interacción: chip con el tipo junto a la línea enfocada y hoja de conexiones; las sugerencias de IA mantienen línea discontinua y etiqueta.
+
+### 3. Zoom semántico — misma identidad en todos los niveles
+
+- **Detalle (≥65%)**: composición completa.
+- **Compacto (34–65%)**: se usa el **mismo `NoteNode`** con `level="compact"`: conserva superficie, radio, tipografía y alineación; retira extracto, metadatos e imagen y colapsa la altura a `paddingY·2 + lineHeight` del título. No existe una tarjeta alternativa centrada.
+- **Resumen (<34%)**: agrupaciones espaciales estables por celda de 768 u, dibujadas como pilas de hojas con conteo y título representativo; las conexiones entre regiones se agregan y enrutan con el mismo motor.
+- Tocar una nota compacta acerca la cámara a ella; la selección, el modo mover y las sugerencias fuerzan el nivel de detalle.
+
+### 4. Manipulación directa — el lienzo es la superficie de interacción
+
+- **Tocar una nota** la abre de inmediato. **Pulsación larga** abre un menú contextual compacto anclado a la nota (sin fondo oscuro, sin hoja modal a pantalla completa): Conectar, Seleccionar y Más… (exportar, eliminar, conexiones, conectar buscando, mover con flechas, sugerir conexiones, como alternativas secundarias y accesibles).
+- **Seleccionar** una nota (desde el menú o la barra de selección) muestra un **punto de conexión** de 44 px en su borde derecho. Arrastrarlo dibuja una conexión tentativa discontinua; soltar sobre otra nota crea la relación. En modo conectar también se puede **tocar la nota destino** como alternativa sin arrastre preciso.
+- Al crear una conexión aparece un **control contextual anclado a la relación**: tipo (Relacionada, Complemento, Continuación, Dependencia, Contradicción, Pregunta), inversión de dirección para tipos dirigidos y quitar conexión. El tipo y la dirección se actualizan de forma atómica con `updateEdge`.
+- **Tocar un conector existente** resalta la línea y su etiqueta de tipo y abre el mismo control contextual, sin formularios ni hojas. Las descripciones de relación aparecen solo durante esa interacción.
+- Las acciones generales del lienzo (búsqueda, lista accesible, selección múltiple, exportar, importar, zoom) siguen disponibles en el menú «···» mediante hojas nativas para lectores de pantalla y teclado.
+
+### 5. Composición documental — medios nativos en la nota
+
+- El documento es una secuencia ordenada de bloques de texto Markdown y medios (imagen, boceto, archivo) dentro del mismo flujo; no existe una sección «Adjuntos» separada.
+- Los medios se serializan en el cuerpo con tokens internos `![margen](adjunto://<id>?w=0.75)` (ancho opcional 35–100 %). Los adjuntos heredados sin token se migran de forma perezosa añadiéndolos al final del flujo en orden de creación.
+- **Imágenes** a proporción original (`contain`), sin contenedor gris ni recorte; **bocetos** SVG editables que se funden con el papel blanco; **archivos** como fila discreta con su nombre. Sin nombres de imagen, tamaños, tipos ni iconos permanentes.
+- **Tocar** un medio lo selecciona y revela una fila de acciones contextuales debajo (Ampliar/Editar boceto, Reducir/Ampliar tamaño preservando proporción, Quitar). **Doble toque** abre el visor de imagen o el editor de boceto. **Insertar imagen/archivo** lo coloca en la posición del cursor; los bocetos nuevos se añaden al flujo al volver.
+- Quitar un medio elimina su token y su archivo; el texto nunca se pierde. En la exportación, los tokens se convierten a referencias Markdown legibles (`![Imagen: nombre](adjuntos/…)`, `![Boceto: nombre](sketches/….svg)`); títulos, extractos y FTS ignoran los tokens. La edición Markdown completa y la vista previa siguen disponibles.
 
 ## Prototipo existente — inventario verificado
 

@@ -1,19 +1,21 @@
 import React, { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Icon } from '@/components/Icon';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import { Icon } from '@/components/Icon';
 import type { NoteWithPlacement } from '@/domain/types';
-import { deriveSummary, truncate } from '@/domain/text';
+import { truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
-import { nodeMetrics, radius } from '@/design/tokens';
+import { composeNote, type NoteRenderLevel } from './composition';
 
 interface NoteNodeProps {
   note: NoteWithPlacement;
   originX: number;
   originY: number;
   selected: boolean;
+  /** Nota destino mientras se arrastra una conexión nueva. */
+  targeted?: boolean;
   selectionMode: boolean;
   connections: number;
   theme: Theme;
@@ -21,6 +23,8 @@ interface NoteNodeProps {
   dragId: SharedValue<string>;
   dragX: SharedValue<number>;
   dragY: SharedValue<number>;
+  /** 'detail' muestra la composición completa; 'compact' conserva la identidad y retira lo secundario. */
+  level?: NoteRenderLevel;
   onOpen: (id: string) => void;
   onLongPress: (id: string) => void;
   onToggleSelect: (id: string) => void;
@@ -29,12 +33,12 @@ interface NoteNodeProps {
 }
 
 export const NoteNode = memo(function NoteNode({
-  note, originX, originY, selected, selectionMode, connections, theme, camZ, dragId, dragX, dragY,
-  onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
+  note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY,
+  level = 'detail', onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
 }: NoteNodeProps) {
   const c = theme.colors;
-  const summary = useMemo(() => deriveSummary(note.body), [note.body]);
-  const explicitHeading = /^\s{0,3}#{1,6}\s+/.test(note.body.trimStart());
+  const { body, attachmentCount, imageUri, hasSketch } = note;
+  const comp = useMemo(() => composeNote({ body, attachmentCount, imageUri, hasSketch }), [body, attachmentCount, imageUri, hasSketch]);
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
 
@@ -115,13 +119,19 @@ export const NoteNode = memo(function NoteNode({
   });
 
   const onLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
-    onHeight(note.id, e.nativeEvent.layout.height);
-  }, [note.id, onHeight]);
+    if (level === 'detail') onHeight(note.id, e.nativeEvent.layout.height);
+  }, [level, note.id, onHeight]);
 
-  const metaParts: string[] = [];
-  if (note.attachmentCount > 0) metaParts.push(`${note.attachmentCount} ${note.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}`);
+  const a11yLabel = `${comp.displayTitle}${comp.displayExcerpt ? '. ' + truncate(comp.displayExcerpt, 120) : ''}. ${connections} ${connections === 1 ? 'conexión' : 'conexiones'}.${comp.metaText ? ' ' + comp.metaText + '.' : ''}`;
 
-  const a11yLabel = `${summary.title}${summary.excerpt ? '. ' + truncate(summary.excerpt, 120) : ''}. ${connections} ${connections === 1 ? 'conexión' : 'conexiones'}.${note.attachmentCount ? ' ' + metaParts.join(', ') + '.' : ''}`;
+  const titleTextStyle = {
+    color: c.text,
+    fontSize: comp.titleFontSize,
+    lineHeight: comp.titleLineHeight,
+    fontWeight: comp.titleFontWeight,
+    letterSpacing: comp.titleLetterSpacing,
+    fontFamily: comp.titleFontFamily,
+  } as const;
 
   return (
     <GestureDetector gesture={gesture}>
@@ -131,19 +141,27 @@ export const NoteNode = memo(function NoteNode({
           {
             left: note.placement.x - originX,
             top: note.placement.y - originY,
-            width: note.placement.width,
-            backgroundColor: selected ? c.accentSoft : c.surface,
-            borderColor: selected ? c.accent : c.controlBorder,
+            width: comp.width,
+            borderRadius: comp.radius,
+            backgroundColor: selected || targeted ? c.accentSoft : c.noteSurface,
+            borderColor: selected || targeted ? c.accent : c.noteHairline,
           },
+          level === 'compact' ? { height: comp.compactHeight } : null,
           animatedStyle,
         ]}
         accessible
         accessibilityRole="button"
         accessibilityLabel={a11yLabel}
-        accessibilityHint={selectionMode ? 'Toca para seleccionar o deseleccionar' : 'Toca para abrir la nota; mantén presionado para ver acciones'}
+        accessibilityHint={
+          level === 'compact'
+            ? 'Toca para acercar la nota; mantén presionado para ver acciones'
+            : selectionMode
+              ? 'Toca para seleccionar o deseleccionar'
+              : 'Toca para abrir la nota; mantén presionado para ver acciones'
+        }
         accessibilityState={{ selected }}
         accessibilityActions={[
-          { name: 'activate', label: selectionMode ? (selected ? 'Deseleccionar' : 'Seleccionar') : 'Abrir nota' },
+          { name: 'activate', label: selectionMode ? (selected ? 'Deseleccionar' : 'Seleccionar') : level === 'compact' ? 'Acercar nota' : 'Abrir nota' },
           ...(!selectionMode ? [{ name: 'longpress', label: 'Acciones de nota' }] : []),
         ]}
         onAccessibilityTap={handleTap}
@@ -154,29 +172,52 @@ export const NoteNode = memo(function NoteNode({
         onLayout={onLayout}
       >
         {selected ? (
-          <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionMark, { backgroundColor: c.accent, borderColor: c.canvas }]}>
-            <Icon name="check" size={12} color={c.onAccent} strokeWidth={2.4} />
+          <View
+            pointerEvents="none"
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.selectionMark, { backgroundColor: c.accent, borderColor: selected ? c.accentSoft : c.noteSurface }]}
+          >
+            <Icon name="check" size={10} color={c.onAccent} strokeWidth={2.6} />
           </View>
         ) : null}
-        <Text style={[explicitHeading ? theme.typography.nodeTitle : theme.typography.nodeText, { color: c.text }]} numberOfLines={nodeMetrics.maxTitleLines}>
-          {summary.title}
-        </Text>
-        {summary.excerpt ? (
-          <Text style={[theme.typography.nodeExcerpt, { color: c.muted }]} numberOfLines={nodeMetrics.maxExcerptLines}>
-            {summary.excerpt}
-          </Text>
-        ) : null}
-        {note.imageUri ? (
-          <Image
-            source={{ uri: note.imageUri }}
-            style={[styles.thumb, { height: nodeMetrics.thumbnailHeight, backgroundColor: c.subtle }]}
-            contentFit="contain"
-            accessible={false}
-          />
-        ) : null}
-        {metaParts.length ? (
-          <Text style={[theme.typography.caption, { color: c.muted }]} numberOfLines={1}>{metaParts.join(' · ')}</Text>
-        ) : null}
+
+        {level === 'compact' ? (
+          <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY }}>
+            <Text style={titleTextStyle} numberOfLines={1}>{comp.displayTitle}</Text>
+          </View>
+        ) : (
+          <>
+            {comp.mediaHeight != null && note.imageUri ? (
+              <View style={[styles.mediaBlock, { height: comp.mediaHeight, backgroundColor: c.subtle }]}>
+                <Image source={{ uri: note.imageUri }} style={styles.mediaImage} contentFit="contain" accessible={false} />
+              </View>
+            ) : null}
+            <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, paddingBottom: comp.paddingY, gap: comp.gap }}>
+              {comp.showTitle ? (
+                <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines}>
+                  {comp.displayTitle}
+                </Text>
+              ) : null}
+              {comp.displayExcerpt && comp.maxExcerptLines > 0 ? (
+                <Text
+                  style={{
+                    color: c.muted,
+                    fontSize: comp.excerptFontSize,
+                    lineHeight: comp.excerptLineHeight,
+                    fontFamily: comp.excerptFontFamily,
+                  }}
+                  numberOfLines={comp.maxExcerptLines}
+                >
+                  {comp.displayExcerpt}
+                </Text>
+              ) : null}
+              {comp.metaText ? (
+                <Text style={[theme.typography.caption, { color: c.muted }]} numberOfLines={1}>{comp.metaText}</Text>
+              ) : null}
+            </View>
+          </>
+        )}
       </Animated.View>
     </GestureDetector>
   );
@@ -185,12 +226,21 @@ export const NoteNode = memo(function NoteNode({
 const styles = StyleSheet.create({
   node: {
     position: 'absolute',
-    borderRadius: radius.md,
     borderWidth: 1,
-    minHeight: nodeMetrics.minHeight,
-    padding: nodeMetrics.padding,
-    gap: nodeMetrics.gap,
+    overflow: 'hidden',
   },
-  thumb: { borderRadius: radius.sm, marginTop: 4 },
-  selectionMark: { position: 'absolute', top: -8, right: -8, width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  mediaBlock: { width: '100%', overflow: 'hidden' },
+  mediaImage: { width: '100%', height: '100%' },
+  selectionMark: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
 });

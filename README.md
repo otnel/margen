@@ -28,7 +28,7 @@ Consulta [`margen/README.md`](./margen/README.md) para la arquitectura, el alcan
 
 ## Estado
 
-- Lógica de dominio y layout: **30 pruebas unitarias** (165 aserciones) con `bun test`.
+- Lógica de dominio, layout, conectores y documento nativo: **64 pruebas unitarias** (491 aserciones) con `bun test`.
 - `tsc --noEmit` y `expo lint` sin errores; `expo-doctor` 20/20.
 - Bundle de producción Android exportado correctamente con Hermes.
 - Pendiente de validación en dispositivo físico/E2E automatizada y de voz (F11 Hex, P1).

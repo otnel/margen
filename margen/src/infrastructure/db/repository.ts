@@ -1,5 +1,6 @@
 import { getDb, isFtsAvailable } from './database';
 import { deriveSummary, normalizeText } from '@/domain/text';
+import { stripMediaTokens } from '@/domain/mediaTokens';
 import { newId } from '@/domain/ids';
 import { createEdge, type CreateEdgeInput } from '@/domain/graph';
 import {
@@ -413,8 +414,9 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
         );
         if (isFtsAvailable()) {
           await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [input.id]);
-          if (input.body.trim()) {
-            await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [input.id, input.workspaceId, input.body]);
+          const ftsBody = stripMediaTokens(input.body);
+          if (ftsBody.trim()) {
+            await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [input.id, input.workspaceId, ftsBody]);
           }
         }
       }
@@ -433,8 +435,11 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
         'INSERT INTO notes (id, workspace_id, body_format, body, preview, revision, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
         [input.id, input.workspaceId, 'markdown', input.body, preview, 1, now, now],
       );
-      if (isFtsAvailable() && input.body.trim()) {
-        await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [input.id, input.workspaceId, input.body]);
+      if (isFtsAvailable()) {
+        const ftsBody = stripMediaTokens(input.body);
+        if (ftsBody.trim()) {
+          await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [input.id, input.workspaceId, ftsBody]);
+        }
       }
       saved = {
         id: input.id,
@@ -640,6 +645,43 @@ export async function updateEdgeRelation(edgeId: string, workspaceId: string, ty
     );
     if (result.changes === 0) throw new Error('No se pudo actualizar la conexión.');
     updated = next;
+  });
+  if (!updated) throw new Error('No se pudo actualizar la conexión.');
+  return updated;
+}
+
+/** Cambia tipo y dirección (origen/destino) de una conexión existente de forma atómica. */
+export async function updateEdge(
+  edgeId: string,
+  workspaceId: string,
+  type: EdgeType,
+  sourceId: string,
+  targetId: string,
+): Promise<Edge> {
+  const canonical = createEdge({ workspaceId, sourceId, targetId, type, provenance: 'manual' });
+  const db = getDb();
+  let updated: Edge | null = null;
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    const row = await txn.getFirstAsync<EdgeRow>('SELECT * FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]);
+    if (!row) throw new Error('La conexión ya no existe.');
+    const notes = await txn.getAllAsync<{ id: string; workspace_id: string; deleted_at: string | null }>(
+      'SELECT id, workspace_id, deleted_at FROM notes WHERE id IN (?, ?)',
+      [canonical.sourceId, canonical.targetId],
+    );
+    if (notes.length !== 2 || notes.some((n) => n.workspace_id !== workspaceId || n.deleted_at)) {
+      throw new Error('Las notas de esta conexión ya no están disponibles.');
+    }
+    const dedupKey = `${canonical.directed ? 'd' : 'u'}:${canonical.sourceId}:${canonical.targetId}`;
+    const duplicate = await txn.getFirstAsync<{ id: string }>(
+      'SELECT id FROM edges WHERE workspace_id = ? AND dedup_key = ? AND id != ?',
+      [workspaceId, dedupKey, edgeId],
+    );
+    if (duplicate) throw new Error('Ya existe una conexión de ese tipo entre estas notas.');
+    await txn.runAsync(
+      'UPDATE edges SET source_id = ?, target_id = ?, type = ?, directed = ?, provenance = ?, dedup_key = ? WHERE id = ? AND workspace_id = ?',
+      [canonical.sourceId, canonical.targetId, canonical.type, canonical.directed ? 1 : 0, row.provenance === 'sugerencia' ? 'sugerencia' : 'manual', dedupKey, edgeId, workspaceId],
+    );
+    updated = { ...mapEdge(row), sourceId: canonical.sourceId, targetId: canonical.targetId, type: canonical.type, directed: canonical.directed };
   });
   if (!updated) throw new Error('No se pudo actualizar la conexión.');
   return updated;
@@ -1023,8 +1065,11 @@ export async function restorePackData(input: RestorePackInput): Promise<void> {
         'INSERT INTO placements (note_id, workspace_id, x, y, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [placement.noteId, input.workspace.id, placement.x, placement.y, placement.width, placement.height, input.workspace.createdAt],
       );
-      if (isFtsAvailable() && note.body.trim()) {
-        await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [note.id, input.workspace.id, note.body]);
+      if (isFtsAvailable()) {
+        const ftsBody = stripMediaTokens(note.body);
+        if (ftsBody.trim()) {
+          await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [note.id, input.workspace.id, ftsBody]);
+        }
       }
     }
     for (const edge of input.edges) {

@@ -39,7 +39,14 @@ npx expo-doctor                 # 20/20 comprobaciones
 | F10 | Sugerencias locales (motor de palabras clave, sin red): notas candidatas del mismo espacio, motivo, línea discontinua azul «Sugerencia de IA», aceptar/rechazar con feedback persistido | ✅ |
 | F17 | Instrumentos de precisión: regla (guía arrastrable + segmentos alineados + ajuste numérico) y compás (círculo/arco con centro, radio, ángulos; confirmar/descartar); selección y edición numérica de segmentos, círculos y arcos; todo con undo/redo y persistencia | ✅ |
 
-También: lista accesible de notas y conexiones (con casillas de selección), acciones contextuales por pulsación larga y menú «···», modo oscuro según el sistema, tokens de diseño de `DESIGN.md`, objetivos táctiles de 44 px y etiquetas accesibles.
+También: lista accesible de notas y conexiones (con casillas de selección), modo oscuro según el sistema, tokens de diseño de `DESIGN.md`, objetivos táctiles de 44 px y etiquetas accesibles.
+
+### Sistemas de diseño v0.3
+
+- **Composición espacial:** las notas son hojas (`noteSurface`) con composición editorial derivada del contenido (fragmento, prosa, encabezado, código o media), sin bordes de campo de formulario; el zoom semántico usa el mismo `NoteNode` en detalle y compacto, y pilas de papel agrupadas en el resumen.
+- **Geometría de conectores:** puertos por hueco real, rectas en bandas solapadas, curvas cortas en diagonal, enrutado ortogonal redondeado alrededor de notas intermedias, trazo constante en pantalla, puntas abiertas solo en relaciones dirigidas y etiquetas solo al enfocar.
+- **Manipulación directa:** pulsación larga abre un menú anclado a la nota (sin fondo oscuro); seleccionar muestra un punto de conexión arrastrable (o toque de destino como alternativa); al conectar o tocar un conector aparece un control contextual de tipo/dirección/quitar junto a la relación.
+- **Composición documental:** texto, imágenes, bocetos y archivos conviven en bloques ordenados; medios nativos a proporción original sin sección de adjuntos; selección con acciones contextuales (abrir/editar, tamaño proporcional, quitar); tokens internos `adjunto://` humanizados en exportación.
 
 ## Pendiente (P1/P2, no incluido en este MVP)
 
@@ -76,13 +83,15 @@ src/
     editor/                 Vista previa Markdown
     graph/ search/ outline/ export/ workspaces/    Hojas modales
     sketch/                 SketchPreview
+    editor/                 Documento nativo: bloques, medios inline, vista previa
   infrastructure/
     db/                     Esquema SQLite v1, migraciones, repositorio
     files/                  expo-file-system (File/Directory/Paths), hashes
     export/                 ZIP (fflate), exportación, restauración
   components/               Primitivas accesibles (Sheet, Icon, Toast, etc.)
+  domain/mediaTokens.ts     Tokens de medios, inserción, migración y humanización de exportación
   design/                   Tokens claros/oscuros derivados de DESIGN.md
-tests/unit/                 Pruebas de dominio y layout (30 pruebas, 165 aserciones)
+tests/unit/                 Pruebas de dominio, layout y documento (64 pruebas, 491 aserciones)
 ```
 
 ### Persistencia
@@ -116,4 +125,4 @@ La restauración valida esquema, rutas relativas seguras, límites de tamaño (p
 - **Reanimated + SVG** en lugar de Skia para conectores y bocetos (alternativa contemplada en `DESIGN.md`): permite animar los conectores mientras se arrastra un nodo y exportar PNG con `react-native-view-shot`.
 - **Sugerencias honestas:** se etiquetan «Sugerencia de IA» como pide el diseño, pero el panel aclara que el motor es local por palabras clave; no hay modelo generativo ni se envían notas a la red.
 - **Dictado** queda fuera del MVP; no hay micrófono ni permisos de audio.
-- **Pruebas:** las 30 pruebas unitarias cubren dominio, geometría, hashes, Markdown, layout del lienzo y round-trip del Context Pack. Falta prueba E2E automatizada en dispositivo real y evaluación formal de accesibilidad (VoiceOver/TalkBack).
+- **Pruebas:** las 64 pruebas unitarias cubren dominio, geometría, hashes, Markdown, layout/rediseño, tokens de medios, documentos y round-trip del Context Pack. Falta prueba E2E automatizada en dispositivo real y evaluación formal de accesibilidad (VoiceOver/TalkBack).

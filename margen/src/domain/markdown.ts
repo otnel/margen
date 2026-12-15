@@ -1,5 +1,6 @@
 // Markdown básico: parser seguro para vista previa y utilidades de formato.
 // No genera HTML ni interpreta HTML del usuario.
+import { parseMediaTokenLine } from './mediaTokens';
 
 export interface InlineSpan {
   text: string;
@@ -14,7 +15,8 @@ export type MarkdownBlock =
   | { type: 'paragraph'; spans: InlineSpan[] }
   | { type: 'quote'; spans: InlineSpan[] }
   | { type: 'list'; items: InlineSpan[][] }
-  | { type: 'code'; text: string };
+  | { type: 'code'; text: string }
+  | { type: 'media'; attachmentId: string; widthScale: number };
 
 /** Solo se aceptan enlaces http/https sin espacios ni caracteres de control. */
 export function isSafeHttpUrl(url: string): boolean {
@@ -109,6 +111,12 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
     if (/^```/.test(line.trim())) {
       flushAll();
       code = [];
+      continue;
+    }
+    const media = parseMediaTokenLine(line);
+    if (media) {
+      flushAll();
+      blocks.push({ type: 'media', attachmentId: media.attachmentId, widthScale: media.widthScale });
       continue;
     }
     if (!line.trim()) {

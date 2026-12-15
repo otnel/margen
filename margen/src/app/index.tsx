@@ -4,30 +4,32 @@ import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Svg, { Line } from 'react-native-svg';
+import Svg, { Path as SvgPath } from 'react-native-svg';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
-import { nodeMetrics } from '@/design/tokens';
 import { Button, IconButton, RowAction } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import { newId } from '@/domain/ids';
-import { connectionCounts, isConnected } from '@/domain/graph';
+import { EDGE_TYPE_INFO, connectionCounts, isConnected } from '@/domain/graph';
 import { deriveSummary, truncate } from '@/domain/text';
-import type { CameraState, Edge, NoteWithPlacement, Suggestion, Workspace } from '@/domain/types';
+import type { CameraState, Edge, EdgeType, NoteWithPlacement, Suggestion, Workspace } from '@/domain/types';
 import type { PackScope } from '@/domain/contextPack';
 import {
+  addEdge,
   createSuggestionsForNote,
   deleteNote,
   getCamera,
   getSetting,
   listWorkspaces,
   loadWorkspaceGraph,
+  removeEdge,
   saveCamera,
   setSetting,
   setSuggestionStatus,
+  updateEdge,
   updatePlacement,
 } from '@/infrastructure/db/repository';
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
@@ -44,6 +46,9 @@ import {
   findFreeSpot,
   MAX_ZOOM,
   MIN_ZOOM,
+  rectForNote,
+  routeEdge,
+  type Rect,
 } from '@/features/canvas/layout';
 import { WorkspaceSheet } from '@/features/workspaces/WorkspaceSheet';
 import { SearchSheet } from '@/features/search/SearchSheet';
@@ -51,10 +56,14 @@ import { OutlineSheet } from '@/features/outline/OutlineSheet';
 import { ExportSheet } from '@/features/export/ExportSheet';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { ConnectionsSheet } from '@/features/graph/ConnectionsSheet';
+import { AnchoredPopover, ConnectionHandle, HintChip, PopoverRow } from '@/features/canvas/CanvasOverlays';
+import { RelationPopover, type RelationPopoverState } from '@/features/canvas/RelationPopover';
 
-type SheetName = 'workspace' | 'search' | 'outline' | 'menu' | 'actions' | 'export' | 'connect' | 'connections' | null;
+type SheetName = 'workspace' | 'search' | 'outline' | 'menu' | 'export' | 'connect' | 'connections' | null;
+type NoteMenuState = { noteId: string; mode: 'main' | 'more' };
 
 const MOVE_STEP = 24;
+const DEFAULT_NOTE_WIDTH = 236;
 
 function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
   return list.map((n) => {
@@ -66,7 +75,7 @@ function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
         uri = null;
       }
     }
-    return { ...n, placement: { ...n.placement, height: n.placement.height > 20 ? n.placement.height : estimateNodeHeight(n) }, imageUri: uri };
+    return { ...n, placement: { ...n.placement, height: estimateNodeHeight(n) }, imageUri: uri };
   });
 }
 
@@ -97,7 +106,10 @@ export default function CanvasScreen() {
 
   const [sheet, setSheet] = useState<SheetName>(null);
   const menuPointRef = useRef<{ x: number; y: number } | null>(null);
-  const [actionNoteId, setActionNoteId] = useState<string | null>(null);
+  const [noteMenu, setNoteMenu] = useState<NoteMenuState | null>(null);
+  const [connectMode, setConnectMode] = useState<{ sourceId: string } | null>(null);
+  const [connectDrag, setConnectDrag] = useState<{ sourceId: string; x: number; y: number } | null>(null);
+  const [relationPopover, setRelationPopover] = useState<RelationPopoverState | null>(null);
   const [connectionsNoteId, setConnectionsNoteId] = useState<string | null>(null);
   const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
   const [connectState, setConnectState] = useState<{ sourceId: string; presetTargetId?: string | null } | null>(null);
@@ -293,7 +305,7 @@ export default function CanvasScreen() {
 
   const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
   const byId = useMemo(() => new Map(notes.map(n => [n.id, n])), [notes]);
-  const detail = selectionMode || movingNoteId || suggestionFlow ? 'detail' : detailLevel(renderCamera.z);
+  const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : detailLevel(renderCamera.z);
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
   const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
   const visibleIds = useMemo(() => new Set(visibleNotes.map(n => n.id)), [visibleNotes]);
@@ -319,7 +331,6 @@ export default function CanvasScreen() {
   const groupWidth = 96 / Math.max(0.15, renderCamera.z);
   const groupHeight = 56 / Math.max(0.15, renderCamera.z);
   const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - groupWidth / 2, y: g.y - groupHeight / 2, w: groupWidth, h: groupHeight }, viewRect)), [groups, viewRect, groupWidth, groupHeight]);
-  const visibleGroupById = useMemo(() => new Map(visibleGroups.map(g => [g.id, g])), [visibleGroups]);
   const worldBounds = useMemo(() => {
     // Keep the native view bounded to the mounted content, not the entire workspace.
     const b = edgeBounds(visibleNotes);
@@ -328,6 +339,33 @@ export default function CanvasScreen() {
   }, [visibleNotes, viewRect, detail]);
   const originX = worldBounds.x;
   const originY = worldBounds.y;
+  // Las aristas de resumen se dibujan en un SVG del tamaño del viewport (coordenadas de pantalla)
+  // para no rasterizar un bitmap gigante en zoom lejano.
+  const overviewRoutes = useMemo(() => {
+    if (detail !== 'overview') return [] as { key: string; d: string; width: number }[];
+    const z = Math.max(0.15, renderCamera.z);
+    const markers = new Map<string, Rect>();
+    for (const g of visibleGroups) {
+      markers.set(g.id, {
+        x: g.x * z + renderCamera.x - 48,
+        y: g.y * z + renderCamera.y - 28,
+        w: 96,
+        h: 56,
+      });
+    }
+    const out: { key: string; d: string; width: number }[] = [];
+    for (const edge of overviewEdges) {
+      const a = markers.get(edge.source);
+      const b = markers.get(edge.target);
+      if (!a || !b) continue;
+      const obstacles: Rect[] = [];
+      for (const [id, r] of markers) if (id !== edge.source && id !== edge.target) obstacles.push(r);
+      const route = routeEdge(a, b, obstacles, { clearance: 8, cornerRadius: 8 });
+      const weight = Math.min(0.55, Math.log2(edge.count) * 0.14);
+      out.push({ key: edge.source + '|' + edge.target, d: route.d, width: 1.05 + weight });
+    }
+    return out;
+  }, [detail, visibleGroups, overviewEdges, renderCamera.x, renderCamera.y, renderCamera.z]);
 
   const worldStyle = useAnimatedStyle(() => ({
     transform: [
@@ -337,11 +375,22 @@ export default function CanvasScreen() {
     ],
   }));
 
-  const openNoteActions = useCallback((id: string) => { setActionNoteId(id); setSheet('actions'); }, []);
+  const openNoteActions = useCallback((id: string) => {
+    setSheet(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setNoteMenu({ noteId: id, mode: 'main' });
+  }, []);
 
   const openNote = useCallback((id: string) => {
     if (loadingWorkspaceRef.current || !notesRef.current.some((note) => note.id === id)) return;
     setSuggestionFlow(null);
+    setFocusedEdgeId(null);
+    setRelationPopover(null);
+    setNoteMenu(null);
+    setConnectMode(null);
+    setConnectDrag(null);
     setSheet(null);
     router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
   }, [router]);
@@ -353,6 +402,11 @@ export default function CanvasScreen() {
     setMovingNoteId(null);
     setSelectionMode(false);
     setSelectedIds(new Set());
+    setConnectMode(null);
+    setConnectDrag(null);
+    setRelationPopover(null);
+    setNoteMenu(null);
+    setFocusedEdgeId(null);
     setSheet(null);
     const id = newId('note');
     router.push({
@@ -366,16 +420,25 @@ export default function CanvasScreen() {
     const z = camZ.value;
     const wx = (vp.width / 2 - camX.value) / z;
     const wy = (vp.height / 2 - camY.value) / z;
-    const spot = findFreeSpot(notesRef.current, wx - nodeMetrics.width / 2, wy - 52);
+    const spot = findFreeSpot(notesRef.current, wx - DEFAULT_NOTE_WIDTH / 2, wy - 52);
     openNewNoteAt(spot.x, spot.y);
   }, [openNewNoteAt, camX, camY, camZ]);
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
     if (loadingWorkspaceRef.current || movingNoteIdRef.current) return;
+    if (connectMode) {
+      setConnectMode(null);
+      setConnectDrag(null);
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      return;
+    }
     const { spatialIndex, visibleEdges, byId } = hitContextRef.current;
+    const level = detailLevel(camZ.value);
+    const renderLevel = level === 'compact' ? 'compact' : 'detail';
     const insideNode = queryNotes(spatialIndex, { x: worldX - 4, y: worldY - 4, w: 8, h: 8 }).some((n) => {
-      const r = n.placement;
-      return worldX >= r.x - 4 && worldX <= r.x + r.width + 4 && worldY >= r.y - 4 && worldY <= r.y + r.height + 4;
+      const r = rectForNote(n, renderLevel);
+      return worldX >= r.x - 4 && worldX <= r.x + r.w + 4 && worldY >= r.y - 4 && worldY <= r.y + r.h + 4;
     });
     if (insideNode) return;
     if (selectionModeRef.current) {
@@ -391,20 +454,31 @@ export default function CanvasScreen() {
       setSuggestionFlow(null);
       return;
     }
-    if (detailLevel(camZ.value) === 'overview') return;
-    const edge = nearestEdge(visibleEdges, byId, worldX, worldY, 12 / camZ.value);
-    if (edge) {
-      setConnectionsNoteId(edge.sourceId);
-      setFocusedEdgeId(edge.id);
-      setSheet('connections');
+    if (level === 'overview') {
+      if (focusedEdgeId) setFocusedEdgeId(null);
       return;
     }
-    const spot = findFreeSpot(notesRef.current, worldX - nodeMetrics.width / 2, worldY - 44);
+    const edge = nearestEdge(visibleEdges, byId, worldX, worldY, 12 / camZ.value, renderLevel);
+    if (edge) {
+      setFocusedEdgeId(edge.id);
+      setNoteMenu(null);
+      setRelationPopover({ edgeId: edge.id, fromId: edge.sourceId, toId: edge.targetId });
+      return;
+    }
+    if (focusedEdgeId) {
+      setFocusedEdgeId(null);
+      return;
+    }
+    const spot = findFreeSpot(notesRef.current, worldX - DEFAULT_NOTE_WIDTH / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
-  }, [openNewNoteAt, camZ]);
+  }, [openNewNoteAt, camZ, focusedEdgeId, connectMode]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
     setSheet('menu');
   }, []);
 
@@ -419,7 +493,7 @@ export default function CanvasScreen() {
     menuPointRef.current = null;
     setSheet(null);
     if (!point) { createNoteCentered(); return; }
-    const spot = findFreeSpot(notesRef.current, point.x - nodeMetrics.width / 2, point.y - 44);
+    const spot = findFreeSpot(notesRef.current, point.x - DEFAULT_NOTE_WIDTH / 2, point.y - 44);
     openNewNoteAt(spot.x, spot.y);
   }, [createNoteCentered, openNewNoteAt]);
 
@@ -515,7 +589,7 @@ export default function CanvasScreen() {
     applyCamera(cam, true, true);
   }, [applyCamera, insets.top, insets.bottom]);
 
-  const centerOnNote = useCallback((note: Pick<NoteWithPlacement, 'placement'>) => {
+  const centerOnNote = useCallback((note: NoteWithPlacement) => {
     const vp = viewportRef.current;
     const cam = cameraCenteredOnNote(note, {
       width: vp.width,
@@ -525,6 +599,156 @@ export default function CanvasScreen() {
     }, camZ.value);
     applyCamera(cam, true);
   }, [applyCamera, insets.top, insets.bottom, camZ]);
+
+  const zoomToNoteFromCompact = useCallback((id: string) => {
+    const note = notesRef.current.find((n) => n.id === id);
+    if (note) centerOnNote(note);
+  }, [centerOnNote]);
+
+  const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
+    for (let i = notesRef.current.length - 1; i >= 0; i -= 1) {
+      const note = notesRef.current[i];
+      if (note.id === excludeId) continue;
+      const r = rectForNote(note, 'detail');
+      if (x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6) return note;
+    }
+    return null;
+  }, []);
+
+  const finalizeConnection = useCallback(async (sourceId: string, targetId: string) => {
+    const wid = workspaceIdRef.current;
+    if (!wid || sourceId === targetId) return;
+    try {
+      const edge = await addEdge({ workspaceId: wid, sourceId, targetId, type: 'relacionada', provenance: 'manual' });
+      setEdges((prev) => (prev.some((e) => e.id === edge.id) ? prev : [...prev, edge]));
+      setConnectMode(null);
+      setConnectDrag(null);
+      setNoteMenu(null);
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      setFocusedEdgeId(edge.id);
+      setRelationPopover({ edgeId: edge.id, fromId: sourceId, toId: targetId, isNew: true });
+    } catch (e) {
+      setConnectDrag(null);
+      showToast(e instanceof Error ? e.message : 'No se pudo guardar la conexión.');
+    }
+  }, [showToast]);
+
+  const activateConnectHandle = useCallback((id: string) => {
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setFocusedEdgeId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set([id]));
+    setConnectMode({ sourceId: id });
+  }, []);
+
+  const handleConnectDragStart = useCallback((id: string) => {
+    const note = notesRef.current.find((n) => n.id === id);
+    if (!note) return;
+    const r = rectForNote(note, 'detail');
+    setConnectDrag({ sourceId: id, x: r.x + r.w, y: r.y + r.h / 2 });
+  }, []);
+
+  const handleConnectDragMove = useCallback((id: string, worldX: number, worldY: number) => {
+    setConnectDrag((prev) => (prev && prev.sourceId === id ? { ...prev, x: worldX, y: worldY } : { sourceId: id, x: worldX, y: worldY }));
+  }, []);
+
+  const handleConnectDragEnd = useCallback((sourceId: string, worldX: number, worldY: number) => {
+    const target = findNoteAtWorld(worldX, worldY, sourceId);
+    setConnectDrag(null);
+    if (target) void finalizeConnection(sourceId, target.id);
+  }, [findNoteAtWorld, finalizeConnection]);
+
+  const handleConnectDragCancel = useCallback(() => {
+    setConnectDrag(null);
+  }, []);
+
+  const handleNoteOpen = useCallback((id: string) => {
+    if (connectMode) {
+      if (id !== connectMode.sourceId) void finalizeConnection(connectMode.sourceId, id);
+      return;
+    }
+    if (detail === 'compact') {
+      zoomToNoteFromCompact(id);
+      return;
+    }
+    openNote(id);
+  }, [connectMode, finalizeConnection, detail, zoomToNoteFromCompact, openNote]);
+
+  const handleNoteLongPress = useCallback((id: string) => {
+    if (connectMode) {
+      setConnectMode(null);
+      setConnectDrag(null);
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      return;
+    }
+    openNoteActions(id);
+  }, [connectMode, openNoteActions]);
+
+  const closeRelationPopover = useCallback(() => {
+    setRelationPopover(null);
+    setFocusedEdgeId(null);
+  }, []);
+
+  const changeRelationType = useCallback(async (type: EdgeType) => {
+    if (!relationPopover) return;
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    try {
+      const updated = await updateEdge(relationPopover.edgeId, wid, type, relationPopover.fromId, relationPopover.toId);
+      setEdges((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo actualizar la relación.');
+    }
+  }, [relationPopover, showToast]);
+
+  const swapRelationDirection = useCallback(async () => {
+    if (!relationPopover) return;
+    const previous = relationPopover;
+    const swapped: RelationPopoverState = { ...previous, fromId: previous.toId, toId: previous.fromId };
+    setRelationPopover(swapped);
+    const current = edgesRef.current.find((e) => e.id === swapped.edgeId);
+    const wid = workspaceIdRef.current;
+    if (!current || !wid || !EDGE_TYPE_INFO[current.type]?.directed) return;
+    try {
+      const updated = await updateEdge(current.id, wid, current.type, swapped.fromId, swapped.toId);
+      setEdges((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+    } catch (e) {
+      setRelationPopover(previous);
+      showToast(e instanceof Error ? e.message : 'No se pudo invertir la dirección.');
+    }
+  }, [relationPopover, showToast]);
+
+  const removeRelation = useCallback(() => {
+    if (!relationPopover) return;
+    const edge = edgesRef.current.find((e) => e.id === relationPopover.edgeId);
+    if (!edge) {
+      setRelationPopover(null);
+      return;
+    }
+    const typeLabel = EDGE_TYPE_INFO[edge.type]?.label ?? edge.type;
+    Alert.alert('Quitar conexión', `¿Quitar la conexión "${typeLabel}"? Las notas no se eliminan.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Quitar',
+        style: 'destructive',
+        onPress: async () => {
+          const wid = workspaceIdRef.current;
+          if (!wid) return;
+          try {
+            await removeEdge(edge.id, wid);
+            setEdges((prev) => prev.filter((e) => e.id !== edge.id));
+            setRelationPopover(null);
+            setFocusedEdgeId((cur) => (cur === edge.id ? null : cur));
+          } catch (e) {
+            Alert.alert('No se pudo quitar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+          }
+        },
+      },
+    ]);
+  }, [relationPopover]);
 
   const handleDragEnd = useCallback((id: string, x: number, y: number) => {
     const wid = workspaceIdRef.current;
@@ -605,7 +829,11 @@ export default function CanvasScreen() {
             const { localUris } = await deleteNote(noteId, wid);
             deleteRelativeFiles(localUris);
             setSheet(null);
-            setActionNoteId(null);
+            setNoteMenu(null);
+            setRelationPopover(null);
+            setConnectMode(null);
+            setConnectDrag(null);
+            setFocusedEdgeId(null);
             setMovingNoteId((cur) => (cur === noteId ? null : cur));
             setSelectedIds((prev) => { const next = new Set(prev); next.delete(noteId); return next; });
             setSuggestionFlow((prev) => (prev && prev.sourceId === noteId ? null : prev));
@@ -715,8 +943,53 @@ export default function CanvasScreen() {
 
   // Derivados de UI
   const counts = useMemo(() => connectionCounts(edges), [edges]);
-  const actionNote = actionNoteId ? notes.find((n) => n.id === actionNoteId) ?? null : null;
   const movingNote = movingNoteId ? notes.find((n) => n.id === movingNoteId) ?? null : null;
+  const relationEdge = relationPopover ? edges.find((e) => e.id === relationPopover.edgeId) ?? null : null;
+  const noteMenuNote = noteMenu ? notes.find((n) => n.id === noteMenu.noteId) ?? null : null;
+
+  const relationAnchor = useMemo(() => {
+    if (!relationPopover || !relationEdge) return null;
+    const byId = new Map(notes.map((n) => [n.id, n]));
+    const a = byId.get(relationEdge.sourceId);
+    const b = byId.get(relationEdge.targetId);
+    if (!a || !b) return null;
+    const level = detail === 'compact' ? 'compact' : 'detail';
+    const obstacles: Rect[] = [];
+    for (const n of notes) if (n.id !== a.id && n.id !== b.id) obstacles.push(rectForNote(n, level));
+    const route = routeEdge(rectForNote(a, level), rectForNote(b, level), obstacles, { clearance: 10, cornerRadius: 10 });
+    const z = renderCamera.z;
+    return {
+      x: route.labelPoint.x * z + renderCamera.x,
+      y: route.labelPoint.y * z + renderCamera.y,
+      w: 1,
+      h: 1,
+    };
+  }, [relationPopover, relationEdge, notes, detail, renderCamera.x, renderCamera.y, renderCamera.z]);
+
+  const connectTargetId = useMemo(() => {
+    if (!connectDrag) return null;
+    for (const n of notes) {
+      if (n.id === connectDrag.sourceId) continue;
+      const r = rectForNote(n, 'detail');
+      if (connectDrag.x >= r.x - 6 && connectDrag.x <= r.x + r.w + 6 && connectDrag.y >= r.y - 6 && connectDrag.y <= r.y + r.h + 6) {
+        return n.id;
+      }
+    }
+    return null;
+  }, [connectDrag, notes]);
+
+  const selectedHandleNote = useMemo(() => {
+    if (selectedIds.size !== 1 || movingNoteId || suggestionFlow || noteMenu || relationPopover || sheet) return null;
+    if (!selectionMode && !connectMode) return null;
+    const id = [...selectedIds][0];
+    return notes.find((n) => n.id === id) ?? null;
+  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes]);
+
+  const connectHandleInfo = useMemo(() => {
+    if (!selectedHandleNote) return null;
+    const r = rectForNote(selectedHandleNote, 'detail');
+    return { noteId: selectedHandleNote.id, anchor: { x: r.x + r.w, y: r.y + r.h / 2 } };
+  }, [selectedHandleNote]);
   const suggestionView = useMemo(() => {
     if (!suggestionFlow) return null;
     if (!notes.some((n) => n.id === suggestionFlow.sourceId)) return null;
@@ -756,63 +1029,116 @@ export default function CanvasScreen() {
         <GestureDetector gesture={canvasGesture}>
           <View style={StyleSheet.absoluteFill} accessible={false} pointerEvents={loading || loadError ? 'none' : 'auto'} />
         </GestureDetector>
+        {detail === 'overview' && viewportSize.width > 0 ? (
+          <Svg pointerEvents="none" width={viewportSize.width} height={viewportSize.height} style={styles.overviewEdges}>
+            {overviewRoutes.map((r) => (
+              <SvgPath
+                key={r.key}
+                d={r.d}
+                stroke={c.connector}
+                strokeWidth={r.width}
+                fill="none"
+                strokeLinecap="round"
+              />
+            ))}
+          </Svg>
+        ) : null}
         <Animated.View
           pointerEvents={loading || loadError ? 'none' : 'box-none'}
           style={[styles.world, { width: worldBounds.w, height: worldBounds.h }, worldStyle]}
         >
-          <EdgesLayer
-            notes={detail === 'overview' ? [] : visibleNotes}
-            edges={visibleEdges}
-            camZ={camZ}
-            suggestion={suggestionLine}
-            origin={{ x: originX, y: originY }}
-            dragId={dragId}
-            dragX={dragX}
-            dragY={dragY}
-            theme={theme}
-          />
-          {detail === 'overview' ? <Svg pointerEvents="none" width={worldBounds.w} height={worldBounds.h} style={StyleSheet.absoluteFill}>
-            {overviewEdges.map(edge => {
-              const a = visibleGroupById.get(edge.source), b = visibleGroupById.get(edge.target);
-              if (!a || !b) return null;
-              return <Line key={`${edge.source}|${edge.target}`} x1={a.x - originX} y1={a.y - originY} x2={b.x - originX} y2={b.y - originY} stroke={c.connector} strokeWidth={Math.min(2.5, 1 + Math.log2(edge.count) * 0.4) / Math.max(0.15, renderCamera.z)} />;
-            })}
-          </Svg> : null}
-          {detail === 'overview' ? visibleGroups.map(group => (
-            <Pressable key={group.id} accessibilityRole="button" accessibilityLabel={`${group.count} notas en esta región. Acercar`} onPress={() => {
-              const vp = viewportRef.current;
-              const z = 0.65;
-              const gx = group.rect.x + group.rect.w / 2, gy = group.rect.y + group.rect.h / 2;
-              applyCamera({ z, x: vp.width / 2 - gx * z, y: vp.height / 2 - gy * z }, true, true);
-            }} style={[styles.groupNode, { left: group.x - originX - groupWidth / 2, top: group.y - originY - groupHeight / 2, width: groupWidth, height: groupHeight, borderRadius: 8 / renderCamera.z, borderWidth: 1 / renderCamera.z, padding: 8 / renderCamera.z, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
-              <Text style={{ color: c.text, fontSize: 16 / renderCamera.z, fontWeight: '500' }}>{group.count}</Text>
-              <Text style={{ color: c.muted, fontSize: 12 / renderCamera.z }} numberOfLines={1}>{truncate(deriveSummary(group.representative.body).title, 26)}</Text>
-            </Pressable>
-          )) : detail === 'compact' ? visibleNotes.map(note => (
-            <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Acercar nota: ${deriveSummary(note.body).title}`} onPress={() => centerOnNote(note)} style={[styles.compactNode, { left: note.placement.x - originX, top: note.placement.y - originY, width: note.placement.width, height: note.placement.height, backgroundColor: c.surface, borderColor: c.controlBorder }]}>
-              <Text style={{ color: c.text, fontSize: 12 / renderCamera.z, lineHeight: 16 / renderCamera.z }} numberOfLines={1}>{deriveSummary(note.body).title}</Text>
-            </Pressable>
-          )) : visibleNotes.map((note) => (
-            <NoteNode
-              key={note.id}
-              note={note}
-              originX={originX}
-              originY={originY}
-              selected={selectedIds.has(note.id)}
-              selectionMode={selectionMode}
-              connections={counts.get(note.id) ?? 0}
-              theme={theme}
+          {detail !== 'overview' ? (
+            <EdgesLayer
+              notes={visibleNotes}
+              edges={visibleEdges}
               camZ={camZ}
+              zoom={renderCamera.z}
+              suggestion={suggestionLine}
+              origin={{ x: originX, y: originY }}
               dragId={dragId}
               dragX={dragX}
               dragY={dragY}
-              onOpen={openNote}
-              onLongPress={openNoteActions}
-              onToggleSelect={toggleSelect}
-              onDragEnd={handleDragEnd}
-              onHeight={handleNodeHeight}
+              theme={theme}
+              level={detail === 'compact' ? 'compact' : 'detail'}
+              highlightIds={selectedIds}
+              focusedEdgeId={focusedEdgeId}
+              connectPreview={connectDrag ? { sourceId: connectDrag.sourceId, x: connectDrag.x, y: connectDrag.y } : null}
             />
-          ))}
+          ) : null}
+          {detail === 'overview'
+            ? visibleGroups.map((group) => {
+                const z = Math.max(0.15, renderCamera.z);
+                const gx = groupWidth;
+                const gy = groupHeight;
+                return (
+                  <Pressable
+                    key={group.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${group.count} notas en esta región. Acercar`}
+                    onPress={() => {
+                      const vp = viewportRef.current;
+                      const zoom = 0.65;
+                      const cx = group.rect.x + group.rect.w / 2;
+                      const cy = group.rect.y + group.rect.h / 2;
+                      applyCamera({ z: zoom, x: vp.width / 2 - cx * zoom, y: vp.height / 2 - cy * zoom }, true, true);
+                    }}
+                    style={[styles.clusterMarker, { left: group.x - originX - gx / 2, top: group.y - originY - gy / 2, width: gx, height: gy }]}
+                  >
+                    <View
+                      pointerEvents="none"
+                      style={[styles.clusterSheet, { left: 4 / z, top: 4 / z, width: gx, height: gy, borderRadius: 8 / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z }]}
+                    />
+                    <View
+                      pointerEvents="none"
+                      style={[styles.clusterSheet, { left: 0, top: 0, width: gx, height: gy, borderRadius: 8 / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z, padding: 10 / z, gap: 1 / z }]}
+                    >
+                      <Text style={{ color: c.text, fontSize: 16 / z, lineHeight: 19 / z, fontWeight: '600', letterSpacing: -0.2 / z }}>{group.count}</Text>
+                      <Text style={{ color: c.muted, fontSize: 11.5 / z, lineHeight: 15 / z }} numberOfLines={1}>
+                        {truncate(deriveSummary(group.representative.body).title, 22)}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })
+            : visibleNotes.map((note) => (
+                <NoteNode
+                  key={note.id}
+                  note={note}
+                  originX={originX}
+                  originY={originY}
+                  selected={selectedIds.has(note.id)}
+                  targeted={connectDrag ? connectTargetId === note.id : false}
+                  selectionMode={selectionMode}
+                  connections={counts.get(note.id) ?? 0}
+                  theme={theme}
+                  camZ={camZ}
+                  dragId={dragId}
+                  dragX={dragX}
+                  dragY={dragY}
+                  level={detail === 'compact' ? 'compact' : 'detail'}
+                  onOpen={handleNoteOpen}
+                  onLongPress={handleNoteLongPress}
+                  onToggleSelect={toggleSelect}
+                  onDragEnd={handleDragEnd}
+                  onHeight={handleNodeHeight}
+                />
+              ))}
+          {connectHandleInfo && detail !== 'overview' ? (
+            <ConnectionHandle
+              sourceId={connectHandleInfo.noteId}
+              anchorWorld={connectHandleInfo.anchor}
+              originX={originX}
+              originY={originY}
+              zoom={renderCamera.z}
+              camZ={camZ}
+              onActivate={activateConnectHandle}
+              onDragStart={handleConnectDragStart}
+              onDragMove={handleConnectDragMove}
+              onDragEnd={handleConnectDragEnd}
+              onDragCancel={handleConnectDragCancel}
+              testID="connect-handle"
+            />
+          ) : null}
         </Animated.View>
 
         {!loading && !loadError && notes.length === 0 ? (
@@ -906,8 +1232,22 @@ export default function CanvasScreen() {
         </View>
       ) : null}
 
+      {connectMode ? (
+        <HintChip
+          label="Toca otra nota o arrastra el punto azul para conectar"
+          actionLabel="Cancelar"
+          bottomInset={insets.bottom}
+          onAction={() => {
+            setConnectMode(null);
+            setConnectDrag(null);
+            setSelectionMode(false);
+            setSelectedIds(new Set());
+          }}
+        />
+      ) : null}
+
       {/* Barra de selección múltiple */}
-      {selectionMode && !movingNote ? (
+      {selectionMode && !movingNote && !connectMode ? (
         <View style={[styles.padWrap, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
           <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.divider }]}>
             <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
@@ -951,6 +1291,122 @@ export default function CanvasScreen() {
             <Text style={[theme.typography.label, { color: c.text, marginTop: 10 }]}>{busyLabel}</Text>
           </View>
         </View>
+      ) : null}
+
+      {/* Menú contextual anclado a la nota (sin fondo oscuro ni hoja modal) */}
+      {noteMenu && noteMenuNote ? (() => {
+        const level = detail === 'compact' ? 'compact' : 'detail';
+        const r = rectForNote(noteMenuNote, level);
+        const z = renderCamera.z;
+        const anchor = { x: r.x * z + renderCamera.x, y: r.y * z + renderCamera.y, w: r.w * z, h: r.h * z };
+        const size = noteMenu.mode === 'main' ? { w: 204, h: 140 } : { w: 240, h: 320 };
+        return (
+          <AnchoredPopover anchor={anchor} size={size} onClose={() => setNoteMenu(null)} testID="note-context-menu">
+            {noteMenu.mode === 'main' ? (
+              <>
+                <PopoverRow
+                  icon="link"
+                  label="Conectar"
+                  testID="menu-connect"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    setSelectionMode(false);
+                    setSelectedIds(new Set([id]));
+                    setConnectMode({ sourceId: id });
+                  }}
+                />
+                <PopoverRow
+                  icon="check-square"
+                  label="Seleccionar"
+                  testID="menu-select"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    setSelectionMode(true);
+                    setSelectedIds(new Set([id]));
+                  }}
+                />
+                <PopoverRow icon="more" label="Más…" testID="menu-more" onPress={() => setNoteMenu({ noteId: noteMenuNote.id, mode: 'more' })} />
+              </>
+            ) : (
+              <>
+                <PopoverRow icon="chevron-left" label="Volver" onPress={() => setNoteMenu({ noteId: noteMenuNote.id, mode: 'main' })} />
+                <PopoverRow
+                  icon="link"
+                  label="Conectar buscando…"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    setConnectState({ sourceId: id });
+                    setSheet('connect');
+                  }}
+                />
+                <PopoverRow
+                  icon="list"
+                  label="Conexiones"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    setConnectionsNoteId(id);
+                    setSheet('connections');
+                  }}
+                />
+                <PopoverRow
+                  icon="move"
+                  label="Mover con flechas"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    startMoving(id);
+                  }}
+                />
+                <PopoverRow
+                  icon="share"
+                  label="Exportar nota y vecinas"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    setExportConfig({ scope: 'neighbors', baseIds: [id] });
+                    setSheet('export');
+                  }}
+                />
+                <PopoverRow
+                  icon="sparkle"
+                  label="Sugerir conexiones"
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    void runSuggestions(id);
+                  }}
+                />
+                <PopoverRow
+                  icon="trash"
+                  label="Eliminar nota"
+                  danger
+                  onPress={() => {
+                    const id = noteMenuNote.id;
+                    setNoteMenu(null);
+                    confirmDeleteNote(id);
+                  }}
+                />
+              </>
+            )}
+          </AnchoredPopover>
+        );
+      })() : null}
+
+      {relationPopover && relationEdge && relationAnchor ? (
+        <RelationPopover
+          state={relationPopover}
+          edges={edges}
+          notes={notes}
+          anchor={relationAnchor}
+          onChangeType={(type) => void changeRelationType(type)}
+          onSwapDirection={() => void swapRelationDirection()}
+          onRemove={removeRelation}
+          onClose={closeRelationPopover}
+        />
       ) : null}
 
       {/* Hojas modales */}
@@ -1028,54 +1484,6 @@ export default function CanvasScreen() {
         </View>
       </Sheet>
 
-      <Sheet visible={sheet === 'actions' && !!actionNote} title="Nota" onClose={() => setSheet(null)} testID="note-actions-sheet">
-        {actionNote ? (
-          <View>
-            <Text style={[theme.typography.label, { color: c.text, fontSize: 16, marginBottom: 4 }]} numberOfLines={2}>
-              {truncate(deriveSummary(actionNote.body).title, 90)}
-            </Text>
-            <Text style={[theme.typography.metadata, { color: c.muted, marginBottom: 8 }]}>
-              {counts.get(actionNote.id) ?? 0} {(counts.get(actionNote.id) ?? 0) === 1 ? 'conexión' : 'conexiones'}
-              {actionNote.attachmentCount ? ` · ${actionNote.attachmentCount} ${actionNote.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}` : ''}
-            </Text>
-            <RowAction icon="doc" label="Abrir nota" onPress={() => { const id = actionNote.id; setSheet(null); openNote(id); }} />
-            <RowAction
-              icon="link"
-              label="Conectar…"
-              description="Elige tipo de relación y nota destino"
-              onPress={() => { setConnectState({ sourceId: actionNote.id }); setSheet('connect'); }}
-            />
-            <RowAction
-              icon="list"
-              label="Conexiones"
-              description="Ver o quitar conexiones de esta nota"
-              onPress={() => { setFocusedEdgeId(null); setConnectionsNoteId(actionNote.id); setSheet('connections'); }}
-            />
-            <RowAction
-              icon="sparkle"
-              label="Sugerir conexiones"
-              description="Propuestas locales con notas de este espacio"
-              disabled={suggestBusy}
-              onPress={() => void runSuggestions(actionNote.id)}
-            />
-            <RowAction icon="move" label="Mover" description="Ajustar posición con flechas, sin arrastrar" onPress={() => startMoving(actionNote.id)} />
-            <RowAction
-              icon="check-square"
-              label="Seleccionar"
-              description="Entrar en modo de selección múltiple"
-              onPress={() => { setSelectionMode(true); setSelectedIds(new Set([actionNote.id])); setSuggestionFlow(null); setSheet(null); }}
-            />
-            <RowAction
-              icon="share"
-              label="Exportar nota y vecinas"
-              description="Revisar y compartir esta nota con sus conexiones directas"
-              onPress={() => { setExportConfig({ scope: 'neighbors', baseIds: [actionNote.id] }); setSheet('export'); }}
-            />
-            <RowAction icon="trash" label="Eliminar nota" description="Quita también sus conexiones y adjuntos" destructive onPress={() => confirmDeleteNote(actionNote.id)} />
-          </View>
-        ) : null}
-      </Sheet>
-
       <ConnectSheet
         visible={sheet === 'connect' && !!connectState}
         onClose={() => setSheet(null)}
@@ -1086,6 +1494,8 @@ export default function CanvasScreen() {
         edges={edges}
         onConnected={(edge) => {
           setEdges((prev) => (prev.some((e) => e.id === edge.id) ? prev : [...prev, edge]));
+          setFocusedEdgeId(edge.id);
+          setRelationPopover({ edgeId: edge.id, fromId: edge.sourceId, toId: edge.targetId });
           showToast('Conexión guardada.');
         }}
       />
@@ -1123,9 +1533,10 @@ export default function CanvasScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  groupNode: { position: 'absolute', justifyContent: 'center', overflow: 'hidden' },
-  compactNode: { position: 'absolute', borderRadius: 8, borderWidth: 1.5, padding: 10, justifyContent: 'center', overflow: 'hidden' },
+  clusterMarker: { position: 'absolute', overflow: 'visible' },
+  clusterSheet: { position: 'absolute', overflow: 'hidden' },
   viewport: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden' },
+  overviewEdges: { position: 'absolute', left: 0, top: 0 },
   world: { position: 'absolute', left: 0, top: 0, transformOrigin: 'top left', overflow: 'visible' },
   hintWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   hintButton: { minHeight: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },

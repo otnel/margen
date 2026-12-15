@@ -4,6 +4,7 @@ import { sha256Hex } from './sha256';
 import { createEmptySketch, sketchToSvg, validateSketchDocument, SKETCH_FORMAT_VERSION } from './sketch';
 import { canonicalEdgeEndpoints, edgeDedupKey, isEdgeType, EDGE_TYPE_INFO } from './graph';
 import { deriveSummary, estimateTokens } from './text';
+import { parseMediaTokenLine } from './mediaTokens';
 
 export const CONTEXT_PACK_SCHEMA = 'margen.context-pack/1';
 export const CONTEXT_PACK_VERSION = 1;
@@ -148,7 +149,37 @@ function displayTitle(note: Note): string {
   return deriveSummary(note.body).title;
 }
 
-function buildMarkdown(manifest: PackManifest, notes: PackNoteInput[], edges: Edge[], titles: Map<string, string>): string {
+function escapeMarkdownLabel(label: string): string {
+  return label.replace(/\r?\n/g, ' ').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+}
+
+/** Convierte los tokens internos de medios en referencias Markdown legibles para exportar. */
+export function humanizeMediaTokens(
+  body: string,
+  refs: Map<string, { kind: 'image' | 'file' | 'sketch'; name: string; path: string; svgPath?: string }>,
+): string {
+  return body
+    .split(/\r?\n/)
+    .map((line) => {
+      const token = parseMediaTokenLine(line);
+      if (!token) return line;
+      const ref = refs.get(token.attachmentId);
+      if (!ref) return '';
+      const label = escapeMarkdownLabel(ref.name);
+      if (ref.kind === 'sketch') return `![Boceto: ${label}](${ref.svgPath ?? ref.path})`;
+      if (ref.kind === 'image') return `![Imagen: ${label}](${ref.path})`;
+      return `[Archivo: ${label}](${ref.path})`;
+    })
+    .join('\n');
+}
+
+function buildMarkdown(
+  manifest: PackManifest,
+  notes: PackNoteInput[],
+  edges: Edge[],
+  titles: Map<string, string>,
+  bodyById: Map<string, string>,
+): string {
   const lines: string[] = [];
   lines.push('# Contexto de notas — Margen');
   lines.push('');
@@ -172,7 +203,7 @@ function buildMarkdown(manifest: PackManifest, notes: PackNoteInput[], edges: Ed
     lines.push('');
     lines.push(`ID: ${note.id} · Revisión: ${note.revision} · Actualizada: ${note.updatedAt}`);
     lines.push('');
-    lines.push(note.body);
+    lines.push(bodyById.get(note.id) ?? note.body);
     lines.push('');
     if (attachments.length) {
       lines.push('### Adjuntos');
@@ -223,11 +254,61 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
   const manifestAttachments: ManifestAttachmentEntry[] = [];
   const graphNodes: GraphFileNode[] = [];
   const relations: ManifestRelationEntry[] = [];
+  const bodyById = new Map<string, string>();
 
   for (const item of input.notes) {
     const { note, placement, attachments } = item;
     const path = `notas/${note.id}.md`;
-    const bytes = strToU8(note.body);
+    const refs = new Map<string, { kind: 'image' | 'file' | 'sketch'; name: string; path: string; svgPath?: string }>();
+    for (const att of attachments) {
+      const a = att.attachment;
+      if (a.noteId !== note.id) throw new Error('Un adjunto no corresponde a su nota.');
+      if (!isSafePackId(a.id)) throw new Error('Identificador de adjunto no válido para exportar.');
+      if (a.kind === 'sketch') {
+        const doc = att.sketch ?? createEmptySketch();
+        const validated = validateSketchDocument(doc);
+        if (!validated) throw new Error('El boceto contiene datos inválidos.');
+        const jsonBytes = strToU8(JSON.stringify(validated, null, 2));
+        const svgBytes = strToU8(sketchToSvg(validated));
+        const jsonPath = `sketches/${a.id}.json`;
+        const svgPath = `sketches/${a.id}.svg`;
+        files[jsonPath] = jsonBytes;
+        files[svgPath] = svgBytes;
+        refs.set(a.id, { kind: 'sketch', name: a.name, path: jsonPath, svgPath });
+        manifestAttachments.push({
+          id: a.id,
+          noteId: note.id,
+          kind: 'sketch',
+          name: a.name,
+          mime: a.mime,
+          size: jsonBytes.length,
+          sha256: sha256Hex(jsonBytes),
+          path: jsonPath,
+          svgPath,
+          svgSize: svgBytes.length,
+          svgSha256: sha256Hex(svgBytes),
+        });
+      } else {
+        if (!att.bytes) throw new Error('Falta el contenido de un adjunto.');
+        const ext = safeExtension(a.name, a.mime);
+        const attPath = `adjuntos/${a.id}.${ext}`;
+        files[attPath] = att.bytes;
+        refs.set(a.id, { kind: a.kind, name: a.name, path: attPath });
+        manifestAttachments.push({
+          id: a.id,
+          noteId: note.id,
+          kind: a.kind,
+          name: a.name,
+          mime: a.mime,
+          size: att.bytes.length,
+          sha256: sha256Hex(att.bytes),
+          path: attPath,
+        });
+      }
+    }
+    const exportedBody = humanizeMediaTokens(note.body, refs);
+    bodyById.set(note.id, exportedBody);
+    const bytes = strToU8(exportedBody);
     files[path] = bytes;
     manifestNotes.push({
       id: note.id,
@@ -247,50 +328,6 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
       height: placement.height,
       bodyPath: path,
     });
-    for (const att of attachments) {
-      const a = att.attachment;
-      if (a.noteId !== note.id) throw new Error('Un adjunto no corresponde a su nota.');
-      if (!isSafePackId(a.id)) throw new Error('Identificador de adjunto no válido para exportar.');
-      if (a.kind === 'sketch') {
-        const doc = att.sketch ?? createEmptySketch();
-        const validated = validateSketchDocument(doc);
-        if (!validated) throw new Error('El boceto contiene datos inválidos.');
-        const jsonBytes = strToU8(JSON.stringify(validated, null, 2));
-        const svgBytes = strToU8(sketchToSvg(validated));
-        const jsonPath = `sketches/${a.id}.json`;
-        const svgPath = `sketches/${a.id}.svg`;
-        files[jsonPath] = jsonBytes;
-        files[svgPath] = svgBytes;
-        manifestAttachments.push({
-          id: a.id,
-          noteId: note.id,
-          kind: 'sketch',
-          name: a.name,
-          mime: a.mime,
-          size: jsonBytes.length,
-          sha256: sha256Hex(jsonBytes),
-          path: jsonPath,
-          svgPath,
-          svgSize: svgBytes.length,
-          svgSha256: sha256Hex(svgBytes),
-        });
-      } else {
-        if (!att.bytes) throw new Error('Falta el contenido de un adjunto.');
-        const ext = safeExtension(a.name, a.mime);
-        const path = `adjuntos/${a.id}.${ext}`;
-        files[path] = att.bytes;
-        manifestAttachments.push({
-          id: a.id,
-          noteId: note.id,
-          kind: a.kind,
-          name: a.name,
-          mime: a.mime,
-          size: att.bytes.length,
-          sha256: sha256Hex(att.bytes),
-          path,
-        });
-      }
-    }
   }
 
   for (const edge of includedEdges) {
@@ -310,7 +347,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     attachments: manifestAttachments.length,
     sketches: manifestAttachments.filter((a) => a.kind === 'sketch').length,
   };
-  const totalChars = input.notes.reduce((sum, item) => sum + item.note.body.length, 0);
+  const totalChars = input.notes.reduce((sum, item) => sum + (bodyById.get(item.note.id) ?? item.note.body).length, 0);
   const manifest: PackManifest = {
     schema: CONTEXT_PACK_SCHEMA,
     formatVersion: CONTEXT_PACK_VERSION,
@@ -333,7 +370,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     nodes: graphNodes,
     edges: relations,
   };
-  const markdown = buildMarkdown(manifest, input.notes, includedEdges, titles);
+  const markdown = buildMarkdown(manifest, input.notes, includedEdges, titles, bodyById);
   files['contexto.md'] = strToU8(markdown);
   files['grafo.json'] = strToU8(JSON.stringify(graph, null, 2));
   files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));

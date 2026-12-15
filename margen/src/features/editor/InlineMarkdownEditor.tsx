@@ -1,10 +1,16 @@
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { Pressable, TextInput, View, Text } from 'react-native';
 import type { Theme } from '@/design/theme';
+import { findMediaRanges } from '@/domain/mediaTokens';
 import { MarkdownPreview } from './MarkdownPreview';
 import { markdownRanges, rangeFromAnchors, replaceSourceRange, type SourceRange } from './sourceRanges';
 
-export interface InlineEditorHandle { focus(): void; finish(): void }
+export interface InlineEditorHandle {
+  focus(): void;
+  finish(): void;
+  /** Abre un párrafo nuevo al final del documento y enfoca la escritura. */
+  focusEnd(): void;
+}
 interface Props {
   value: string;
   theme: Theme;
@@ -14,81 +20,189 @@ interface Props {
   onSelection: (selection: SourceRange) => void;
   onFocus: () => void;
   onBlur: () => void;
+  /** Renderiza un bloque de medio nativo (imagen, boceto o archivo) en su posición del documento. */
+  renderMedia?: (attachmentId: string, widthScale: number) => React.ReactNode;
 }
 
-/** Visual Markdown by block. Only the active block exposes source syntax.
- * Native selection and IME remain in a TextInput; no lossy HTML conversion.
+interface FlowBlock {
+  key: string;
+  kind: 'text' | 'media';
+  start: number;
+  end: number;
+  markdown?: string;
+  attachmentId?: string;
+  widthScale?: number;
+}
+
+function buildFlow(value: string): FlowBlock[] {
+  const media = findMediaRanges(value);
+  const blocks: FlowBlock[] = [];
+  const pushText = (start: number, end: number) => {
+    if (end <= start) return;
+    const chunk = value.slice(start, end);
+    if (!chunk.trim()) return;
+    for (const r of markdownRanges(chunk)) {
+      if (r.end <= r.start) continue;
+      blocks.push({
+        key: `t${start + r.start}:${start + r.end}`,
+        kind: 'text',
+        start: start + r.start,
+        end: start + r.end,
+        markdown: chunk.slice(r.start, r.end),
+      });
+    }
+  };
+  let cursor = 0;
+  for (const m of media) {
+    pushText(cursor, m.start);
+    blocks.push({
+      key: `m${m.start}:${m.attachmentId}`,
+      kind: 'media',
+      start: m.start,
+      end: m.end,
+      attachmentId: m.attachmentId,
+      widthScale: m.widthScale,
+    });
+    cursor = m.end;
+  }
+  pushText(cursor, value.length);
+  return blocks;
+}
+
+/**
+ * Documento nativo en bloques: texto Markdown visual y medios integrados en el mismo flujo.
+ * Solo el bloque de texto activo expone su sintaxis Markdown; los medios se renderizan nativos.
  */
 export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(function InlineMarkdownEditor(
-  { value, theme, autoFocus, selection, onChange, onSelection, onFocus, onBlur }, ref,
+  { value, theme, autoFocus, selection, onChange, onSelection, onFocus, onBlur, renderMedia }, ref,
 ) {
-  const [anchors, setAnchors] = useState<{ prefix: string; suffix: string } | null>(() => autoFocus || !value.trim() ? { prefix: '', suffix: '' } : null);
+  const [anchors, setAnchors] = useState<{ prefix: string; suffix: string } | null>(() =>
+    autoFocus ? { prefix: '', suffix: '' } : null,
+  );
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const active = anchors ? rangeFromAnchors(value, anchors.prefix, anchors.suffix) ?? { start: 0, end: value.length } : null;
-  const selectionInside = !selection || !active || (selection.start >= active.start && selection.end <= active.end);
-  const range = active && !selectionInside ? { start: 0, end: value.length } : active;
+  const flow = buildFlow(value);
+  const active = anchors ? rangeFromAnchors(value, anchors.prefix, anchors.suffix) : null;
+  const range = active;
 
   function activate(r: SourceRange) {
     onSelection({ start: r.end, end: r.end });
     setAnchors({ prefix: value.slice(0, r.start), suffix: value.slice(r.end) });
   }
-  function focus() {
-    if (range) input.current?.focus();
-    else activate({ start: 0, end: value.length });
+
+  function focusEnd() {
+    if (!value.length) {
+      onSelection({ start: 0, end: 0 });
+      setAnchors({ prefix: '', suffix: '' });
+      return;
+    }
+    const sep = value.endsWith('\n\n') ? '' : value.endsWith('\n') ? '\n' : '\n\n';
+    const base = value + sep;
+    onChange(base);
+    onSelection({ start: base.length, end: base.length });
+    setAnchors({ prefix: base, suffix: '' });
   }
+
+  function focus() {
+    if (range) {
+      input.current?.focus();
+      return;
+    }
+    const firstText = flow.find((b) => b.kind === 'text');
+    if (firstText) activate({ start: firstText.start, end: firstText.end });
+    else focusEnd();
+  }
+
   function finish() {
     input.current?.blur();
     setAnchors(null);
     onBlur();
   }
-  useImperativeHandle(ref, () => ({ focus, finish }));
 
-  function renderBlocks(source: string, offset: number) {
-    if (!source.trim()) return null;
-    return markdownRanges(source).map(r => {
-      const start = r.start + offset, end = r.end + offset;
-      const markdown = source.slice(r.start, r.end);
+  useImperativeHandle(ref, () => ({ focus, finish, focusEnd }));
+
+  function renderFlow(blocks: FlowBlock[]) {
+    return blocks.map((block) => {
+      if (block.kind === 'media') {
+        return (
+          <React.Fragment key={block.key}>
+            {renderMedia && block.attachmentId ? renderMedia(block.attachmentId, block.widthScale ?? 1) : null}
+          </React.Fragment>
+        );
+      }
       return (
-        <Pressable key={start + ':' + end} accessibilityRole="button" accessibilityLabel={markdown}
-          accessibilityHint="Toca para editar este bloque" onPress={() => activate({ start, end })}
-          style={({ pressed }) => ({ backgroundColor: pressed ? theme.colors.subtle : 'transparent', minHeight: 44 })}>
+        <Pressable
+          key={block.key}
+          accessibilityRole="button"
+          accessibilityLabel={block.markdown}
+          accessibilityHint="Toca para editar este bloque"
+          onPress={() => activate({ start: block.start, end: block.end })}
+          style={({ pressed }) => ({ backgroundColor: pressed ? theme.colors.subtle : 'transparent', minHeight: 44 })}
+        >
           <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
-            <MarkdownPreview markdown={markdown} theme={theme} interactive={false} />
+            <MarkdownPreview markdown={block.markdown ?? ''} theme={theme} interactive={false} />
           </View>
         </Pressable>
       );
     });
   }
 
+  const before = range ? flow.filter((b) => b.end <= range.start) : [];
+  const after = range ? flow.filter((b) => b.start >= range.end) : [];
+
   return (
     <View style={{ flexGrow: 1 }}>
       {range ? (
         <>
-          {renderBlocks(value.slice(0, range.start), 0)}
-          <TextInput key={range.start} ref={input} multiline value={value.slice(range.start, range.end)}
-            onChangeText={text => {
+          {renderFlow(before)}
+          <TextInput
+            key={`edit-${range.start}`}
+            ref={input}
+            multiline
+            autoFocus
+            value={value.slice(range.start, range.end)}
+            onChangeText={(text) => {
               setAnchors({ prefix: value.slice(0, range.start), suffix: value.slice(range.end) });
               onChange(replaceSourceRange(value, range, text));
             }}
-            selection={selection ? {
-              start: Math.max(0, Math.min(range.end - range.start, selection.start - range.start)),
-              end: Math.max(0, Math.min(range.end - range.start, selection.end - range.start)),
-            } : undefined}
-            onSelectionChange={e => onSelection({ start: range.start + e.nativeEvent.selection.start, end: range.start + e.nativeEvent.selection.end })}
-            onFocus={onFocus} onBlur={onBlur} autoFocus scrollEnabled={false} textAlignVertical="top"
-            placeholder="Escribe…" placeholderTextColor={theme.colors.muted}
-            accessibilityLabel="Bloque de nota editable" accessibilityHint="Markdown del bloque activo"
+            selection={
+              selection
+                ? {
+                    start: Math.max(0, Math.min(range.end - range.start, selection.start - range.start)),
+                    end: Math.max(0, Math.min(range.end - range.start, selection.end - range.start)),
+                  }
+                : undefined
+            }
+            onSelectionChange={(e) =>
+              onSelection({ start: range.start + e.nativeEvent.selection.start, end: range.start + e.nativeEvent.selection.end })
+            }
+            onFocus={onFocus}
+            onBlur={onBlur}
+            scrollEnabled={false}
+            textAlignVertical="top"
+            placeholder="Escribe…"
+            placeholderTextColor={theme.colors.muted}
+            accessibilityLabel="Bloque de nota editable"
+            accessibilityHint="Markdown del bloque activo"
             testID="editor-input"
-            style={[theme.typography.noteBody, { color: theme.colors.text, padding: 0, minHeight: value.trim() ? 48 : 240 }]} />
-          {renderBlocks(value.slice(range.end), range.end)}
+            style={[
+              theme.typography.noteBody,
+              { color: theme.colors.text, padding: 0, minHeight: range.start === 0 && range.end === 0 ? 160 : 48 },
+            ]}
+          />
+          {renderFlow(after)}
         </>
       ) : (
         <>
-          {renderBlocks(value, 0)}
-          <Pressable accessibilityRole="button" accessibilityLabel="Continuar escribiendo"
-            onPress={() => activate({ start: 0, end: value.length })}
-            style={{ minHeight: 48, flexGrow: 1, paddingVertical: 8 }}>
-            {!value.trim() ? <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Escribe…</Text> : null}
+          {renderFlow(flow)}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Continuar escribiendo"
+            onPress={focusEnd}
+            style={{ minHeight: 48, flexGrow: 1, paddingVertical: 8 }}
+          >
+            {!value.trim() ? (
+              <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Escribe…</Text>
+            ) : null}
           </Pressable>
         </>
       )}

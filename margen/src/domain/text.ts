@@ -1,4 +1,5 @@
 // Utilidades de texto para títulos, resúmenes y estimaciones. Funciones puras.
+import { isMediaTokenLine } from './mediaTokens';
 
 export function normalizeText(input: string): string {
   return input
@@ -29,6 +30,7 @@ export function stripMarkdownInline(input: string): string {
 }
 
 function cleanLine(line: string): string {
+  if (isMediaTokenLine(line)) return '';
   return stripMarkdownInline(line.replace(HEADING_RE, '').replace(QUOTE_RE, '').replace(LIST_RE, ''))
     .replace(/\s+/g, ' ')
     .trim();

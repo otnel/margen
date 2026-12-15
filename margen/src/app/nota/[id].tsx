@@ -29,7 +29,6 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import { applyMarkdownFormat, type MarkdownFormatAction } from '@/domain/markdown';
-import { formatBytes, truncate } from '@/domain/text';
 import type { Attachment, Edge, Note, NoteWithPlacement, SketchDocument } from '@/domain/types';
 import {
   deleteNote,
@@ -48,10 +47,16 @@ import {
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
 import { InlineMarkdownEditor, type InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
+import { NativeMediaBlock } from '@/features/editor/NativeMediaBlock';
 import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
-import { SketchPreview } from '@/features/sketch/SketchPreview';
+import {
+  appendMissingAttachmentTokens,
+  insertMediaTokenAt,
+  removeAttachmentToken,
+  updateMediaTokenWidth,
+} from '@/domain/mediaTokens';
 
-type SheetName = 'menu' | 'attach' | 'connect' | null;
+type SheetName = 'menu' | 'connect' | null;
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 interface TextSelection { start: number; end: number }
 interface HistoryEntry { text: string; sel: TextSelection }
@@ -94,6 +99,7 @@ export default function NoteEditorScreen() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [sketchDocs, setSketchDocs] = useState<Record<string, SketchDocument>>({});
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetName>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
@@ -356,10 +362,17 @@ export default function NoteEditorScreen() {
         }
       }
       if (!unmountedRef.current) setSketchDocs(docs);
+      const current = bodyRef.current;
+      const withTokens = appendMissingAttachmentTokens(current, list);
+      if (withTokens !== current) {
+        bodyRef.current = withTokens;
+        setBody(withTokens);
+        scheduleSave(withTokens);
+      }
     } catch {
       // se reintenta en el siguiente foco
     }
-  }, [noteId]);
+  }, [noteId, scheduleSave]);
 
   useFocusEffect(
     useCallback(() => {
@@ -398,6 +411,10 @@ export default function NoteEditorScreen() {
   const handleAttachImage = useCallback(async () => {
     setSheet(null);
     setActionError(null);
+    const at = inputFocused ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length;
+    if (!sourceMode) blockEditorRef.current?.finish();
+    Keyboard.dismiss();
+    setSelectedMediaId(null);
     try {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 });
       if (result.canceled || !result.assets?.length) return;
@@ -411,20 +428,29 @@ export default function NoteEditorScreen() {
       const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '') || 'jpg';
       const name = asset.fileName || `imagen-${Date.now()}.${ext}`;
       const created = await addPickedAttachment(wid, noteId, { uri: asset.uri, name, mime, size: asset.fileSize ?? null }, 'image');
+      const inserted = insertMediaTokenAt(bodyRef.current, Math.min(at, bodyRef.current.length), created.id);
+      bodyRef.current = inserted.text;
+      setBody(inserted.text);
+      scheduleSave(inserted.text);
+      setSelectedMediaId(created.id);
       await refreshAttachments();
-      showToast(`"${truncate(created.name, 28)}" añadido.`);
+      showToast('Imagen insertada en el documento.');
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'No se pudo añadir la imagen.';
+      const message = e instanceof Error ? e.message : 'No se pudo insertar la imagen.';
       setActionError(message);
       showToast(message);
     } finally {
       setBusyLabel(null);
     }
-  }, [noteId, prepareForAttachment, refreshAttachments, showToast]);
+  }, [inputFocused, sourceMode, noteId, prepareForAttachment, refreshAttachments, scheduleSave, showToast]);
 
   const handleAttachFile = useCallback(async () => {
     setSheet(null);
     setActionError(null);
+    const at = inputFocused ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length;
+    if (!sourceMode) blockEditorRef.current?.finish();
+    Keyboard.dismiss();
+    setSelectedMediaId(null);
     try {
       const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
       if (result.canceled || !result.assets?.length) return;
@@ -437,16 +463,21 @@ export default function NoteEditorScreen() {
       const mime = asset.mimeType || 'application/octet-stream';
       const kind: 'image' | 'file' = mime.startsWith('image/') ? 'image' : 'file';
       const created = await addPickedAttachment(wid, noteId, { uri: asset.uri, name: asset.name || 'Archivo', mime, size: asset.size ?? null }, kind);
+      const inserted = insertMediaTokenAt(bodyRef.current, Math.min(at, bodyRef.current.length), created.id);
+      bodyRef.current = inserted.text;
+      setBody(inserted.text);
+      scheduleSave(inserted.text);
+      setSelectedMediaId(created.id);
       await refreshAttachments();
-      showToast(`"${truncate(created.name, 28)}" añadido.`);
+      showToast(kind === 'image' ? 'Imagen insertada en el documento.' : 'Archivo insertado en el documento.');
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'No se pudo añadir el archivo.';
+      const message = e instanceof Error ? e.message : 'No se pudo insertar el archivo.';
       setActionError(message);
       showToast(message);
     } finally {
       setBusyLabel(null);
     }
-  }, [noteId, prepareForAttachment, refreshAttachments, showToast]);
+  }, [inputFocused, sourceMode, noteId, prepareForAttachment, refreshAttachments, scheduleSave, showToast]);
 
   const shareAttachment = useCallback(async (att: Attachment) => {
     try {
@@ -462,8 +493,9 @@ export default function NoteEditorScreen() {
   }, [showToast]);
 
   const confirmRemoveAttachment = useCallback((att: Attachment) => {
+    const kindLabel = att.kind === 'sketch' ? 'boceto' : att.kind === 'image' ? 'imagen' : 'archivo';
     const extra = att.kind === 'sketch' ? ' El boceto y su geometría también se eliminarán.' : '';
-    Alert.alert('Quitar adjunto', `¿Quitar "${truncate(att.name, 50)}" de esta nota?${extra}`, [
+    Alert.alert(`Quitar ${kindLabel}`, `¿Quitar este ${kindLabel} del documento?${extra}`, [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Quitar',
@@ -472,19 +504,29 @@ export default function NoteEditorScreen() {
           const wid = workspaceIdRef.current;
           if (!wid) return;
           try {
+            const nextBody = removeAttachmentToken(bodyRef.current, att.id);
+            if (nextBody !== bodyRef.current) {
+              bodyRef.current = nextBody;
+              setBody(nextBody);
+              scheduleSave(nextBody);
+            }
             await removeAttachment(att.id, wid);
+            setSelectedMediaId((cur) => (cur === att.id ? null : cur));
+            setPreviewAttachment((cur) => (cur?.id === att.id ? null : cur));
             await refreshAttachments();
-            showToast('Adjunto quitado.');
+            showToast('Medio quitado del documento.');
           } catch (e) {
             Alert.alert('No se pudo quitar', e instanceof Error ? e.message : 'Intenta de nuevo.');
           }
         },
       },
     ]);
-  }, [refreshAttachments, showToast]);
+  }, [refreshAttachments, scheduleSave, showToast]);
 
   const openAttachment = useCallback((att: Attachment) => {
     if (att.kind === 'sketch') {
+      blockEditorRef.current?.finish();
+      setSelectedMediaId(null);
       router.push({ pathname: '/boceto/[id]', params: { id: att.id } });
       return;
     }
@@ -494,6 +536,56 @@ export default function NoteEditorScreen() {
     }
     void shareAttachment(att);
   }, [router, shareAttachment]);
+
+  const handleMediaSelect = useCallback((id: string) => {
+    blockEditorRef.current?.finish();
+    setSelectedMediaId(id);
+  }, []);
+
+  const changeMediaWidth = useCallback((attachmentId: string, scale: number) => {
+    const next = updateMediaTokenWidth(bodyRef.current, attachmentId, scale);
+    if (next === bodyRef.current) return;
+    bodyRef.current = next;
+    setBody(next);
+    scheduleSave(next);
+  }, [scheduleSave]);
+
+  const renderMedia = useCallback((attachmentId: string, widthScale: number) => {
+    const att = attachments.find((a) => a.id === attachmentId);
+    if (!att) return null;
+    return (
+      <NativeMediaBlock
+        key={att.id}
+        attachment={att}
+        sketchDoc={att.kind === 'sketch' ? sketchDocs[att.id] : undefined}
+        widthScale={widthScale}
+        mediaWidth={mediaWidth}
+        theme={theme}
+        selected={selectedMediaId === att.id}
+        onSelect={() => handleMediaSelect(att.id)}
+        onOpen={() => openAttachment(att)}
+        onWidthChange={(scale) => changeMediaWidth(att.id, scale)}
+        onRemove={() => confirmRemoveAttachment(att)}
+      />
+    );
+  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth, confirmRemoveAttachment]);
+
+  const renderMediaReadOnly = useCallback((attachmentId: string, widthScale: number) => {
+    const att = attachments.find((a) => a.id === attachmentId);
+    if (!att) return null;
+    return (
+      <NativeMediaBlock
+        key={`ro-${att.id}`}
+        attachment={att}
+        sketchDoc={att.kind === 'sketch' ? sketchDocs[att.id] : undefined}
+        widthScale={widthScale}
+        mediaWidth={mediaWidth}
+        theme={theme}
+        selected={false}
+        readOnly
+      />
+    );
+  }, [attachments, sketchDocs, mediaWidth, theme]);
 
   // -------------------------------------------------------------------------
   // Dibujar, conectar y salir
@@ -554,6 +646,11 @@ export default function NoteEditorScreen() {
     return () => { shown.remove(); hidden.remove(); };
   }, []);
 
+  const leaveScreen = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  }, [router]);
+
   const handleBack = useCallback(async () => {
     if (leavingRef.current) return;
     leavingRef.current = true;
@@ -570,7 +667,7 @@ export default function NoteEditorScreen() {
       if (!savedExistsRef.current && !current.trim() && attachmentsCountRef.current === 0) {
         desiredDirtyRef.current = false;
         deletedRef.current = true; // Prevent unmount cleanup from recreating this draft.
-        router.back();
+        leaveScreen();
         return;
       }
       const ok = await flushSave();
@@ -578,13 +675,13 @@ export default function NoteEditorScreen() {
         leavingRef.current = false;
         return;
       }
-      router.back();
+      leaveScreen();
     } catch (e) {
       leavingRef.current = false;
       setSaveError(e instanceof Error ? e.message : 'No se pudo guardar la nota.');
       setSaveState('error');
     }
-  }, [flushSave, noteId, router]);
+  }, [flushSave, noteId, leaveScreen]);
 
   useFocusEffect(useCallback(() => {
     if (!loaded) return;
@@ -617,7 +714,7 @@ export default function NoteEditorScreen() {
               deleteRelativeFiles(res.localUris);
             }
             setSheet(null);
-            router.back();
+            leaveScreen();
           } catch (e) {
             deletedRef.current = false;
             Alert.alert('No se pudo eliminar', e instanceof Error ? e.message : 'Intenta de nuevo.');
@@ -625,7 +722,7 @@ export default function NoteEditorScreen() {
         },
       },
     ]);
-  }, [noteId, router]);
+  }, [noteId, leaveScreen]);
 
   const handleSelection = (selection: TextSelection) => {
     selRef.current = selection;
@@ -656,7 +753,7 @@ export default function NoteEditorScreen() {
           <>
             <Text style={[theme.typography.noteHeading, { color: c.text, fontSize: 20, textAlign: 'center', marginBottom: 8 }]}>No se pudo abrir la nota</Text>
             <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: 16 }]}>{loadError}</Text>
-            <Button label="Volver al lienzo" variant="primary" onPress={() => router.back()} />
+            <Button label="Volver al lienzo" variant="primary" onPress={() => leaveScreen()} />
           </>
         ) : (
           <ActivityIndicator color={c.muted} />
@@ -705,23 +802,25 @@ export default function NoteEditorScreen() {
           contentContainerStyle={[styles.editorInner, { paddingBottom: Math.max(insets.bottom, 24) + 24 }]}
           keyboardShouldPersistTaps="handled"
         >
-          {previewMode ? <MarkdownPreview markdown={body} theme={theme} /> : !sourceMode ? (
+          {previewMode ? <MarkdownPreview markdown={body} theme={theme} renderMedia={renderMediaReadOnly} /> : !sourceMode ? (
             <InlineMarkdownEditor ref={blockEditorRef} value={body} theme={theme} autoFocus={isNewDraft && !body}
               selection={forcedSelection ?? undefined} onChange={handleChangeText} onSelection={handleSelection}
-              onFocus={() => setInputFocused(true)} onBlur={() => { setInputFocused(false); setFormatOpen(false); }} />
+              renderMedia={renderMedia}
+              onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
+              onBlur={() => { setInputFocused(false); setFormatOpen(false); }} />
           ) : (
             <TextInput
               ref={inputRef}
               multiline
               value={body}
               onChangeText={handleChangeText}
-              onFocus={() => setInputFocused(true)}
+              onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
               onBlur={() => { setInputFocused(false); setFormatOpen(false); }}
               onSelectionChange={(e) => handleSelection(e.nativeEvent.selection)}
               selection={forcedSelection ?? undefined}
               placeholder="Escribe…"
               placeholderTextColor={c.muted}
-              style={[theme.typography.noteBody, styles.noteInput, { color: c.text, flexGrow: attachments.length === 0 ? 1 : 0 }]}
+              style={[theme.typography.noteBody, styles.noteInput, { color: c.text, flexGrow: 1 }]}
               autoFocus={isNewDraft && !body}
               scrollEnabled={false}
               textAlignVertical="top"
@@ -731,65 +830,6 @@ export default function NoteEditorScreen() {
             />
           )}
 
-            {attachments.length > 0 ? (
-              <View style={styles.attachments}>
-                <Text style={[theme.typography.metadata, { color: c.muted, marginBottom: 4 }]}>
-                  Adjuntos · {attachments.length}
-                </Text>
-                {attachments.map((att) => {
-                  const isSketch = att.kind === 'sketch';
-                  const isImage = att.kind === 'image';
-                  const doc = sketchDocs[att.id];
-                  const kindLabel = isSketch ? 'Boceto · toca para editar' : isImage ? 'Imagen' : 'Archivo';
-                  const inlineMedia = isImage || (isSketch && !!doc);
-                  const previewHeight = doc && isSketch
-                    ? Math.max(72, Math.min(320, mediaWidth * doc.height / Math.max(1, doc.width)))
-                    : Math.min(280, mediaWidth * 0.75);
-                  return (
-                    <View key={att.id} style={[styles.attachmentBlock, { borderBottomColor: c.divider }]}>
-                      {inlineMedia ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`${isSketch ? 'Editar boceto' : 'Abrir imagen'}: ${att.altText || att.name}`}
-                          onPress={() => openAttachment(att)}
-                          style={[styles.inlineMedia, { backgroundColor: isSketch ? '#FFFFFF' : c.subtle }]}
-                        >
-                          {isSketch && doc ? (
-                            <SketchPreview doc={doc} width={mediaWidth} height={previewHeight} />
-                          ) : (
-                            <Image source={{ uri: relativeToUri(att.localUri) }} style={{ width: '100%', height: previewHeight }} contentFit="contain" accessible={false} />
-                          )}
-                        </Pressable>
-                      ) : null}
-                      <View style={styles.attRow}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Abrir ${att.name}${isSketch ? '. Editar boceto' : ''}`}
-                        onPress={() => openAttachment(att)}
-                        style={({ pressed }) => [styles.attMain, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
-                      >
-                        {!inlineMedia ? (
-                          <View style={[styles.thumbBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
-                            <Icon name={isSketch ? 'sketch' : 'file'} size={22} color={c.text} />
-                          </View>
-                        ) : null}
-                        <View style={{ flex: 1 }}>
-                          <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{att.name}</Text>
-                          <Text style={[theme.typography.caption, { color: c.muted, marginTop: 2 }]} numberOfLines={1}>
-                            {kindLabel}{isSketch ? '' : ` · ${formatBytes(att.size)}`}
-                          </Text>
-                        </View>
-                      </Pressable>
-                      {!isSketch ? (
-                        <IconButton icon="share" label={`Compartir ${att.name}`} onPress={() => void shareAttachment(att)} size={44} iconSize={19} />
-                      ) : null}
-                      {!previewMode ? <IconButton icon="trash" label={`Quitar ${att.name}`} color={c.danger} onPress={() => confirmRemoveAttachment(att)} size={44} iconSize={19} /> : null}
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            ) : null}
         </ScrollView>
 
         {!previewMode && toolsVisible && !sheet ? (
@@ -817,7 +857,8 @@ export default function NoteEditorScreen() {
               style={{ flexGrow: 0 }}
             >
               <ToolButton label="Aa" active={formatOpen} onPress={() => setFormatOpen((v) => !v)} theme={theme} testID="format-toggle" a11yLabel="Formato de texto" />
-              <ToolButton label="Adjuntar" icon="paperclip" onPress={() => setSheet('attach')} theme={theme} testID="attach-button" />
+              <ToolButton label="Imagen" icon="image" onPress={() => void handleAttachImage()} theme={theme} testID="image-button" />
+              <ToolButton label="Archivo" icon="file" onPress={() => void handleAttachFile()} theme={theme} testID="file-button" />
               <ToolButton label="Dibujar" icon="sketch" onPress={() => void openNewSketch()} theme={theme} testID="draw-button" />
               <ToolButton label="Conectar" icon="link" onPress={() => void openConnect()} theme={theme} testID="connect-button" />
               {!sourceMode ? <ToolButton label="Listo" icon="check" onPress={() => blockEditorRef.current?.finish()} theme={theme} /> : null}
@@ -840,7 +881,8 @@ export default function NoteEditorScreen() {
               <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={() => { setSheet(null); if (!sourceMode) blockEditorRef.current?.focus(); setFormatOpen(true); }} />
               <RowAction icon="edit" label={sourceMode ? "Edición por bloques" : "Editar Markdown completo"} description="Conserva el texto original y su sintaxis" onPress={() => { Keyboard.dismiss(); setInputFocused(false); setFormatOpen(false); setSourceMode(v => !v); setSheet(null); }} />
               {!sourceMode ? <RowAction icon="check" label="Finalizar edición de bloque" onPress={() => { blockEditorRef.current?.finish(); setSheet(null); }} /> : null}
-              <RowAction icon="paperclip" label="Adjuntar" onPress={() => setSheet('attach')} />
+              <RowAction icon="image" label="Insertar imagen" onPress={() => { setSheet(null); void handleAttachImage(); }} />
+              <RowAction icon="file" label="Insertar archivo" onPress={() => { setSheet(null); void handleAttachFile(); }} />
               <RowAction icon="sketch" label="Dibujar" onPress={() => void openNewSketch()} />
               <RowAction icon="link" label="Conectar" onPress={() => void openConnect()} />
             </>
@@ -848,17 +890,6 @@ export default function NoteEditorScreen() {
           <RowAction icon="undo" label="Deshacer" description="Revierte el último cambio de texto" disabled={!canUndo} onPress={() => { performUndo(); setSheet(null); }} />
           <RowAction icon="redo" label="Rehacer" description="Reaplica el último cambio deshecho" disabled={!canRedo} onPress={() => { performRedo(); setSheet(null); }} />
           <RowAction icon="trash" label="Eliminar nota" description="Quita también sus conexiones y adjuntos" destructive onPress={handleDeleteFromEditor} />
-        </View>
-      </Sheet>
-
-      {/* Elegir tipo de adjunto */}
-      <Sheet visible={sheet === 'attach'} title="Adjuntar" onClose={() => setSheet(null)}>
-        <View>
-          <RowAction icon="image" label="Imagen" description="Elegir una imagen de la galería" onPress={() => void handleAttachImage()} />
-          <RowAction icon="file" label="Archivo" description="Elegir un documento del dispositivo (máx. 25 MB)" onPress={() => void handleAttachFile()} />
-          <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 12 }]}>
-            Los adjuntos se guardan en este dispositivo. Si no hay espacio suficiente, tu texto permanece intacto.
-          </Text>
         </View>
       </Sheet>
 
