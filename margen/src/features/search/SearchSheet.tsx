@@ -18,8 +18,10 @@ interface SearchSheetProps {
 interface Results {
   items:NoteWithPlacement[]; offset:number; hasMore:boolean;
   loading:boolean; searched:boolean; error:string|null;
+  /** Consulta a la que pertenecen los elementos visibles (para no mezclar extractos). */
+  itemsQuery:string;
 }
-const emptyResults=():Results=>({items:[],offset:0,hasMore:false,loading:false,searched:false,error:null});
+const emptyResults=():Results=>({items:[],offset:0,hasMore:false,loading:false,searched:false,error:null,itemsQuery:''});
 
 export function SearchSheet(props:SearchSheetProps) {
   if (!props.visible) return null;
@@ -45,11 +47,21 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
         items:appendUniqueResults(append?prev.items:[],page.items),
         offset:offset+page.items.length,hasMore:page.hasMore&&page.items.length>0,
         searched:true,loading:false,error:null,
+        itemsQuery:append?prev.itemsQuery:text,
       }));
     } catch(error) {
       if(!searchRequestIsCurrent(request,requestRef.current))return;
       failedPageRef.current={text,offset,append};
-      setResults(prev=>({...prev,loading:false,error:error instanceof Error?error.message:'No se pudo buscar.'}));
+      const message=error instanceof Error?error.message:'No se pudo buscar.';
+      setResults(prev=>{
+        // Un error al paginar conserva lo ya cargado; un error de consulta nueva no muestra resultados viejos.
+        const keep=append||prev.itemsQuery===text;
+        return {
+          items:keep?prev.items:[],offset:keep?prev.offset:0,hasMore:keep?prev.hasMore:false,
+          searched:keep?prev.searched:false,loading:false,error:message,
+          itemsQuery:keep?prev.itemsQuery:'',
+        };
+      });
     } finally {
       if(searchRequestIsCurrent(request,requestRef.current))loadingRef.current=false;
     }
@@ -63,9 +75,14 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
     failedPageRef.current=null;
     setQuery(text);
     const trimmed=text.trim();
-    loadingRef.current=!!trimmed;
-    setResults({...emptyResults(),loading:!!trimmed});
-    if(!trimmed)return;
+    if(!trimmed){
+      loadingRef.current=false;
+      setResults(emptyResults());
+      return;
+    }
+    loadingRef.current=true;
+    // Mantener los resultados visibles mientras llega la consulta nueva evita parpadeos y saltos de altura.
+    setResults(prev=>({...prev,loading:true,error:null}));
     if(immediate)void runSearch(trimmed,0,false,request);
     else timerRef.current=setTimeout(()=>{
       timerRef.current=null;
@@ -84,16 +101,22 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
   };
 
   const loadMore=()=>{
-    if(loadingRef.current||results.error||!results.hasMore||!query.trim())return;
+    const trimmed=query.trim();
+    if(loadingRef.current||results.error||!results.hasMore||!trimmed||results.itemsQuery!==trimmed)return;
     loadingRef.current=true;
     const request=++requestRef.current;
     setResults(prev=>({...prev,loading:true,error:null}));
-    void runSearch(query.trim(),results.offset,true,request);
+    void runSearch(trimmed,results.offset,true,request);
   };
+
+  const trimmedQuery=query.trim();
+  const stale=results.loading&&results.itemsQuery!==trimmedQuery;
 
   return <Sheet visible title="Buscar notas" onClose={onClose} testID="search-sheet">
     <View style={[styles.field,{backgroundColor:c.subtle,borderColor:c.controlBorder}]}>
-      <Icon name="search" size={20} color={c.muted}/>
+      <View style={styles.leadingIcon}>
+        {results.loading?<ActivityIndicator size="small" color={c.muted}/>:<Icon name="search" size={20} color={c.muted}/>}
+      </View>
       <TextInput value={query} onChangeText={text=>changeQuery(text)} autoFocus
         placeholder="Buscar en este espacio" placeholderTextColor={c.muted}
         autoCorrect={false} autoCapitalize="none" returnKeyType="search"
@@ -101,7 +124,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
         testID="search-query" style={[theme.typography.noteBody,styles.input,{color:c.text}]}/>
       {query.length>0?<IconButton icon="close" label="Borrar búsqueda" iconSize={18} onPress={()=>changeQuery('')}/>:null}
     </View>
-    {!query.trim()?<Text style={[theme.typography.metadata,{color:c.muted}]}>Busca palabras de tus notas. Puedes abrir un resultado o localizarlo sin salir del lienzo.</Text>:null}
+    {!trimmedQuery?<Text style={[theme.typography.metadata,{color:c.muted}]}>Busca palabras de tus notas. Puedes abrir un resultado o localizarlo sin salir del lienzo.</Text>:null}
     {results.error?<View accessibilityLiveRegion="polite" style={styles.message}>
       <Text style={[theme.typography.metadata,{color:c.danger}]}>{results.error}</Text>
       <Button label="Reintentar" variant="ghost" onPress={retrySearch}/>
@@ -109,30 +132,31 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
     {results.loading&&!results.items.length?<View style={styles.message} accessibilityLiveRegion="polite">
       <ActivityIndicator color={c.muted}/><Text style={[theme.typography.metadata,{color:c.muted}]}>Buscando…</Text>
     </View>:null}
-    {!results.loading&&!results.error&&results.searched&&!results.items.length?<View style={styles.message} accessibilityLiveRegion="polite">
+    {!results.loading&&!results.error&&results.searched&&!results.items.length&&results.itemsQuery===trimmedQuery?<View style={styles.message} accessibilityLiveRegion="polite">
       <Text style={[theme.typography.label,{color:c.text}]}>No se encontraron notas</Text>
       <Text style={[theme.typography.metadata,{color:c.muted}]}>Prueba con otra palabra o una consulta más corta.</Text>
     </View>:null}
     {results.items.length>0?<View>
-      <Text accessibilityLiveRegion="polite" style={[theme.typography.caption,{color:c.muted,marginBottom:4}]}>{results.items.length} {results.hasMore?'resultados cargados':results.items.length===1?'resultado':'resultados'}</Text>
+      <Text accessibilityLiveRegion="polite" style={[theme.typography.caption,{color:c.muted,marginBottom:4}]}>{stale?'Buscando…':`${results.items.length} ${results.hasMore?'resultados cargados':results.items.length===1?'resultado':'resultados'}`}</Text>
       {results.items.map(note=>{
         const summary=deriveSummary(note.body);
-        const excerpt=searchExcerpt(note.body,query);
-        return <View key={note.id} style={[styles.result,{borderBottomColor:c.divider}]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Abrir ${summary.title}. ${excerpt}`} onPress={()=>onPick(note)}
+        const excerpt=searchExcerpt(note.body,results.itemsQuery);
+        return <View key={note.id} style={[styles.result,{borderBottomColor:c.divider,opacity:stale?0.55:1}]}>
+          <Pressable accessibilityRole="button" accessibilityState={{disabled:stale}} accessibilityLabel={`Abrir ${summary.title}. ${excerpt}`} disabled={stale} onPress={()=>onPick(note)}
             style={({pressed})=>[styles.resultMain,{backgroundColor:pressed?c.subtle:'transparent'}]}>
             <Text numberOfLines={2} style={[theme.typography.noteBody,{fontWeight:'600',color:c.text}]}>{summary.title}</Text>
             {excerpt&&excerpt!==summary.title?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted,lineHeight:20}]}>{excerpt}</Text>:null}
           </Pressable>
-          <Button label="Localizar" variant="ghost" onPress={()=>onLocate(note)}/>
+          <Button label="Localizar" variant="ghost" disabled={stale} onPress={()=>onLocate(note)}/>
         </View>;
       })}
     </View>:null}
-    {results.hasMore&&!results.error?<Button label={results.loading?'Cargando…':'Cargar más resultados'} variant="secondary" disabled={results.loading} loading={results.loading} onPress={loadMore}/>:null}
+    {results.hasMore&&!results.error?<Button label={stale?'Buscando…':results.loading?'Cargando…':'Cargar más resultados'} variant="secondary" disabled={results.loading||stale} loading={results.loading&&!stale} onPress={loadMore}/>:null}
   </Sheet>;
 }
 const styles=StyleSheet.create({
   field:{flexDirection:'row',alignItems:'center',borderWidth:1,borderRadius:8,paddingLeft:12,paddingRight:4,minHeight:48,gap:8},
+  leadingIcon:{width:20,height:20,alignItems:'center',justifyContent:'center'},
   input:{flex:1,minWidth:0,minHeight:48,paddingVertical:10,paddingHorizontal:0},
   message:{alignItems:'center',gap:8,paddingVertical:20},
   result:{flexDirection:'row',alignItems:'center',borderBottomWidth:StyleSheet.hairlineWidth,gap:8},
