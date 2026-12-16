@@ -84,7 +84,7 @@ Antes de adoptar:
 
 Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispositivo físico (sustituyen al corte anterior de la misma fecha):
 
-- `npm test` (`bun test tests/unit`): **789 pruebas en 58 archivos, 0 fallos** (9 154 aserciones).
+- `npm test` (`bun test tests/unit`): **813 pruebas en 60 archivos, 0 fallos** (9 388 aserciones).
 - `npm run typecheck` (`tsc --noEmit`): **0 errores** (salida vacía, código 0).
 - `npm run lint` (`expo lint`): **0 errores, 0 advertencias** (salida vacía, código 0).
 - `npx expo-doctor`: **20/20** comprobaciones sin avisos.

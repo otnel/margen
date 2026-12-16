@@ -188,7 +188,7 @@ Estado: 2026-12-16 (final). Inventario completo: **155 archivos en `src/`** y **
 ### Soporte
 - `tests/helpers/db.ts` — `openTestDatabase` con `bun:sqlite` en memoria, `DEFAULT_TIMESTAMP`, fixtures `addWorkspace`, `addNote`, `addAttachment`, `addSketch`, `addTag`, `countRows`, `schemaNames`.
 - `tests/benchmarks/spatial.ts` — Benchmark manual de índice espacial, resumen y rutas (no es test unitario; cifras en `docs/BENCHMARKS.md`).
-### `tests/unit/` (58 archivos, 789 pruebas)
+### `tests/unit/` (60 archivos, 813 pruebas)
 - `tests/unit/arrange.test.ts` — `arrangeInGrid` (filas/columnas, huecos, orden, sin solapes) y `gridColumnsForViewport`.
 - `tests/unit/canvas-layout.test.ts` — Cámara, rectángulos de nodo, altura medida, colocación libre, flechas/enrutado y composición.
 - `tests/unit/canvas-performance.test.ts` — Presupuestos de rutas, `RouteCache`, renderizado progresivo y agrupación densa.

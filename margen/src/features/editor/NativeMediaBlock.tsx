@@ -7,6 +7,7 @@ import { controlPressedOpacity, radius, spacing, touchTarget, touchTargetAndroid
 import type { Attachment, SketchDocument } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
 import { clampWidthScale } from '@/domain/mediaTokens';
+import { paddedSketchBounds } from '@/domain/sketch';
 import { resizeMediaScale } from './mediaInteraction';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
@@ -154,11 +155,15 @@ export function NativeMediaBlock({
   }
 
   if (attachment.kind === 'sketch') {
-    // El boceto se funde con el papel: sin fondo ni marco, a ancho de columna y con
-    // una altura mínima cómoda. `preserveAspectRatio` mantiene la proporción original.
+    // El boceto se funde con el papel: sin fondo ni marco. Encuadramos el
+    // contenido real (con margen) para que el trazo ocupe el ancho de la columna
+    // en lugar de perderse dentro de la hoja de 1000 x 1000.
     const minSketchHeight = 180;
-    const height = sketchDoc
-      ? Math.max(minSketchHeight, Math.round(width * (sketchDoc.height / Math.max(1, sketchDoc.width))))
+    const sketchBounds = sketchDoc ? paddedSketchBounds(sketchDoc, 0.06) : null;
+    const boundsWidth = sketchBounds ? Math.max(1, sketchBounds.maxX - sketchBounds.minX) : 1;
+    const boundsHeight = sketchBounds ? Math.max(1, sketchBounds.maxY - sketchBounds.minY) : 1;
+    const height = sketchBounds
+      ? Math.max(minSketchHeight, Math.min(Math.round(width * 1.5), Math.round(width * (boundsHeight / boundsWidth))))
       : minSketchHeight;
     const visual = sketchDoc ? (
       <SketchPreview
@@ -169,6 +174,7 @@ export function NativeMediaBlock({
         foreground={c.text}
         geometryColor={c.text}
         minStrokeWidth={1.5}
+        bounds={sketchBounds ?? undefined}
       />
     ) : (
       <View style={{ width, minHeight: 48, justifyContent: 'center' }}><Text style={[theme.typography.metadata, { color: c.muted }]}>Boceto no disponible</Text></View>

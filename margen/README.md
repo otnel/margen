@@ -37,7 +37,7 @@ Comprobaciones:
 ```bash
 npm run typecheck               # tsc --noEmit — limpio
 npm run lint                    # expo lint — 0 errores, 0 advertencias
-npm test                        # bun test tests/unit — 789 pruebas / 58 archivos
+npm test                        # bun test tests/unit — 813 pruebas / 60 archivos
 npx expo-doctor                 # 20/20 comprobaciones
 ```
 
@@ -131,7 +131,7 @@ src/
     db/                     schema.ts (v4), database.ts, repository.ts (fachada) + repositories/*
     files/                  fileStore.ts, filePolicy.ts
     export/                 zipService.ts, packService.ts
-tests/unit/                 58 archivos de pruebas con bun test (789 pruebas)
+tests/unit/                 60 archivos de pruebas con bun test (813 pruebas)
 tests/benchmarks/           Benchmark espacial (script manual, no test unitario)
 docs/workflows/             Scripts de orquestación de las olas de trabajo (no código de la app)
 ```
@@ -169,4 +169,4 @@ La restauración valida esquema, rutas relativas seguras, límites de tamaño (p
 - **Dictado** queda fuera del MVP; no hay micrófono ni permisos de audio.
 - **Duplicado de notas:** el editor bloquea la copia si el cuerpo referencia medios adjuntos; el lienzo copia cuerpo y colocación, sin clonar adjuntos ni bocetos.
 - **Rendimiento:** las mediciones del dominio están en [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). Son cifras de escritorio sobre datos sintéticos; no miden SQLite, render nativo, frame time ni dispositivos, y no certifican 60 fps ni 1M de notas.
-- **Pruebas:** 789 pruebas unitarias en 58 archivos (dominio, geometría, hashes, Markdown, conocimiento/estadísticas, plantillas, layout/rediseño, canvas/arrange, tokens de medios, documento, DB/archivos, herramientas y round-trip del Context Pack). Faltan E2E en dispositivo real y evaluación formal de accesibilidad (VoiceOver/TalkBack).
+- **Pruebas:** 813 pruebas unitarias en 60 archivos (dominio, geometría, hashes, Markdown, conocimiento/estadísticas, plantillas, layout/rediseño, canvas/arrange, tokens de medios, documento, DB/archivos, herramientas y round-trip del Context Pack). Faltan E2E en dispositivo real y evaluación formal de accesibilidad (VoiceOver/TalkBack).
