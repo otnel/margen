@@ -86,7 +86,11 @@ export interface Suggestion {
 
 export type AttachmentKind = 'image' | 'file' | 'sketch';
 
+export type AttachmentDocumentState = 'pending' | 'active' | 'detached';
+
 export interface Attachment {
+  /** Local retention state; old packs/fixtures may omit it. */
+  documentState?: AttachmentDocumentState;
   id: string;
   workspaceId: string;
   noteId: string;
