@@ -21,6 +21,12 @@ export interface ChoiceChipProps {
   disabled?: boolean;
   testID?: string;
   style?: StyleProp<ViewStyle>;
+  /** Presenta el chip como opción de radio (rol y estado `checked`) en vez de botón. */
+  radio?: boolean;
+  /** Rol accesible explícito; alternativa a `radio`. */
+  role?: 'radio' | 'button';
+  /** Descripción que se compone en la etiqueta accesible como `Etiqueta. Descripción`. */
+  description?: string;
 }
 
 /**
@@ -34,6 +40,9 @@ export function ChoiceChip({
   disabled = false,
   testID,
   style,
+  radio = false,
+  role,
+  description,
 }: ChoiceChipProps) {
   const theme = useTheme();
   const c = theme.colors;
@@ -41,11 +50,17 @@ export function ChoiceChip({
   const borderColor = disabled ? c.disabledIcon : selected ? c.accent : c.controlBorder;
   const backgroundColor = disabled ? c.subtle : selected ? c.accentSoft : c.surface;
   const contentColor = disabled ? c.disabledText : selected ? c.accent : c.text;
+  const isRadio = radio || role === 'radio';
+  const accessibilityRole = isRadio ? 'radio' : 'button';
+  const accessibilityLabel = description ? `${label}. ${description}` : label;
+  const accessibilityState = isRadio
+    ? { checked: selected, disabled }
+    : { selected, disabled };
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected, disabled }}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={accessibilityState}
       disabled={disabled}
       onPress={onPress}
       onFocus={onFocus}

@@ -35,7 +35,7 @@ export function useCanvasConnections({
 }: UseCanvasConnectionsOptions) {
   const {
     workspaceIdRef, loadingRef, notesRef, edgesRef, suggestionFlowRef,
-    connectMode, relationPopover,
+    connectMode, relationPopover, suggestionFlow,
     setConnectMode, setConnectDrag, setNoteMenu, setRelationPopover, setFocusedEdgeId,
     setSelectedIds, setSelectionMode, setMovingNoteId, setConnectionsNoteId,
     setConnectState, setSheet, setSuggestionFlow, setSuggestBusy,
@@ -47,6 +47,11 @@ export function useCanvasConnections({
   const connectionPendingRef = useRef<{ token: number; wid: string } | null>(null);
   const connectionSeqRef = useRef(0);
   const connectDragActiveRef = useRef(false);
+  /** Identidad del flujo de sugerencias: cualquier cambio/descarte invalida decisiones en vuelo. */
+  const suggestionDecisionSeqRef = useRef(0);
+  const lastSuggestionFlowRef = useRef(suggestionFlow);
+  /** Propietario actual del indicador `suggestBusy`; evita que una operación vieja lo apague. */
+  const suggestBusyOwnerRef = useRef(0);
   // Shared preview point (world coordinates) written on the UI thread by
   // ConnectionHandle. EdgesLayer reads it directly; the JS state only holds
   // the source id and coarse target changes, so dragging does not re-render
@@ -62,6 +67,15 @@ export function useCanvasConnections({
     connectDragActiveRef.current = false;
     connectTargetRef.current = null;
   }, [connectTargetRef, workspaceKey]);
+
+  // Si el flujo se cierra o se reemplaza desde fuera (atrás físico, acciones),
+  // invalida cualquier decisión que estuviera esperando a SQLite.
+  useEffect(() => {
+    if (lastSuggestionFlowRef.current === suggestionFlow) return;
+    lastSuggestionFlowRef.current = suggestionFlow;
+    suggestionDecisionSeqRef.current += 1;
+    if (!suggestionFlow) suggestionFlowRef.current = null;
+  }, [suggestionFlow, suggestionFlowRef]);
 
   const upsertEdge = useCallback((edge: Edge) => {
     const current = edgesRef.current;
@@ -265,6 +279,14 @@ export function useCanvasConnections({
     });
   }, [confirm, edgesRef, relationPopover, setEdges, setFocusedEdgeId, setRelationPopover, workspaceIdRef]);
 
+  const dismissSuggestion = useCallback(() => {
+    suggestionDecisionSeqRef.current += 1;
+    suggestionFlowRef.current = null;
+    suggestBusyOwnerRef.current += 1;
+    setSuggestBusy(false);
+    setSuggestionFlow(null);
+  }, [setSuggestBusy, setSuggestionFlow, suggestionFlowRef]);
+
   const runSuggestions = useCallback(async (sourceId: string) => {
     const wid = workspaceIdRef.current;
     if (!wid) return;
@@ -274,6 +296,9 @@ export function useCanvasConnections({
       showToast('Escribe algo primero en la nota.');
       return;
     }
+    const busyToken = ++suggestBusyOwnerRef.current;
+    suggestionDecisionSeqRef.current += 1;
+    suggestionFlowRef.current = null;
     ensureDetailView(sourceId);
     setSheet(null);
     setNoteMenu(null);
@@ -299,7 +324,7 @@ export function useCanvasConnections({
     } catch (e) {
       if (workspaceIdRef.current === wid) showToast(e instanceof Error ? e.message : 'No se pudieron generar sugerencias.');
     } finally {
-      setSuggestBusy(false);
+      if (suggestBusyOwnerRef.current === busyToken) setSuggestBusy(false);
     }
   }, [ensureDetailView, loadingRef, notesRef, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestBusy, setSuggestionFlow, showToast, suggestionFlowRef, workspaceIdRef]);
 
@@ -308,12 +333,15 @@ export function useCanvasConnections({
     if (!flow) return;
     const wid = workspaceIdRef.current;
     if (!wid) return;
+    const decisionSeq = suggestionDecisionSeqRef.current;
+    const busyToken = ++suggestBusyOwnerRef.current;
     const edgesNow = edgesRef.current;
     const valid = flow.items.filter((s) => notesRef.current.some((n) => n.id === s.targetId) && !isConnected(edgesNow, flow.sourceId, s.targetId));
     const current = valid[0];
     if (!current) {
       suggestionFlowRef.current = null;
       setSuggestionFlow(null);
+      if (suggestBusyOwnerRef.current === busyToken) setSuggestBusy(false);
       return;
     }
     setSuggestBusy(true);
@@ -327,6 +355,12 @@ export function useCanvasConnections({
       } else {
         showToast('Sugerencia descartada.');
       }
+      // Si el usuario descartó el flujo o arrancó otro durante el await,
+      // no reescribas el estado con las sugerencias restantes.
+      if (
+        suggestionDecisionSeqRef.current !== decisionSeq ||
+        suggestionFlowRef.current !== flow
+      ) return;
       const remaining = flow.items.filter((s) => s.id !== current.id);
       const nextFlow = remaining.length ? { sourceId: flow.sourceId, items: remaining } : null;
       suggestionFlowRef.current = nextFlow;
@@ -335,7 +369,7 @@ export function useCanvasConnections({
       if (workspaceIdRef.current === wid) showToast(e instanceof Error ? e.message : 'No se pudo actualizar la sugerencia.');
       // Mantener la sugerencia para reintentar; un error no equivale a rechazo.
     } finally {
-      setSuggestBusy(false);
+      if (suggestBusyOwnerRef.current === busyToken) setSuggestBusy(false);
     }
   }, [edgesRef, loadingRef, notesRef, setSuggestBusy, setSuggestionFlow, showToast, suggestionFlowRef, upsertEdge, workspaceIdRef]);
 
@@ -380,6 +414,7 @@ export function useCanvasConnections({
     removeRelation,
     runSuggestions,
     handleSuggestionDecision,
+    dismissSuggestion,
     openConnectSheet,
     openConnectionsSheet,
     onConnectedFromSheet,

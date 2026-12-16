@@ -17,11 +17,17 @@ export interface ArrangeGridOptions {
  * de notas: un viewport apaisado admite más columnas que uno vertical.
  */
 export function gridColumnsForViewport(viewport: { width: number; height: number }, count: number): number {
-  if (count <= 1) return 1;
+  const total = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  if (total <= 1) return 1;
   const width = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : 1;
   const height = Number.isFinite(viewport.height) && viewport.height > 0 ? viewport.height : 1;
-  const columns = Math.round(Math.sqrt(count * (width / height)));
-  return Math.max(1, Math.min(count, columns));
+  const scaled = total * (width / height);
+  // Un cociente extremo puede desbordar a Infinity: en ese caso caben todas las
+  // notas en una fila; si subdesborda a 0, se agrupan en una sola columna.
+  const columns = scaled === Number.POSITIVE_INFINITY
+    ? total
+    : Math.round(Math.sqrt(scaled > 0 ? scaled : 0));
+  return Math.max(1, Math.min(total, columns));
 }
 
 /**

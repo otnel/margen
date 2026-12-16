@@ -25,7 +25,9 @@ export function writingTrigger(body: string, selection: TextSelection): Trigger 
   // Si la ventana empieza a mitad de línea, `^` solo vale cuando el carácter real
   // anterior también separa (p. ej. un espacio), nunca dentro de una palabra.
   if (match.index === 0 && !/\s/.test(match[0][0]) && windowStart > 0 && !/\s/.test(body[windowStart - 1])) return null;
-  if (/[\p{L}\p{M}\p{N}_-]/u.test(body.slice(end, end + 2))) return null;
+  const nextCodePoint = body.codePointAt(end);
+  const nextChar = nextCodePoint === undefined ? '' : String.fromCodePoint(nextCodePoint);
+  if (/[\p{L}\p{M}\p{N}_-]/u.test(nextChar)) return null;
   const at = end - match[2].length - 1;
   let prose = false;
   const hasCodeBefore = (() => {

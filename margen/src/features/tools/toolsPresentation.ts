@@ -194,9 +194,15 @@ export function buildWorkspaceToolsSummary(
 }
 
 function tagEntries(tagIndex: readonly TagIndexEntry[], limit: number | undefined): ToolsTagEntry[] {
+  // Cualquier límite negativo (incluido -Infinity) se comporta como 0; los
+  // valores no finitos no negativos (NaN, Infinity) conservan el límite por defecto.
   const max = limit === undefined
     ? TOOLS_TOP_TAGS
-    : Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : TOOLS_TOP_TAGS;
+    : limit < 0
+      ? 0
+      : Number.isFinite(limit)
+        ? Math.max(0, Math.floor(limit))
+        : TOOLS_TOP_TAGS;
   return tagIndex.slice(0, max).map((entry) => ({
     key: entry.key,
     label: entry.label,
@@ -300,26 +306,41 @@ function groupDigits(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+/** Expande la notación científica de `String(value)` a dígitos sin exponente. */
+function expandIntegerDigits(value: number): string {
+  const plain = String(value);
+  if (/^\d+$/.test(plain)) return plain;
+  const match = /^(\d+)(?:\.(\d+))?e\+?(\d+)$/i.exec(plain);
+  if (!match) return plain;
+  const [, whole, fraction = '', exponentText] = match;
+  const exponent = Number(exponentText);
+  if (!Number.isFinite(exponent)) return plain;
+  const digits = whole + fraction;
+  const zeros = exponent - fraction.length;
+  if (zeros >= 0) return `${digits}${'0'.repeat(zeros)}`;
+  return digits.slice(0, Math.max(0, digits.length + zeros));
+}
+
 /**
  * Formatea un conteo no negativo con agrupación española (1.234.567).
- * Tolera motores sin `Intl` completo (Hermes): valida la salida y, si no es
- * agrupación con punto, cae a un agrupado manual.
+ * Tolera motores sin `Intl` completo (Hermes) y números grandes que
+ * `String()` serializa con exponente (p. ej. 1e21): valida la salida de
+ * `Intl`, agrupa dígitos expandidos sin exponente y nunca devuelve `1e+21`.
  */
 export function formatToolsNumber(value: number): string {
   const safe = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-  const digits = String(safe);
-  if (!/^\d+$/.test(digits)) return digits;
+  if (safe === 0) return '0';
   const formatter = getIntegerFormatter();
   if (formatter) {
     try {
       const formatted = formatter.format(safe).replace(/[\s]/g, '.');
-      if (formatted === digits) return groupDigits(digits);
       if (/^\d{1,3}(?:\.\d{3})+$/.test(formatted)) return formatted;
+      if (/^\d+$/.test(formatted)) return groupDigits(formatted);
     } catch {
       // El respaldo manual conserva el formato aunque el formateador falle.
     }
   }
-  return groupDigits(digits);
+  return groupDigits(expandIntegerDigits(safe));
 }
 
 /** `1 nota`, `2 notas`, `1.200 palabras`… con conteo formateado en español. */

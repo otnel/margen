@@ -387,7 +387,7 @@ export function useNoteMedia({
     if (att.kind === 'sketch') {
       editorRef.current?.finish();
       setSelectedMediaId(null);
-      router.push({ pathname: '/boceto/[id]', params: { id: att.id } });
+      router.push({ pathname: '/boceto/[id]', params: { id: att.id, from: 'nota' } });
       return;
     }
     if (att.kind === 'image') {
@@ -454,6 +454,7 @@ export function useNoteMedia({
         id: 'nuevo',
         workspaceId: wid,
         noteId,
+        from: 'nota',
         x: placement ? String(placement.x) : '',
         y: placement ? String(placement.y) : '',
       },
@@ -473,9 +474,10 @@ export function useNoteMedia({
       selected: selectedMediaId === att.id,
       onSelect: () => handleMediaSelect(att.id),
       onOpen: () => openAttachment(att),
+      onRemove: () => detachMedia(att),
       onWidthChange: (scale: number) => changeMediaWidth(att.id, scale),
     });
-  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, changeMediaWidth]);
+  }, [attachments, sketchDocs, mediaWidth, theme, selectedMediaId, handleMediaSelect, openAttachment, detachMedia, changeMediaWidth]);
 
   const renderMediaReadOnly = useCallback((attachmentId: string, widthScale: number) => {
     const att = attachments.find(a => a.id === attachmentId);

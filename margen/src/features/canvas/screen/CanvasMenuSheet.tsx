@@ -14,6 +14,8 @@ interface CanvasMenuSheetProps {
   hasError: boolean;
   zoomLabel: number;
   onClose: () => void;
+  /** Se llama cuando la hoja termina de ocultarse (para esperar antes de acciones nativas). */
+  onHidden?: () => void;
   onCreateNote: () => void;
   onCreateSketch: () => void;
   onOpenWorkspace: () => void;
@@ -32,7 +34,7 @@ interface CanvasMenuSheetProps {
 
 /** Hoja de acciones del lienzo: crear, navegar, organizar, datos y zoom. */
 export function CanvasMenuSheet({
-  visible, workspace, loading, hasError, zoomLabel, onClose,
+  visible, workspace, loading, hasError, zoomLabel, onClose, onHidden,
   onCreateNote, onCreateSketch, onOpenWorkspace, onOpenSearch, onOpenTools, onOpenOutline,
   onBeginSelection, onArrangeGrid, onExportWorkspace, onImport,
   onZoomOut, onZoomIn, onZoomReset, onFit,
@@ -40,7 +42,7 @@ export function CanvasMenuSheet({
   const theme = useTheme();
   const c = theme.colors;
   return (
-    <Sheet visible={visible} title="Acciones del lienzo" onClose={onClose} testID="canvas-menu-sheet">
+    <Sheet visible={visible} title="Acciones del lienzo" onClose={onClose} onHidden={onHidden} testID="canvas-menu-sheet">
       <View>
         <SectionLabel label="Crear" style={styles.firstLabel} />
         <RowAction icon="plus" label="Nueva nota" testID="new-note" onPress={onCreateNote} disabled={loading || hasError} />

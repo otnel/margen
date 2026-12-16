@@ -49,6 +49,8 @@ export interface NoteMenuSheetProps {
   onCopyMarkdown?: () => void;
   onInsertDate?: () => void;
   onDuplicate?: () => void;
+  /** Se llama cuando termina la salida de una hoja para encadenar la siguiente. */
+  onSheetHidden?: () => void;
 }
 
 /** Menú «Nota», plantillas y hoja de medios retirados, en superficies nativas propias. */
@@ -82,13 +84,14 @@ export function NoteMenuSheet({
   onCopyMarkdown,
   onInsertDate,
   onDuplicate,
+  onSheetHidden,
 }: NoteMenuSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
   const hasOutline = outlineHeadings.length > 0;
   return (
     <>
-      <Sheet visible={sheet === 'menu'} title="Nota" onClose={onClose}>
+      <Sheet visible={sheet === 'menu'} title="Nota" onClose={onClose} onHidden={onSheetHidden}>
         <View>
           <SectionLabel label="Edición" style={styles.sectionLabel} />
           <RowAction
@@ -222,7 +225,7 @@ export function NoteMenuSheet({
         </View>
       </Sheet>
 
-      <Sheet visible={sheet === 'templates'} title="Plantillas" onClose={onClose} testID="note-templates-sheet">
+      <Sheet visible={sheet === 'templates'} title="Plantillas" onClose={onClose} onHidden={onSheetHidden} testID="note-templates-sheet">
         <Text style={[theme.typography.metadata, { color: c.muted }]}>
           Se inserta en la posición del cursor. Puedes deshacerlo.
         </Text>
@@ -241,7 +244,7 @@ export function NoteMenuSheet({
         </View>
       </Sheet>
 
-      <Sheet visible={sheet === 'retained-media'} title="Medios retirados" onClose={onClose}>
+      <Sheet visible={sheet === 'retained-media'} title="Medios retirados" onClose={onClose} onHidden={onSheetHidden}>
         <Text style={[theme.typography.metadata, { color: c.muted }]}>
           Se conservan en el dispositivo hasta que decidas eliminarlos. No forman parte de los paquetes de contexto exportados.
         </Text>

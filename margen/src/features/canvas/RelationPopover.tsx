@@ -127,6 +127,9 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
             <ChoiceChip
               key={type}
               label={opt.label}
+              description={opt.description}
+              radio
+              role="radio"
               selected={checked}
               onPress={() => { onChangeType(type); announce(`Tipo de relación: ${opt.label}`); }}
               style={styles.typeChip}

@@ -9,6 +9,8 @@ export interface NoteOutlineSheetProps {
   visible: boolean;
   headings: readonly OutlineHeading[];
   onClose: () => void;
+  /** Se llama cuando la hoja termina su salida para encadenar la siguiente. */
+  onSheetHidden?: () => void;
 }
 
 const MAX_INDENT_STEPS = 5;
@@ -19,11 +21,11 @@ function indentForLevel(level: number): number {
 }
 
 /** Esquema de la nota: encabezados en orden con sangría y peso según su nivel. */
-export function NoteOutlineSheet({ visible, headings, onClose }: NoteOutlineSheetProps) {
+export function NoteOutlineSheet({ visible, headings, onClose, onSheetHidden }: NoteOutlineSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
   return (
-    <Sheet visible={visible} title="Esquema de la nota" onClose={onClose} testID="note-outline-sheet">
+    <Sheet visible={visible} title="Esquema de la nota" onClose={onClose} onHidden={onSheetHidden} testID="note-outline-sheet">
       {headings.length === 0 ? (
         <Text
           accessibilityLiveRegion="polite"

@@ -6,6 +6,7 @@ import { layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/desi
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { normalizeText } from '@/domain/text';
 import type { FormatResult } from '@/domain/markdown';
+import { isNoteTagsReady } from '@/infrastructure/db/database';
 import { listTagCandidates, listWritingCandidates } from '@/infrastructure/db/repository';
 import { commands, filterChoices, replaceTrigger, runCommand, tagChoices, writingChoices, type Choice, type Command, type Trigger } from './commands';
 
@@ -108,7 +109,9 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
     let active = true;
     const request = ++requestRef.current;
     const timer = setTimeout(() => {
-      const pending = triggerKind === '#'
+      // Mientras el índice `note_tags` se completa tras una actualización, se
+      // escanean los cuerpos (ruta existente) para que `#` siga sugiriendo.
+      const pending = triggerKind === '#' && isNoteTagsReady()
         ? listTagCandidates(workspaceId, triggerQuery, 30).then(tagChoices)
         : writingChoices(triggerKind, context, listWritingCandidates(workspaceId, noteId), () => active);
       pending.then(

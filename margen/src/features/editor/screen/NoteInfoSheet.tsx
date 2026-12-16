@@ -18,6 +18,8 @@ export interface NoteInfoSheetProps {
   workspaceId: string;
   onClose: () => void;
   onOpenNote: (targetNoteId: string) => void;
+  /** Se llama cuando la hoja termina su salida para encadenar la siguiente. */
+  onSheetHidden?: () => void;
 }
 
 type BacklinkState =
@@ -34,6 +36,7 @@ export function NoteInfoSheet({
   workspaceId,
   onClose,
   onOpenNote,
+  onSheetHidden,
 }: NoteInfoSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
@@ -77,7 +80,7 @@ export function NoteInfoSheet({
   useAnnounceChange(effective?.status === 'error' ? 'No se pudieron cargar los enlaces entrantes.' : null);
 
   return (
-    <Sheet visible={visible} title="Estadísticas de la nota" onClose={onClose} testID="note-info-sheet">
+    <Sheet visible={visible} title="Estadísticas de la nota" onClose={onClose} onHidden={onSheetHidden} testID="note-info-sheet">
       <View style={styles.statsGrid}>
         {statItems.map(item => (
           <StatTile key={item.label} label={item.label} value={item.value} style={styles.statTile} />

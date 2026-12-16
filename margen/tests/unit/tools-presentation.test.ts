@@ -218,6 +218,8 @@ describe('etiquetas', () => {
     ]);
     expect(buildToolsTags(notes, 0)).toEqual([]);
     expect(buildToolsTags(notes, -4)).toEqual([]);
+    expect(buildToolsTags(notes, Number.NEGATIVE_INFINITY)).toEqual([]);
+    expect(buildToolsTags(notes, Number.POSITIVE_INFINITY)).toHaveLength(3);
     expect(buildToolsTags(notes, Number.NaN)).toHaveLength(3);
   });
 
@@ -333,6 +335,16 @@ describe('formato de números y texto', () => {
     expect(formatToolsNumber(-5)).toBe('0');
     expect(formatToolsNumber(Number.NaN)).toBe('0');
     expect(formatToolsNumber(Number.POSITIVE_INFINITY)).toBe('0');
+    expect(formatToolsNumber(Number.NEGATIVE_INFINITY)).toBe('0');
+  });
+
+  test('formatToolsNumber evita notación científica en números grandes', () => {
+    expect(formatToolsNumber(1e21)).toBe('1.000.000.000.000.000.000.000');
+    expect(formatToolsNumber(1e22)).toBe('10.000.000.000.000.000.000.000');
+    expect(formatToolsNumber(1e30)).toBe('1.000.000.000.000.000.000.000.000.000.000');
+    const max = formatToolsNumber(Number.MAX_VALUE);
+    expect(max).not.toMatch(/[eE+]/);
+    expect(max).toMatch(/^\d{1,3}(?:\.\d{3})+$/);
   });
 
   test('pluralize y helpers usan singular, plural y conteos formateados', () => {
@@ -417,6 +429,8 @@ describe('buildToolsHub', () => {
     expect(limited.tags).toEqual(buildToolsTags(notes, 1));
     expect(limited.duplicates).toEqual(buildToolsDuplicates(notes, 0.99));
     expect(limited.summary).toEqual(hub.summary);
+
+    expect(buildToolsHub(notes, edges, { tagLimit: Number.NEGATIVE_INFINITY }).tags).toEqual([]);
   });
 
   test('un espacio vacío devuelve un modelo vacío con plantillas disponibles', () => {

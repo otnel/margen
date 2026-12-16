@@ -50,6 +50,14 @@ export const EDGE_TYPE_INFO: Record<EdgeType, EdgeTypeInfo> = {
 
 export const EDGE_TYPE_ORDER: EdgeType[] = [...EDGE_TYPE_VALUES];
 
+/** Busca el tipo solo entre propiedades propias; rechaza claves heredadas como `toString` o `__proto__`. */
+function edgeTypeInfo(type: unknown): EdgeTypeInfo | undefined {
+  if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(EDGE_TYPE_INFO, type)) {
+    return undefined;
+  }
+  return (EDGE_TYPE_INFO as Record<string, EdgeTypeInfo>)[type];
+}
+
 export function isEdgeType(value: unknown): value is EdgeType {
   return typeof value === 'string' && (EDGE_TYPE_VALUES as readonly string[]).includes(value);
 }
@@ -67,7 +75,7 @@ export interface CanonicalEndpoints {
 export function canonicalEdgeEndpoints(type: EdgeType, sourceId: string, targetId: string): CanonicalEndpoints {
   if (!sourceId || !targetId) throw new Error('La conexión necesita dos notas.');
   if (sourceId === targetId) throw new Error('Una nota no puede conectarse consigo misma.');
-  const info = EDGE_TYPE_INFO[type];
+  const info = edgeTypeInfo(type);
   if (!info) throw new Error('Tipo de conexión desconocido.');
   if (!info.directed) {
     const [a, b] = sourceId < targetId ? [sourceId, targetId] : [targetId, sourceId];
@@ -130,7 +138,10 @@ export function connectionCounts(edges: Edge[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const edge of edges) {
     counts.set(edge.sourceId, (counts.get(edge.sourceId) ?? 0) + 1);
-    counts.set(edge.targetId, (counts.get(edge.targetId) ?? 0) + 1);
+    // Una auto-conexión cuenta una sola vez, igual que toolsPresentation.
+    if (edge.targetId !== edge.sourceId) {
+      counts.set(edge.targetId, (counts.get(edge.targetId) ?? 0) + 1);
+    }
   }
   return counts;
 }
@@ -141,7 +152,7 @@ export function describeEdge(edge: CanvasEdge, titles: Map<string, string>): str
   const target = titles.get(edge.targetId) ?? 'Nota';
   if (edge.reference === 'mutual') return `${source} y ${target} se enlazan entre sí`;
   if (edge.reference) return `${source} enlaza a ${target}`;
-  const label = EDGE_TYPE_INFO[edge.type]?.label ?? edge.type;
+  const label = edgeTypeInfo(edge.type)?.label ?? edge.type;
   return edge.directed
     ? `De ${source} a ${target} (${label})`
     : `Enlace mutuo: ${source} y ${target} (${label})`;

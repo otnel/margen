@@ -216,7 +216,13 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
   useAnnounceChange(error?.message ?? presetNotice);
 
   return (
-    <Sheet visible title="Conectar nota" onClose={() => { if (!busyRef.current) onClose(); }} testID="connect-sheet">
+    <Sheet
+      visible
+      title="Conectar nota"
+      onClose={() => { if (!busyRef.current) onClose(); }}
+      dismissible={!busyId}
+      testID="connect-sheet"
+    >
       <View style={{ gap: 6 }}>
         <SectionLabel label="Tipo de relación" />
         <View

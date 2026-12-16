@@ -205,15 +205,70 @@ export function safeAttachmentExtension(name: unknown, mime: unknown): string {
   return extensionFromName(name) ?? extensionForMime(mime);
 }
 
+type GraphemeSegmenter = {
+  segment(input: string): Iterable<{ segment: string }>;
+};
+
+type SegmenterConstructor = new (
+  locales?: string | string[],
+  options?: { granularity?: 'grapheme' },
+) => GraphemeSegmenter;
+
+function splitGraphemes(value: string): string[] {
+  if (typeof Intl !== 'undefined') {
+    const Segmenter = (Intl as unknown as { Segmenter?: SegmenterConstructor }).Segmenter;
+    if (typeof Segmenter === 'function') {
+      try {
+        const segmenter = new Segmenter('es', { granularity: 'grapheme' });
+        const parts: string[] = [];
+        for (const part of segmenter.segment(value)) parts.push(part.segment);
+        return parts;
+      } catch {
+        // Segmenter no disponible o fallido: continuar con puntos de código.
+      }
+    }
+  }
+  return Array.from(value);
+}
+
+/** Recorta por grafemas completos para no partir pares sustitutos ni marcas combinantes. */
+function truncateGraphemeSafe(value: string, maxLength: number): string {
+  if (maxLength <= 0) return '';
+  if (value.length <= maxLength) return value;
+  let result = '';
+  for (const part of splitGraphemes(value)) {
+    if (result.length + part.length > maxLength) break;
+    result += part;
+  }
+  return result;
+}
+
+function tailGraphemeSafe(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const parts = splitGraphemes(value);
+  let result = '';
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (result.length + part.length > maxLength) break;
+    result = part + result;
+  }
+  return result;
+}
+
 function truncateFileName(name: string, maxLength: number): string {
   if (name.length <= maxLength) return name;
   const dot = name.lastIndexOf('.');
   const rawExt = dot > 0 ? name.slice(dot) : '';
   const ext = rawExt.length > 1 && rawExt.length <= 16 && /^\.[A-Za-z0-9]+$/.test(rawExt) ? rawExt : '';
-  const stem = ext ? name.slice(0, dot) : name;
-  const budget = Math.max(1, maxLength - ext.length);
-  const cut = stem.slice(0, budget).replace(/[.\s]+$/g, '') || stem.slice(0, budget);
-  return `${cut}${ext}`;
+  if (!ext || maxLength <= ext.length) {
+    return truncateGraphemeSafe(name, maxLength);
+  }
+  const stem = name.slice(0, dot);
+  const budget = maxLength - ext.length;
+  const baseCut = truncateGraphemeSafe(stem, budget);
+  if (!baseCut) return truncateGraphemeSafe(name, maxLength);
+  const trimmed = baseCut.replace(/[.\s]+$/g, '');
+  return `${trimmed || baseCut}${ext}`;
 }
 
 /**
@@ -229,7 +284,7 @@ export function sanitizeFileName(
   const raw = typeof name === 'string' ? name : '';
   const component = raw.split(/[\\/]/).pop() ?? '';
   // Los nombres absurdamente largos solo importan por su final (extensión).
-  const bounded = component.length > 1024 ? component.slice(-1024) : component;
+  const bounded = tailGraphemeSafe(component, 1024);
   let cleaned = bounded
     .replace(INVISIBLE_RE, ' ')
     .replace(/[<>:"|?*]/g, '_')
@@ -239,7 +294,9 @@ export function sanitizeFileName(
   if (!cleaned) return fallback;
   cleaned = truncateFileName(cleaned, limit).replace(/[.\s]+$/g, '');
   if (!cleaned) return fallback;
-  if (isReservedWindowsName(cleaned)) cleaned = `_${cleaned}`;
+  if (isReservedWindowsName(cleaned)) {
+    cleaned = truncateGraphemeSafe(`_${cleaned}`, limit) || '_';
+  }
   return cleaned;
 }
 
@@ -301,7 +358,16 @@ export function hasEnoughDiskSpace(
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  if (bytes < 1024) {
+    const rounded = Math.round(bytes);
+    if (rounded >= 1024) return `${Math.round(rounded / 1024)} KB`;
+    return `${rounded} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    if (bytes < 10240) return `${(bytes / 1024).toFixed(1)} KB`;
+    const roundedKb = Math.round(bytes / 1024);
+    if (roundedKb >= 1024) return `${Math.round(roundedKb / 1024)} MB`;
+    return `${roundedKb} KB`;
+  }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

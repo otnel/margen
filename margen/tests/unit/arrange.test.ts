@@ -120,4 +120,19 @@ describe('gridColumnsForViewport', () => {
     expect(gridColumnsForViewport({ width: 1000, height: 10 }, 4)).toBe(4);
     expect(gridColumnsForViewport({ width: 10, height: 1000 }, 4)).toBe(1);
   });
+
+  test('sanea NaN e infinitos sin salir de 1..count', () => {
+    const square = { width: 600, height: 600 };
+    expect(gridColumnsForViewport({ width: Number.NaN, height: Number.NaN }, 9)).toBe(3);
+    expect(gridColumnsForViewport({ width: Number.POSITIVE_INFINITY, height: Number.NEGATIVE_INFINITY }, 9)).toBe(3);
+    expect(gridColumnsForViewport(square, Number.NaN)).toBe(1);
+    expect(gridColumnsForViewport(square, Number.POSITIVE_INFINITY)).toBe(1);
+    expect(gridColumnsForViewport(square, -3)).toBe(1);
+    expect(gridColumnsForViewport(square, 4.9)).toBe(2);
+    // Cocientes extremos que desbordan o subdesbordan a infinito/cero.
+    expect(gridColumnsForViewport({ width: 1e308, height: 1e-308 }, 4)).toBe(4);
+    expect(gridColumnsForViewport({ width: 1e-308, height: 1e308 }, 9)).toBe(1);
+    // Un count fraccionario nunca se filtra como número de columnas no entero.
+    expect(gridColumnsForViewport({ width: 1000, height: 10 }, 2.5)).toBe(2);
+  });
 });

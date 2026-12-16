@@ -31,12 +31,19 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 - El botón/gesto físico de Android se maneja con `useHardwareBack(handler, enabled)` (`src/hooks/useHardwareBack.ts`): solo Android, consciente del foco (`useFocusEffect`), el handler devuelve `true` si consume el evento.
 - **Implementado, pendiente de verificación nativa:** las pantallas de nota y boceto usan `usePreventRemove` solo cuando hay trabajo pendiente (`dirty`/guardando/exportando): una nota o boceto limpio vuelve con el gesto nativo de iOS; con cambios se vacía el guardado antes de salir y un fallo mantiene la pantalla con reintento. Verificar animación predictiva en Android 13+ y el gesto de borde en iOS en dispositivo.
 
+## Modales y diálogos anidados
+
+- `DialogProvider` (`src/components/Dialog.tsx`) mantiene un único `ConfirmDialog` de diálogo; si ya hay una hoja o modal activo, `dialogHost.ts` + `ModalSurface` lo renderizan **incrustado** dentro de la superficie superior (`embedded`) en lugar de abrir un segundo `Modal` nativo. En iOS, presentar dos modales simultáneos desde el mismo controlador falla; este es el caso de borrar un espacio desde su hoja, quitar una conexión desde la lista, eliminar una nota desde «Nota» o purgar un medio retirado.
+- `ModalSurface` registra/desregistra cada superficie activa (`registerSurface`/`unregisterSurface`), cede elevación cuando hospeda un diálogo y su back nativo cierra primero el diálogo anidado. Las hojas que lanzan el diálogo siguen montadas hasta terminar la animación de salida (`sheetTransition.ts`).
+- **Pendiente de verificación nativa:** confirmar en iOS físico que el diálogo anidado aparece sobre la hoja y que el cierre/restauración de foco es correcto; en Android verificar el apilado y el botón atrás con el diálogo abierto.
+
 ## Hápticas
 
 - `src/design/haptics.ts` envuelve `expo-haptics` con API segura: `selection()`, `impactLight()`, `impactMedium()`, `success()`, `warning()`, `error()`; `setHapticsEnabled(bool)` permite silenciarlas.
 - En web, entornos sin módulo nativo o si una llamada falla, degrada a no-op sin lanzar errores (ni promesas rechazadas).
+- **Android respeta el ajuste del sistema:** en lugar de vibrar con `Vibrator` directo, usa `performAndroidHapticsAsync` con `AndroidHaptics` (`selection→Segment_Tick`, `impactLight→Clock_Tick`, `impactMedium→Context_Click`, `success→Confirm`, `warning/error→Reject`), que pasa por `View.performHapticFeedback`. Si la API o la constante no existen en la versión de Android (p. ej. `Segment_Tick` requiere Android 14), cae a los generadores clásicos. iOS usa los generadores de UIKit (`selectionAsync`, `impactAsync`, `notificationAsync`).
 - Reservar vibración para acciones discretas (selección, conexión, guardado confirmado); no usar en borrados ni acciones destructivas.
-- **Pendiente de verificación nativa:** respuesta del Taptic Engine en iOS, del Vibrator en Android y respeto al ajuste del sistema de feedback táctil.
+- **Pendiente de verificación nativa:** respuesta del Taptic Engine en iOS, del Vibrator en Android y respeto al ajuste del sistema de feedback táctil desactivado; confirmar la caída a legacy en versiones antiguas de Android.
 
 ## Dynamic Type y accesibilidad de texto
 
@@ -59,13 +66,14 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 
 ## Pendiente de verificación nativa (resumen)
 
-1. Development builds iOS/Android: splash claro/oscuro y transición sin parpadeo.
-2. Gestos atrás: swipe iOS, borde Android 13+ predictivo, botón físico y teclado visible; integrar `usePreventRemove` en nota/boceto y probar edición sin guardar.
+1. Development builds iOS/Android: splash claro/oscuro, iconos de marca en launcher y transición sin parpadeo.
+2. Gestos atrás: swipe iOS, borde Android 13+ predictivo, botón físico y teclado visible; verificar la salida segura con `usePreventRemove` ya integrada en nota/boceto (solo se activa con cambios pendientes) y la edición sin guardar.
 3. Permisos: manifiesto fusionado sin cámara/mic/almacenamiento; selector de fotos y denegación de permiso.
 4. Respaldo: `adb backup`/D2D por fabricante y iCloud en iOS.
-5. Hápticas en dispositivo con ajuste del sistema desactivado.
-6. Dynamic Type 200%, VoiceOver/TalkBack y áreas seguras en todas las orientaciones.
-7. ErrorBoundary: forzar un error de render y confirmar que los datos persisten tras reintentar y reiniciar la app.
+5. Hápticas en dispositivo con ajuste del sistema desactivado; comprobar mapeo `AndroidHaptics` y caída a generadores clásicos.
+6. Diálogo anidado sobre hoja en iOS (borrar espacio, quitar conexión, eliminar nota/medio) y cierre de hoja antes de picker/navegación.
+7. Dynamic Type 200%, VoiceOver/TalkBack (anuncios `useAnnounce`, navegador accesible de elementos del boceto) y áreas seguras en todas las orientaciones.
+8. ErrorBoundary: forzar un error de render y confirmar que los datos persisten tras reintentar y reiniciar la app.
 
 ## Configuración Expo verificada (SDK 58, sin build nativo)
 
@@ -75,5 +83,5 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 - Splash: `colors.xml` `#FFFFFF` y `colors-night` `#101010` (coinciden con los tokens `canvas`); en iOS el plugin genera el colorset con apariencia oscura. `expo-splash-screen` 58.0.15.
 - Manifiesto fusionado introspectado: `CAMERA`, `RECORD_AUDIO`, `READ_EXTERNAL_STORAGE` y `WRITE_EXTERNAL_STORAGE` con `tools:node="remove"`; quedan `INTERNET`, `VIBRATE` (expo-haptics) y `SYSTEM_ALERT_WINDOW` (plantilla base de Expo/RN para overlay de desarrollo; no es diálogo de runtime). El Info.plist solo añade `NSPhotoLibraryUsageDescription`; sin `NSCameraUsageDescription` ni `NSMicrophoneUsageDescription`.
 - `predictiveBackGestureEnabled: true` → `android:enableOnBackInvokedCallback="true"`; `softwareKeyboardLayoutMode: "resize"` → `adjustResize`; `allowBackup: false` reflejado en el manifiesto; `scheme: "margen"` y `com.margen.notas` coherentes en iOS/Android; orientaciones completas en iPhone/iPad (`supportsTablet: true`).
-- **Assets actualizados (2026-12-16):** `icon.png`, `android-icon-foreground.png`, `android-icon-background.png`, `android-icon-monochrome.png`, `splash-icon.png`, `splash-icon-dark.png` y `favicon.png` usan ahora la marca monocromática (línea de margen azul + chevrón de tinta sobre papel `#F7F7F7`), sin gradientes ni guías de plano. `splash-icon-dark.png` cubre el modo oscuro. Verificar en launcher real y splash nativo antes de publicar.
+- **Assets actualizados (2026-12-16):** `icon.png`, `android-icon-foreground.png`, `android-icon-background.png`, `android-icon-monochrome.png`, `splash-icon.png`, `splash-icon-dark.png` y `favicon.png` usan ahora la marca monocromática (línea de margen azul + chevrón de tinta sobre papel `#F7F7F7`), sin gradientes ni guías de plano. `splash-icon-dark.png` cubre el modo oscuro. La iconografía de UI (`src/components/Icon.tsx`) es SVG propia de trazo 1.7 y creció con los iconos de herramientas (`measure`, `protractor`, `grid`, `template`, `duplicate`, `backlink`, `stats`, `zoom-reset`, etc.). Verificar assets en launcher real y splash nativo antes de publicar.
 - **Pendiente de verificación nativa:** Info.plist real del build (el introspect usa la plantilla base con `NSAllowsArbitraryLoads: true`; confirmar ATS del proyecto generado), manifiesto final de release, icono adaptativo en el launcher real y splash claro/oscuro.

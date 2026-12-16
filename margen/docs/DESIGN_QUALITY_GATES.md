@@ -80,26 +80,34 @@ Antes de adoptar:
 ## Búsqueda espacial
 - Acceso directo en el encabezado del lienzo, sin barra nueva; deshabilitado durante selección, movimiento y conexión. Resultado editorial con extracto cercano a una coincidencia y acción independiente de localizar. Centrar y señalar temporalmente el nodo sin abrirlo. Mantener la opción de abrir nota y recuperar su ubicación. Rechazar resultados de otro workspace, invalidar respuestas al cambiar consulta durante debounce y deduplicar páginas sin alterar offset SQL. QA: escritura rápida, borrar, cerrar/reabrir, paginación, nota eliminada, cambio de espacio, texto ampliado, lector de pantalla y cámara a zoom bajo. Búsqueda sigue siendo textual local, sin embeddings.
 
-## Estado verificado (2026-12-16)
+## Estado verificado final (2026-12-16)
 
-Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispositivo físico:
+Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispositivo físico (sustituyen al corte anterior de la misma fecha):
 
-- `npm test` (`bun test tests/unit`): **502 pruebas en 43 archivos, 0 fallos** (7 453 aserciones).
-- `npm run typecheck` (`tsc --noEmit`): `src/` sin errores; quedan 3 errores de tipo en `tests/unit/geometry-sketch.test.ts` (líneas 265–267, `Bounds | null` frente a `Bounds`), fuera de esta revisión de documentación.
-- `npm run lint` (`expo lint`): **0 errores**, 1 advertencia (`react-hooks/exhaustive-deps` en `src/features/editor/WritingBar.tsx`).
-- `npx expo-doctor`: **20/20** comprobaciones, sin avisos.
+- `npm test` (`bun test tests/unit`): **789 pruebas en 58 archivos, 0 fallos** (9 154 aserciones).
+- `npm run typecheck` (`tsc --noEmit`): **0 errores** (salida vacía, código 0).
+- `npm run lint` (`expo lint`): **0 errores, 0 advertencias** (salida vacía, código 0).
+- `npx expo-doctor`: **20/20** comprobaciones sin avisos.
+- Exportación de bundles Metro/Hermes en `dist/verification/`: `metadata.json`, bundles `_expo/static/js/ios/*.hbc` y `_expo/static/js/android/*.hbc` y assets (36 archivos, ~11 MB). Confirma que ambos bundles compilan; no es un build nativo. Los APK previos de `dist/` no se recompilaron en esta ronda.
 - Benchmarks de dominio: [`BENCHMARKS.md`](BENCHMARKS.md) (escritorio, datos sintéticos; no mide SQLite, render ni dispositivo).
+- Resolución de hallazgos de auditoría respecto al código actual: [`AUDIT_RESOLUTION.md`](AUDIT_RESOLUTION.md) (lectura estática, sin dispositivo).
 
 ### Implementado y cubierto por pruebas automáticas
 
-- Pruebas nuevas o ampliadas: schema/migraciones/FTS/integridad y mappers del repositorio (con `bun:sqlite` en memoria), política de archivos (`filePolicy`), anclas y flujo del editor, regresiones de formato Markdown, utilidades de conocimiento (`noteStats`, `buildTagIndex`, `extractBacklinks`, `findDuplicates`, `outlineFromBody`), catálogo de 8 plantillas de nota (`domain/templates.ts`, aún sin entrada en UI), paginación de la lista accesible, recientes de historial/medios y búsqueda estable.
-- Splits de arquitectura completados: `features/canvas/screen/*` y `features/sketch/screen/*` con rutas re-exportadas; `features/editor/screen/*` con `nota/[id].tsx` como composición delgada; `infrastructure/db/repositories/*` tras la fachada `repository.ts`; `hooks/useHardwareBack`; kit de diálogos/hojas/menús en `components/` (`DialogProvider`/`useDialog`, `ConfirmDialog`, `ModalSurface`, `Sheet`, `CenteredModal`, `ActionMenu`, `ModalHeader`, `Toast`) sin usos de `Alert.alert` en `src/`.
-- Salida de nota y boceto protegida con `usePreventRemove` y `useHardwareBack`; hápticas opcionales con degradación a no-op usadas en lienzo, editor, boceto y lista.
+- Núcleo y persistencia: schema v4 (migraciones, FTS5 + `notes_fts_map`, `note_tags`), integridad referencial/cascadas, planes de consulta, mappers y repositorio (`bun:sqlite` en memoria), `filePolicy` y round-trip del Context Pack.
+- Editor: formato en vivo, comandos `/`, rangos/anclas, historial por deltas, medios, borrador, toolbar, plantillas (catálogo de 8 e `insertTemplate`), `noteTools` (fecha/estadísticas/iconos) y utilidades de conocimiento (`noteStats`, `buildTagIndex`, `extractBacklinks`, `findDuplicates`, `outlineFromBody`).
+- Lienzo y herramientas: `arrangeInGrid`/`gridColumnsForViewport`, layout/spatial/rutas/puertos, composición editorial, popovers, `toolsPresentation` (resumen, etiquetas, duplicados, plantillas, formato es-ES) y contrato estático de `ToolsSheet`.
+- Boceto: geometría, regla/compás, `sketchTools` (medir, transportador, cuadrícula/snap), `LiveInkStore`, viewport/exportación, presentación y revisión atómica.
+- Shell y plataforma: `app.json` (splash claro/oscuro, permisos bloqueados, backup, plugins, assets de marca), arranque idempotente, `ErrorBoundary`, `usePreventRemove` condicional en nota/boceto, `useHardwareBack`, anuncios `useAnnounce`, hápticas seguras con mapeo Android (`recovery-haptics`).
+- Splits de arquitectura completados: `features/canvas/screen/*`, `features/editor/screen/*` y `features/sketch/screen/*`; `infrastructure/db/repositories/*` tras la fachada `repository.ts`; rutas delgadas; kit de diálogos/menús en `components/` (incluido diálogo anidado dentro de `ModalSurface` vía `dialogHost`) sin usos de `Alert.alert` en `src/`; kit compartido (`Checkbox`, `RadioRow`, `ChoiceChip`, `SectionLabel`, `StatTile`, `FloatingPanel`, `BusyOverlay`, `useAnnounce`).
 
 ### Requiere verificación en dispositivo/nativo (no certificado aquí)
 
-- Builds reales iOS/Android (development build/release): splash claro/oscuro, arranque, `ErrorBoundary` forzado, permisos de fotos, manifiesto fusionado/ATS, `allowBackup`/D2D/iCloud y esquema `margen://`.
-- VoiceOver/TalkBack, Dynamic Type hasta 200 %, teclado externo, foco/restauración de modales, áreas seguras, rotación y ancho 320/360/430 dp + tablet.
-- Hápticas reales (Taptic Engine/Vibrator y ajuste del sistema) y gestos: pan/pinch/arrastre, swipe-back iOS, predictive back Android, lápiz/presión, regla/compás, IME/teclado visible.
-- Rendimiento real: frame time/jank de pan/zoom, SQLite de extremo a extremo, apertura/guardado, memoria/batería y export/import con archivos reales; el benchmark actual es de dominio en escritorio y no certifica 60 fps ni 1M de notas.
+- Builds reales iOS/Android (development build/release): splash claro/oscuro, arranque, `ErrorBoundary` forzado, permisos de fotos, manifiesto fusionado/ATS, `allowBackup`/D2D/iCloud, esquema `margen://`, icono adaptativo y assets de marca en launcher/splash.
+- Diálogo anidado sobre hoja en iOS (no debe fallar la presentación de modales), cierre de hoja antes de picker/navegación, teclado en hojas y en el boceto, y `usePreventRemove` con swipe-back iOS / predictive back Android 13+.
+- VoiceOver/TalkBack: anuncios `useAnnounce`, navegador accesible de elementos del boceto, acciones del menú contextual anclado, foco/restauración al cerrar modales, Dynamic Type hasta 200 %, teclado externo, áreas seguras, rotación y anchos 320/360/430 dp + tablet.
+- Hápticas reales: Taptic Engine en iOS, `performAndroidHapticsAsync`/`AndroidHaptics` en Android y respeto al ajuste del sistema con feedback táctil desactivado (incluida la caída a generadores clásicos si falta una constante).
+- Gestos: pan/pinch/arrastre de nota, arrastre de conexión con vista previa en hilo de UI, swipe-back iOS, predictive back Android, lápiz/presión, palm rejection, regla/compás, medir/transportador/cuadrícula, limpiar con deshacer, IME/teclado visible.
+- Herramientas: hub de herramientas y hojas (Etiquetas, Plantillas, Duplicados, Más conectadas) a texto grande y 320 dp; duplicar nota (editor y lienzo) con y sin medios; alinear en cuadrícula en espacios grandes; localizar desde búsqueda/lista/herramientas con «Volver»; copiar Markdown y portapapeles; compartir/exportar/importar con archivos reales.
+- Rendimiento real: frame time/jank de pan/zoom y conexión, SQLite de extremo a extremo, apertura/guardado, memoria/batería, tinta/borrador y export/import; el benchmark es de dominio en escritorio y no certifica 60 fps ni 1M de notas.
 - Evidencia visual antes/después en iPhone y Android, modo oscuro, video de interacciones con cancelación y pruebas manuales de retirada/recuperación de medios y migraciones desde builds previos.

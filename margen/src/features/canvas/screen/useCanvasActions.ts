@@ -1,10 +1,11 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import type { ConfirmOptions, NoticeOptions } from '@/components/Dialog';
 import type { ToastOptions } from '@/components/Toast';
 import { newId } from '@/domain/ids';
 import { noteLink } from '@/domain/knowledge';
+import { referencedAttachmentIds } from '@/domain/mediaTokens';
 import { templateBody } from '@/domain/templates';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
@@ -13,6 +14,7 @@ import { deleteNote, saveNote, updatePlacement } from '@/infrastructure/db/repos
 import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
 import { arrangeInGrid, gridColumnsForViewport } from '@/features/canvas/arrange';
 import { estimateNodeHeight, findFreeSpot } from '@/features/canvas/layout';
+import { afterSheetClose } from '@/features/editor/screen/sheetTransition';
 import { DEFAULT_NOTE_WIDTH } from './constants';
 import type { SheetName } from './types';
 import type { CanvasCamera } from './useCanvasCamera';
@@ -38,7 +40,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     workspaceIdRef, loadingRef, notesRef, edgesRef, menuPointRef,
     selectionModeRef, movingNoteIdRef,
     clearLocatedNote, markLocated,
-    selectedIds, movingNoteId,
+    selectedIds, movingNoteId, sheet,
     setSheet, setSearchTag, setStatsNoteId, setNoteMenu, setRelationPopover, setConnectMode, setConnectDrag, setFocusedEdgeId,
     setSelectedIds, setSelectionMode, setMovingNoteId, setSuggestionFlow,
     setExportConfig,
@@ -49,9 +51,31 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     applyCamera, centerOnNote, ensureDetailView, getCameraState, zoomBy, fitView,
   } = camera;
   const creatingTemplateNoteRef = useRef(false);
+  const sheetOpenRef = useRef(sheet !== null);
+  sheetOpenRef.current = sheet !== null;
+  const navigationSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      navigationSeqRef.current += 1;
+    };
+  }, []);
+
+  // Cierra la hoja y espera su salida antes de navegar (en iOS no deben
+  // coexistir el Modal de salida y la transición de ruta). Sin hoja navega al instante.
+  const navigateAfterSheet = useCallback(async (hadSheet: boolean, navigate: () => void) => {
+    const seq = ++navigationSeqRef.current;
+    if (hadSheet) await afterSheetClose(true);
+    if (!aliveRef.current || seq !== navigationSeqRef.current) return;
+    navigate();
+  }, []);
 
   const openNote = useCallback((id: string) => {
     if (loadingRef.current || !notesRef.current.some((note) => note.id === id)) return;
+    const hadSheet = sheetOpenRef.current;
+    const wid = workspaceIdRef.current;
     clearLocatedNote();
     setSuggestionFlow(null);
     setFocusedEdgeId(null);
@@ -62,12 +86,16 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setSearchTag(null);
     setStatsNoteId(null);
     setSheet(null);
-    router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
-  }, [clearLocatedNote, loadingRef, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId, setSuggestionFlow, workspaceIdRef]);
+    void navigateAfterSheet(hadSheet, () => {
+      if (workspaceIdRef.current !== wid) return;
+      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid ?? '' } });
+    });
+  }, [clearLocatedNote, loadingRef, navigateAfterSheet, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId, setSuggestionFlow, workspaceIdRef]);
 
   const openNewNoteAt = useCallback((x: number, y: number) => {
     const wid = workspaceIdRef.current;
     if (!wid || loadingRef.current) return;
+    const hadSheet = sheetOpenRef.current;
     setSuggestionFlow(null);
     setMovingNoteId(null);
     setSelectionMode(false);
@@ -79,11 +107,14 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setFocusedEdgeId(null);
     setSheet(null);
     const id = newId('note');
-    router.push({
-      pathname: '/nota/[id]',
-      params: { id, workspaceId: wid, nuevo: '1', x: String(x), y: String(y) },
+    void navigateAfterSheet(hadSheet, () => {
+      if (workspaceIdRef.current !== wid) return;
+      router.push({
+        pathname: '/nota/[id]',
+        params: { id, workspaceId: wid, nuevo: '1', x: String(x), y: String(y) },
+      });
     });
-  }, [loadingRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, workspaceIdRef]);
+  }, [loadingRef, navigateAfterSheet, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, workspaceIdRef]);
 
   const createNoteCentered = useCallback(() => {
     const vp = viewportRef.current;
@@ -106,11 +137,13 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
   const createSketch = useCallback(() => {
     const wid = workspaceIdRef.current;
     if (!wid || loadingRef.current) return;
+    const hadSheet = sheetOpenRef.current;
     const vp = viewportRef.current;
     const z = camZ.value;
     const wx = (vp.width / 2 - camX.value) / z;
     const wy = (vp.height / 2 - camY.value) / z;
     const spot = findFreeSpot(notesRef.current, wx - DEFAULT_NOTE_WIDTH / 2, wy - 52);
+    const noteId = newId('note');
     menuPointRef.current = null;
     setSheet(null);
     setNoteMenu(null);
@@ -122,17 +155,20 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setMovingNoteId(null);
     setSelectionMode(false);
     setSelectedIds(new Set());
-    router.push({
-      pathname: '/boceto/[id]',
-      params: {
-        id: 'nuevo',
-        workspaceId: wid,
-        noteId: newId('note'),
-        x: String(spot.x),
-        y: String(spot.y),
-      },
+    void navigateAfterSheet(hadSheet, () => {
+      if (workspaceIdRef.current !== wid) return;
+      router.push({
+        pathname: '/boceto/[id]',
+        params: {
+          id: 'nuevo',
+          workspaceId: wid,
+          noteId,
+          x: String(spot.x),
+          y: String(spot.y),
+        },
+      });
     });
-  }, [camX, camY, camZ, loadingRef, menuPointRef, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
+  }, [camX, camY, camZ, loadingRef, menuPointRef, navigateAfterSheet, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
 
   const closeCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
@@ -248,9 +284,8 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
   }, [loadingRef, notesRef, openNote, showToast, workspaceIdRef]);
 
   const openOutlineNote = useCallback((note: NoteWithPlacement) => {
-    setSheet(null);
     openNote(note.id);
-  }, [openNote, setSheet]);
+  }, [openNote]);
 
   const openNoteActions = useCallback((id: string) => {
     setSheet(null);
@@ -396,6 +431,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
   const createLinkedNote = useCallback(async (source: NoteWithPlacement) => {
     const wid = workspaceIdRef.current;
     if (!wid || loadingRef.current) return;
+    const hadSheet = sheetOpenRef.current;
     const vp = viewportRef.current;
     const z = camZ.value;
     const wx = (vp.width / 2 - camX.value) / z;
@@ -421,16 +457,24 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
       setNoteMenu(null);
       setFocusedEdgeId(null);
       setSheet(null);
-      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid } });
+      await navigateAfterSheet(hadSheet, () => {
+        if (workspaceIdRef.current !== wid) return;
+        router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid } });
+      });
     } catch (e) {
       notice({ title: 'No se pudo crear la nota enlazada', message: e instanceof Error ? e.message : 'Intenta de nuevo.' });
     }
-  }, [camX, camY, camZ, loadingRef, notesRef, notice, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
+  }, [camX, camY, camZ, loadingRef, navigateAfterSheet, notesRef, notice, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
 
   const duplicateNote = useCallback(async (source: NoteWithPlacement) => {
     const wid = workspaceIdRef.current;
     if (!wid || loadingRef.current) return;
     const original = notesRef.current.find((note) => note.id === source.id) ?? source;
+    if (referencedAttachmentIds(original.body).size > 0) {
+      setNoteMenu(null);
+      showToast('Las notas con medios adjuntos todavía no se pueden duplicar.');
+      return;
+    }
     const width = original.placement.width > 0 ? original.placement.width : DEFAULT_NOTE_WIDTH;
     const height = original.placement.height > 20 ? original.placement.height : estimateNodeHeight(original);
     const spot = findFreeSpot(
@@ -477,6 +521,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     if (creatingTemplateNoteRef.current) return;
     const wid = workspaceIdRef.current;
     if (!wid || loadingRef.current) return;
+    const hadSheet = sheetOpenRef.current;
     const body = templateBody(templateId);
     if (!body) {
       notice({ title: 'No se pudo usar la plantilla', message: 'La plantilla ya no está disponible.' });
@@ -527,7 +572,10 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
       setSearchTag(null);
       setStatsNoteId(null);
       setSheet(null);
-      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid } });
+      await navigateAfterSheet(hadSheet, () => {
+        if (workspaceIdRef.current !== wid) return;
+        router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid } });
+      });
     } catch (e) {
       notice({
         title: 'No se pudo crear la nota con plantilla',
@@ -536,7 +584,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     } finally {
       creatingTemplateNoteRef.current = false;
     }
-  }, [camX, camY, camZ, loadingRef, notice, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setNotes, setRelationPopover, setSearchTag, setSelectedIds, setSelectionMode, setSheet, setStatsNoteId, setSuggestionFlow, viewportRef, workspaceIdRef]);
+  }, [camX, camY, camZ, loadingRef, navigateAfterSheet, notice, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setNotes, setRelationPopover, setSearchTag, setSelectedIds, setSelectionMode, setSheet, setStatsNoteId, setSuggestionFlow, viewportRef, workspaceIdRef]);
 
   const showNoteStats = useCallback((note: NoteWithPlacement) => {
     menuPointRef.current = null;

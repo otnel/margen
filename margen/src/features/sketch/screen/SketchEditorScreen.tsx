@@ -520,6 +520,7 @@ export function SketchEditorScreen() {
         measurePreview={measurePreview}
         protractor={protractor}
         onLayout={handleCanvasLayout}
+        onClearSelection={clearSelection}
         respondents={respondents}
       />
 

@@ -36,8 +36,8 @@ export function useAnnounceChange(message: string | null | undefined): void {
   const announce = useAnnounce();
   const previous = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!message || message === previous.current) return;
+    if (message === previous.current) return;
     previous.current = message;
-    announce(message);
+    if (message) announce(message);
   }, [message, announce]);
 }

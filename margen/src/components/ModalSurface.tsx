@@ -129,20 +129,36 @@ export function ModalSurface({
   const hiddenNotified = useRef(false);
   const panelRef = useRef<React.ComponentRef<typeof Animated.View>>(null);
   const webFocusRef = useRef<{ focus?: () => void } | null>(null);
+  const visibleRef = useRef(visible);
+  const dragResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const progress = useSharedValue(visible && reduceMotion ? 1 : 0);
   const dragY = useSharedValue(0);
   const panelHeight = useSharedValue(0);
 
-  // Layout effect: la superficie queda registrada antes de pintar, de modo que
-  // un diálogo abierto en el mismo tick ya encuentre anfitrión.
   useLayoutEffect(() => {
-    if (!canHostDialogs || !mounted) return;
+    visibleRef.current = visible;
+  }, [visible]);
+
+  // Layout effect: la superficie queda registrada antes de pintar, de modo que
+  // un diálogo abierto en el mismo tick ya encuentre anfitrión. Solo se registra
+  // mientras está visible: durante la animación de salida (120 ms) sigue montada,
+  // pero un diálogo nuevo no debe incrustarse en una hoja que se está cerrando.
+  useLayoutEffect(() => {
+    if (!canHostDialogs || !mounted || !visible) return;
     registerSurface(surfaceId);
     return () => unregisterSurface(surfaceId);
-  }, [canHostDialogs, mounted, surfaceId]);
+  }, [canHostDialogs, mounted, visible, surfaceId]);
+
+  useEffect(() => () => {
+    if (dragResetTimer.current) clearTimeout(dragResetTimer.current);
+  }, []);
 
   useEffect(() => {
     if (visible) {
+      if (dragResetTimer.current) {
+        clearTimeout(dragResetTimer.current);
+        dragResetTimer.current = null;
+      }
       if (!mounted) {
         if (reduceMotion) progress.value = 1;
         // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the modal mounted while its enter animation runs
@@ -273,6 +289,22 @@ export function ModalSurface({
     panelHeight.value = e.nativeEvent.layout.height;
   }, [panelHeight]);
 
+  // Si el gesto de arrastre pide cerrar pero el padre no oculta la superficie
+  // (por ejemplo, `onClose` es un no-op porque hay una operación en curso),
+  // devuelve `dragY` a 0 con animación para que la hoja no quede fuera de pantalla.
+  const handleDragDismiss = useCallback(() => {
+    onClose();
+    if (dragResetTimer.current) clearTimeout(dragResetTimer.current);
+    dragResetTimer.current = setTimeout(() => {
+      dragResetTimer.current = null;
+      if (!visibleRef.current) return;
+      dragY.value = withTiming(0, {
+        duration: reduceMotion ? 0 : motion.feedback,
+        easing: Easing.out(Easing.cubic),
+      });
+    }, 0);
+  }, [onClose, dragY, reduceMotion]);
+
   const panGesture = useMemo(
     () => Gesture.Pan()
       .enabled(isSheet && withHandle && dismissible)
@@ -284,11 +316,11 @@ export function ModalSurface({
       .onEnd((e, success) => {
         'worklet';
         if (!success) return;
-        if (e.translationY > 96 || e.velocityY > 900) {
-          runOnJS(onClose)();
-        } else {
-          dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
+        if (dismissible && (e.translationY > 96 || e.velocityY > 900)) {
+          runOnJS(handleDragDismiss)();
+          return;
         }
+        dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
       })
       .onFinalize((_e, success) => {
         'worklet';
@@ -296,7 +328,7 @@ export function ModalSurface({
           dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
         }
       }),
-    [isSheet, withHandle, dismissible, dragY, onClose, reduceMotion],
+    [isSheet, withHandle, dismissible, dragY, handleDragDismiss, reduceMotion],
   );
 
   const backdropStyle = useAnimatedStyle(() => {
@@ -360,9 +392,13 @@ export function ModalSurface({
     importantForAccessibility: hostsDialog ? ('no-hide-descendants' as const) : ('auto' as const),
   };
 
+  // En tema claro, una hoja usa scrimSoft (velo claro) y necesita iconos oscuros;
+  // el diálogo (scrimStrong) y el tema oscuro mantienen iconos claros.
+  const statusBarStyle = variant === 'dialog' || theme.scheme === 'dark' ? 'light' : 'dark';
+
   const layer = (
     <>
-      {mounted ? <StatusBar style="light" /> : null}
+      {mounted ? <StatusBar style={statusBarStyle} /> : null}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -453,11 +489,15 @@ export function ModalSurface({
     </>
   );
 
+  // En Android, el teclado dentro de un Modal nativo ya lo compensa la ventana
+  // (adjustResize / edge-to-edge); no aplicar `height` aquí evita el doble ajuste.
+  const keyboardAvoidBehavior = Platform.OS === 'ios' ? 'padding' : undefined;
+
   if (embedded) {
     if (!mounted) return null;
     return (
       <View style={styles.embeddedRoot}>
-        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.fill} behavior={keyboardAvoidBehavior}>
           <View style={styles.fill}>{layer}</View>
         </KeyboardAvoidingView>
       </View>
@@ -475,7 +515,7 @@ export function ModalSurface({
       supportedOrientations={SUPPORTED_ORIENTATIONS}
     >
       <GestureHandlerRootView style={styles.fill}>
-        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <KeyboardAvoidingView style={styles.fill} behavior={keyboardAvoidBehavior}>
           <View style={styles.fill}>{layer}</View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>

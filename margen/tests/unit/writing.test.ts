@@ -81,6 +81,32 @@ describe('escritura contextual', () => {
     expect(writingTrigger('/abc', { start: 2, end: 2 })).toBeNull();
     expect(atEnd('~~~md\n/ref\n~~~\n@idea')?.query).toBe('idea');
   });
+  test('el disparador solo mira el siguiente punto de código tras el cursor', () => {
+    const at = (body: string, index: number) => writingTrigger(body, { start: index, end: index });
+    for (const tail of [',mundo', '.mundo', ')mundo', ';mundo']) {
+      const body = 'hola /res' + tail;
+      expect(at(body, 9)).toEqual({ start: 5, end: 9, kind: '/', query: 'res' });
+    }
+    // Un emoji (par sustituto) no es letra: se permite el disparador aunque le siga texto.
+    for (const tail of ['😀', '😀mundo', '👩‍💻x', '🤷🏽‍♀️']) {
+      const body = 'hola /res' + tail;
+      expect(at(body, 9)).toEqual({ start: 5, end: 9, kind: '/', query: 'res' });
+    }
+    // Una letra o marca justo después sigue suprimiendo el disparador.
+    for (const tail of ['mundo', '_m', 'á', '1', '́']) {
+      const body = 'hola /res' + tail;
+      expect(at(body, 9)).toBeNull();
+    }
+    // Al final del cuerpo no hay siguiente carácter que bloquee el disparador.
+    expect(at('hola /res', 9)).toEqual({ start: 5, end: 9, kind: '/', query: 'res' });
+    expect(at('/res', 4)).toEqual({ start: 0, end: 4, kind: '/', query: 'res' });
+    expect(at('💡 /tí', 6)).toEqual({ start: 3, end: 6, kind: '/', query: 'ti' });
+    // Reglas de borde existentes: espacio, salto de línea o selección siguen igual.
+    expect(at('hola /res ', 10)).toBeNull();
+    expect(at('hola /res', 10)).toBeNull();
+    expect(at('x /a\nb', 4)).toMatchObject({ kind: '/', query: 'a' });
+    expect(writingTrigger('/abc', { start: 0, end: 4 })).toBeNull();
+  });
   test('los disparadores se limitan a la línea y a una ventana acotada sin falsos positivos', () => {
     const longLine = 'a'.repeat(3000) + ' /tí';
     expect(writingTrigger(longLine, caret(longLine))).toEqual({ start: 3001, end: 3004, kind: '/', query: 'ti' });

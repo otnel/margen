@@ -38,9 +38,10 @@ export function formatSpanishDate(date: Date = new Date()): string {
 /** Recuento legible con separadores locales; nunca falla si Intl no está completo. */
 export function formatStatCount(value: number): string {
   if (!Number.isFinite(value)) return '0';
+  const count = value === 0 ? 0 : value;
   try {
-    return new Intl.NumberFormat('es').format(value);
+    return new Intl.NumberFormat('es').format(count);
   } catch {
-    return String(Math.trunc(value));
+    return String(Math.trunc(count));
   }
 }

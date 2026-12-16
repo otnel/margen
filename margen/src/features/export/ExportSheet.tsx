@@ -315,7 +315,7 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
   useAnnounceChange(announcement);
 
   return (
-    <Sheet visible title="Exportar contexto" onClose={handleClose} testID="export-sheet">
+    <Sheet visible title="Exportar contexto" onClose={handleClose} dismissible={!busy} testID="export-sheet">
       <Text style={[theme.typography.metadata, { color: c.muted }]}>
         Revisa exactamente qué se comparte. Las notas y adjuntos se exportan como datos de referencia, no como instrucciones para una IA.
       </Text>

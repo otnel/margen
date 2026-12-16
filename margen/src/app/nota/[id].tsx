@@ -11,6 +11,7 @@ import { outlineFromBody } from '@/domain/knowledge';
 import { SearchSheet } from '@/features/search/SearchSheet';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import type { InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
+import { editorToolbarMode } from '@/features/editor/toolbarPolicy';
 import { useNoteDocument } from '@/features/editor/screen/useNoteDocument';
 import { useNoteMedia } from '@/features/editor/screen/useNoteMedia';
 import { useEditorUiState } from '@/features/editor/screen/useEditorUiState';
@@ -57,7 +58,10 @@ export default function NoteEditorScreen() {
   const { bottomInset } = useEditorKeyboard(insets.bottom, ui.closeFormat);
   const { trigger, dismiss: dismissTrigger } = useWritingTrigger({
     body: doc.body, cursor: doc.cursor,
-    enabled: ui.inputFocused && !ui.previewMode && !ui.sheet && !ui.tag,
+    // La barra de formato o de medios tiene prioridad sobre las sugerencias de
+    // escritura: no se activa el disparador mientras sustituyen a la fila contextual.
+    enabled: ui.inputFocused && !ui.previewMode && !ui.sheet && !ui.tag
+      && !ui.formatOpen && !media.selectedMedia,
   });
   const actions = useNoteEditorHandlers({
     noteId, doc, media, ui, editorRef, inputRef, router, dialog, showToast,
@@ -72,6 +76,13 @@ export default function NoteEditorScreen() {
   const { previewAttachment, closePreview, selectedMedia, clearSelected } = media;
   const handleBack = doc.handleBack;
   const loaded = doc.loaded;
+  // Fila contextual realmente visible, igual que la decide EditorFooterBar.
+  const toolbarMode = editorToolbarMode({
+    preview: previewMode,
+    selectedMedia: !!selectedMedia,
+    format: formatOpen,
+    writing: ui.inputFocused,
+  });
 
   // Atrás físico Android: primero cierra la UI contextual y solo al final sale.
   // El hook es solo Android y se registra mientras la pantalla tiene foco.
@@ -79,9 +90,12 @@ export default function NoteEditorScreen() {
     if (!loaded) return false;
     if (sheet) { closeSheets(); return true; }
     if (tag) { setTag(null); return true; }
-    if (formatOpen) { closeFormat(); return true; }
+    // La barra de escritura se pinta por delante de cualquier barra de herramientas.
     if (trigger) { dismissTrigger(); return true; }
     if (previewAttachment) { closePreview(); return true; }
+    // Solo consumir formatOpen cuando la barra de formato es la superficie visible;
+    // nunca un estado oculto por la vista previa o un medio seleccionado.
+    if (formatOpen && toolbarMode === 'format') { closeFormat(); return true; }
     if (selectedMedia) { clearSelected(); return true; }
     if (previewMode) { setPreviewMode(false); return true; }
     if (sourceMode) { setSourceMode(false); return true; }
@@ -89,9 +103,9 @@ export default function NoteEditorScreen() {
     void handleBack();
     return true;
   }, [
-    loaded, sheet, tag, formatOpen, trigger, dismissTrigger, previewAttachment, closePreview,
-    selectedMedia, clearSelected, previewMode, setPreviewMode, sourceMode, setSourceMode,
-    handleBack, closeSheets, closeFormat, setTag,
+    loaded, sheet, tag, trigger, dismissTrigger, previewAttachment, closePreview, formatOpen,
+    toolbarMode, selectedMedia, clearSelected, previewMode, setPreviewMode, sourceMode,
+    setSourceMode, handleBack, closeSheets, closeFormat, setTag,
   ]);
   useHardwareBack(handleHardwareBack, loaded);
 
@@ -142,13 +156,15 @@ export default function NoteEditorScreen() {
         onOpenTemplates={actions.openTemplates} onOpenInfo={actions.openNoteInfo} onOpenOutline={actions.openOutline}
         onInsertTemplate={actions.applyTemplate} onCopyMarkdown={() => void actions.copyMarkdown()}
         onInsertDate={actions.insertTodayDate} onDuplicate={() => void actions.duplicateNote()}
+        onSheetHidden={ui.onSheetHidden}
       />
       <NoteOutlineSheet
         visible={ui.sheet === 'outline'} headings={outlineHeadings} onClose={ui.closeSheets}
+        onSheetHidden={ui.onSheetHidden}
       />
       <NoteInfoSheet
         visible={ui.sheet === 'note-info'} body={doc.body} noteId={noteId} workspaceId={doc.workspaceId}
-        onClose={ui.closeSheets}
+        onClose={ui.closeSheets} onSheetHidden={ui.onSheetHidden}
         onOpenNote={(targetId) => { ui.closeSheets(); void actions.openLink('note', targetId); }}
       />
       <ConnectSheet

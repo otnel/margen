@@ -251,13 +251,20 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
                   style={[styles.editBox, { borderColor: c.divider, backgroundColor: c.subtle }]}
                 >
                   <Text style={[theme.typography.label, { color: c.text }]}>Tipo de relación</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <View
+                    accessibilityRole="radiogroup"
+                    accessibilityLabel="Tipo de relación"
+                    style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}
+                  >
                     {EDGE_TYPE_ORDER.map((type) => {
                       const optInfo = EDGE_TYPE_INFO[type];
                       return (
                         <ChoiceChip
                           key={type}
                           label={optInfo.label}
+                          description={optInfo.description}
+                          radio
+                          role="radio"
                           selected={type === editType}
                           disabled={busy}
                           onPress={() => setEditType(type)}

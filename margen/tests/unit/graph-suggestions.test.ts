@@ -23,6 +23,30 @@ describe('grafo', () => {
     expect(() => createEdge({ workspaceId: 'w', sourceId: 'a', targetId: 'a', type: 'relacionada' })).toThrow();
     expect(() => createEdge({ workspaceId: 'w', sourceId: 'a', targetId: 'b', type: 'inventada' as never })).toThrow();
   });
+  test('rechaza tipos heredados de Object.prototype con el mensaje de tipo desconocido', () => {
+    for (const type of ['toString', '__proto__', 'constructor', 'valueOf', 'hasOwnProperty']) {
+      expect(() => canonicalEdgeEndpoints(type as never, 'a', 'b')).toThrow('Tipo de conexión desconocido.');
+      expect(() => createEdge({ workspaceId: 'w', sourceId: 'a', targetId: 'b', type: type as never })).toThrow(
+        'Tipo de conexión desconocido.',
+      );
+      expect(() => edgeDedupKey(type as never, 'a', 'b')).toThrow('Tipo de conexión desconocido.');
+    }
+  });
+  test('connectionCounts cuenta una auto-conexión una sola vez', () => {
+    const selfLoop: Edge = {
+      id: 'self',
+      workspaceId: 'w',
+      sourceId: 'a',
+      targetId: 'a',
+      type: 'relacionada',
+      directed: false,
+      provenance: 'manual',
+      createdAt: '',
+    };
+    expect(connectionCounts([selfLoop])).toEqual(new Map([['a', 1]]));
+    const normal = createEdge({ id: 'e1', workspaceId: 'w', sourceId: 'a', targetId: 'b', type: 'pregunta' });
+    expect(connectionCounts([normal, selfLoop])).toEqual(new Map([['a', 2], ['b', 1]]));
+  });
   test('conteo y descripción', () => {
     const e1 = createEdge({ id: 'e1', workspaceId: 'w', sourceId: 'a', targetId: 'b', type: 'pregunta' });
     const e2 = createEdge({ id: 'e2', workspaceId: 'w', sourceId: 'c', targetId: 'a', type: 'complemento' });

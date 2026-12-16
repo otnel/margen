@@ -15,6 +15,7 @@ import {
 import { importContextPack } from '@/infrastructure/export/packService';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
 import { estimateNodeHeight } from '@/features/canvas/layout';
+import { afterSheetClose } from '@/features/editor/screen/sheetTransition';
 import type { CanvasCamera } from './useCanvasCamera';
 import type { CanvasState } from './useCanvasState';
 
@@ -27,6 +28,8 @@ interface UseCanvasSessionOptions {
   camera: CanvasCamera;
   showToast: (message: string, options?: ToastOptions) => void;
   notice: (options: NoticeOptions) => void;
+  /** Indica si hay una hoja abierta para esperar su salida antes de abrir el selector nativo. */
+  sheetOpen?: boolean;
 }
 
 function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
@@ -52,7 +55,7 @@ function hydrateNotes(list: NoteWithPlacement[]): NoteWithPlacement[] {
  * más nueva gana), refresco con revisión de grafo e importación de paquetes.
  * `resetCanvasSession()` limpia todo el estado transitorio del lienzo.
  */
-export function useCanvasSession({ state, camera, showToast, notice }: UseCanvasSessionOptions) {
+export function useCanvasSession({ state, camera, showToast, notice, sheetOpen = false }: UseCanvasSessionOptions) {
   const {
     workspaceIdRef, loadingRef, notesRef, edgesRef,
     resetTransient, setBusyLabel, setSheet, setSelectedIds,
@@ -70,6 +73,8 @@ export function useCanvasSession({ state, camera, showToast, notice }: UseCanvas
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const graphRevisionRef = useRef(0);
+  const sheetOpenRef = useRef(sheetOpen);
+  sheetOpenRef.current = sheetOpen;
 
   useEffect(() => { notesRef.current = notes; }, [notes, notesRef]);
   useEffect(() => { edgesRef.current = edges; }, [edges, edgesRef]);
@@ -262,7 +267,10 @@ export function useCanvasSession({ state, camera, showToast, notice }: UseCanvas
   }, [loadWorkspace, loadWorkspaces, loadingRef, workspace]);
 
   const importPack = useCallback(async () => {
+    const hadSheet = sheetOpenRef.current;
     setSheet(null);
+    if (hadSheet) await afterSheetClose(true);
+    if (!mountedRef.current) return;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/zip', 'application/x-zip-compressed', '*/*'],
