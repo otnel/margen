@@ -70,3 +70,9 @@ Antes de adoptar:
 - QA nativo: documento mixto en 320/360/430 dp y tablet, fuente ampliada, teclado visible/oculto, formato, selección/deselección, cambios de tamaño, undo/redo, TalkBack/VoiceOver. Verificar que la selección no cambia el tamaño ni la posición relativa de bloques; el viewport puede reducirse cuando aparece la barra. No se afirma WYSIWYG.
 
 - El bloque activo y la vista de lectura comparten el espaciado de flujo; encabezados aislados conservan su escala y código aislado conserva monoespaciado al editar. El Markdown del bloque activo sigue visible. Los medios conservan su identidad React al cambiar el foco entre bloques. Verificar transiciones y altura en dispositivo (no se garantiza igualdad píxel a píxel).
+
+## Instrumentos de dibujo: superficie compacta
+- Encabezado fuera del área táctil de tinta, controles sin círculos de contorno. Fila directa de seis instrumentos, zoom accesible al desplazar la fila y ajuste de vista fijo. Selección por icono, indicador y estado accesible. No añadir paleta fuera del modo de boceto.
+- Regla y compás muestran medida, ajuste numérico opcional y confirmación en la misma fila cuando el ancho lo permite; valores y ayuda solo al solicitarse. Selección de geometría no expande automáticamente el formulario. Los controles pueden envolver con texto ampliado. Mantener errores visibles y todos los valores editables.
+- La geometría de ajuste y zoom usa la región de dibujo real, sin volver a descontar el encabezado. Los paths de tinta y geometría confirmadas se calculan al cambiar los datos, no en cada actualización del trazo vivo. No afirmar latencia nativa medida.
+- QA: 320/360/430 dp, orientación horizontal, teclado de valores, escala de texto, cambio de herramienta sin trazo activo, cancelar/confirmar, centro de zoom, errores de guardado, lector de pantalla y exportación sin controles. Comparar captura de regla/compás cerrado y abierto.
