@@ -382,7 +382,6 @@ export function ModalSurface({
     ? { elevation: darkBoundary ? 8 : 4 }
     : null;
   const panelAccessibility = {
-    accessibilityRole: 'dialog' as const,
     role: 'dialog' as const,
     accessibilityViewIsModal: true,
     accessibilityLabel,

@@ -89,7 +89,7 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
       {mounted ? <StatusBar style="light" /> : null}
       <View
         style={styles.root}
-        accessibilityRole="dialog"
+        role="dialog"
         accessibilityLabel={titleLabel}
         accessibilityViewIsModal
         onAccessibilityEscape={requestClose}
