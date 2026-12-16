@@ -3,7 +3,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
-import { Sheet } from '@/components/Sheet';
+import { CenteredModal } from '@/components/CenteredModal';
 import { TextField } from '@/components/TextField';
 import { useToast } from '@/components/Toast';
 import type { Workspace } from '@/domain/types';
@@ -128,19 +128,19 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   };
 
   return (
-    <Sheet visible title="Espacios" onClose={() => { if (!busy && !switching.current) onClose(); }} testID="workspace-sheet">
+    <CenteredModal visible title="Espacios" onClose={() => { if (!busy && !switching.current) onClose(); }} testID="workspace-sheet">
       <Text style={[theme.typography.metadata, { color: c.muted }]}>
-        Cada espacio guarda sus propias notas, conexiones y adjuntos. Nada se mezcla entre espacios.
+        Elige un espacio o crea uno nuevo. Cada uno guarda sus propias notas, conexiones y adjuntos.
       </Text>
       {workspaces.length > 5 ? (
         <TextField placeholder="Buscar espacio" value={filter} onChangeText={setFilter} autoCapitalize="none" />
       ) : null}
-      <View style={{ gap: 0 }}>
+      <View style={styles.options}>
         {shown.map((ws) => {
           const active = ws.id === activeId;
           if (editingId === ws.id) {
             return (
-              <View key={ws.id} style={[styles.editBox, { borderBottomColor: c.divider }]}>
+              <View key={ws.id} style={[styles.editBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
                 <TextField label="Nombre del espacio" value={editName} onChangeText={setEditName} autoFocus maxLength={60} />
                 <View style={styles.editActions}>
                   <Button label="Cancelar" variant="ghost" onPress={() => setEditingId(null)} disabled={busy} />
@@ -150,11 +150,17 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
             );
           }
           return (
-            <View key={ws.id} style={[styles.row, { borderBottomColor: c.divider }]}>
+            <View
+              key={ws.id}
+              style={[
+                styles.option,
+                { borderColor: active ? c.accent : c.divider, backgroundColor: active ? c.accentSoft : c.surface },
+              ]}
+            >
               <Pressable
-                accessibilityRole="button"
+                accessibilityRole="radio"
                 accessibilityLabel={`${ws.name}${active ? ', espacio activo' : ''}. Cambiar a este espacio.`}
-                accessibilityState={{ selected: active, disabled: busy }}
+                accessibilityState={{ checked: active, disabled: busy }}
                 disabled={busy}
                 onPress={async () => {
                   if (busy || switching.current) return;
@@ -172,17 +178,20 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
                     setBusy(false);
                   }
                 }}
-                style={({ pressed }) => [styles.rowMain, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+                style={({ pressed }) => [styles.optionMain, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
               >
+                <View style={[styles.radioOuter, { borderColor: active ? c.accent : c.controlBorder }]}>
+                  {active ? <View style={[styles.radioDot, { backgroundColor: c.accent }]} /> : null}
+                </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[theme.typography.label, { color: c.text, fontSize: 16 }]} numberOfLines={1}>{ws.name}</Text>
                   {active ? <Text style={[theme.typography.metadata, { color: c.accent, marginTop: 2 }]}>Activo</Text> : null}
                 </View>
                 {active ? <Icon name="check" size={20} color={c.accent} /> : null}
               </Pressable>
-              <IconButton icon="edit" label={`Renombrar ${ws.name}`} onPress={() => startRename(ws)} disabled={busy} />
+              <IconButton icon="edit" label={`Renombrar ${ws.name}`} size={38} iconSize={18} onPress={() => startRename(ws)} disabled={busy} />
               {!active ? (
-                <IconButton icon="trash" label={`Eliminar ${ws.name}`} color={c.danger} onPress={() => confirmDelete(ws)} disabled={busy} />
+                <IconButton icon="trash" label={`Eliminar ${ws.name}`} size={38} iconSize={18} color={c.danger} onPress={() => confirmDelete(ws)} disabled={busy} />
               ) : null}
             </View>
           );
@@ -191,7 +200,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
       </View>
 
       {error ? <Text style={[theme.typography.metadata, { color: c.danger }]} accessibilityLiveRegion="polite">{error}</Text> : null}
-      <View style={[styles.createBox, { borderColor: c.divider }]}>
+      <View style={[styles.createBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
         <TextField
           label="Nuevo espacio"
           placeholder="Nombre del espacio"
@@ -203,14 +212,19 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
         />
         <Button label="Crear espacio" icon="plus" variant="primary" onPress={handleCreate} disabled={busy || !newName.trim()} loading={busy && !!newName.trim()} />
       </View>
-    </Sheet>
+    </CenteredModal>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 56 },
-  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingVertical: 8, paddingRight: 8 },
-  editBox: { paddingVertical: 12, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  options: { gap: 8 },
+  option: {
+    flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, minHeight: 56, paddingRight: 4, overflow: 'hidden',
+  },
+  optionMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 12, paddingVertical: 8 },
+  radioOuter: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  radioDot: { width: 8, height: 8, borderRadius: 4 },
+  editBox: { padding: 12, gap: 8, borderWidth: 1, borderRadius: 12 },
   editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
-  createBox: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10, marginTop: 4 },
+  createBox: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
 });
