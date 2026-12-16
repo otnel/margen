@@ -1,8 +1,8 @@
 import { noteLink, noteLinks } from '../../domain/knowledge';
-import { applyMarkdownFormat, type FormatResult, type TextSelection } from '../../domain/markdown';
+import { applyMarkdownFormat, parseMarkdown, type FormatResult, type InlineSpan, type TextSelection } from '../../domain/markdown';
 import { documentNewline, scanDocumentLines, stripMediaTokens } from '../../domain/mediaTokens';
 import { extractTerms, scoreTerms } from '../../domain/suggestions';
-import { deriveTitle, normalizeText, stripMarkdownInline, truncate } from '../../domain/text';
+import { deriveTitle, normalizeText, stripMarkdownInline } from '../../domain/text';
 
 export interface Trigger extends TextSelection {
   kind: '/' | '@' | '#';
@@ -60,10 +60,47 @@ export function runCommand(body: string, trigger: Trigger, command: Command): Fo
   return null;
 }
 
+function spansText(spans: InlineSpan[]): string {
+  return spans.map(span => span.text).join('');
+}
+
+/** Divide en frases conservando su puntuación original; nunca corta a mitad de frase. */
+function splitSentences(text: string): string[] {
+  const source = text.replace(/\s+/g, ' ').trim();
+  if (!source) return [];
+  const sentences: string[] = [];
+  let start = 0;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch !== '.' && ch !== '!' && ch !== '?' && ch !== '…') continue;
+    if (ch === '.' && i > 0 && i + 1 < source.length && /\d/.test(source[i - 1]) && /\d/.test(source[i + 1])) continue;
+    let end = i + 1;
+    while (end < source.length && /[.!?…]/.test(source[end])) end++;
+    while (end < source.length && /["'”’»)\]]/.test(source[end])) end++;
+    if (end < source.length && !/\s/.test(source[end])) continue;
+    const sentence = source.slice(start, end).trim();
+    if (sentence) sentences.push(sentence);
+    start = end;
+    while (start < source.length && /\s/.test(source[start])) start++;
+    i = start - 1;
+  }
+  const tail = source.slice(start).trim();
+  if (tail) sentences.push(tail);
+  return sentences;
+}
+
 /** Extractive summary: rank by recurring terms, then preserve the author's sentence order. */
 export function summarize(body: string) {
-  const plain = stripMarkdownInline(stripMediaTokens(body)).replace(/^\s*(?:#{1,3}|[-+>])\s+/gm, '');
-  const sentences = plain.split(/(?:[.!?]\s+|[\r\n]+)/).map(s => s.trim()).filter(Boolean);
+  const sentences: string[] = [];
+  for (const block of parseMarkdown(body)) {
+    if (block.type === 'media' || block.type === 'rule' || block.type === 'code') continue;
+    if (block.type === 'list') {
+      for (const item of block.items) sentences.push(...splitSentences(spansText(item)));
+    } else {
+      sentences.push(...splitSentences(spansText(block.spans)));
+    }
+  }
+  if (!sentences.length) return '';
   const frequency = new Map<string, number>();
   const ranked = sentences.map((sentence, index) => {
     const terms = extractTerms(sentence);
@@ -73,9 +110,9 @@ export function summarize(body: string) {
   for (const item of ranked) {
     item.score = item.terms.reduce((sum, term) => sum + (frequency.get(term) ?? 0), 0) / Math.sqrt(item.terms.length || 1);
   }
-  return ranked.filter(item => item.score).sort((a,b) => b.score - a.score)
-    .slice(0, sentences.length > 3 ? 2 : 1).sort((a,b) => a.index - b.index)
-    .map(item => truncate(item.sentence, 160)).join('. ');
+  return ranked.filter(item => item.score).sort((a, b) => b.score - a.score)
+    .slice(0, sentences.length > 3 ? 2 : 1).sort((a, b) => a.index - b.index)
+    .map(item => item.sentence).join(' ');
 }
 
 export type Candidate = { id: string; body: string };

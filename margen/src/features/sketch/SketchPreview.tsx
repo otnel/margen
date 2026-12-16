@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useCallback, useRef } from 'react';
 import Svg, { Path, Rect } from 'react-native-svg';
 import type { SketchDocument } from '@/domain/types';
-import { buildStrokePath, displayInkColor, strokeRenderWidth } from '@/domain/sketch';
-import { elementPath, formatNumber } from '@/domain/geometry';
+import { buildStrokePath, displayInkColor, parseViewBox, resolveSketchViewBox, strokeRenderWidth } from '@/domain/sketch';
+import { elementPath, type Bounds } from '@/domain/geometry';
 
 interface SketchPreviewProps {
   doc: SketchDocument;
@@ -14,15 +14,54 @@ interface SketchPreviewProps {
   geometryColor?: string;
   /** Theme-aware foreground for default ink only; explicit ink colors are preserved. */
   foreground?: string;
+  /** Rectángulo visible en coordenadas del documento ("minX minY ancho alto"). */
+  viewBox?: string;
+  /** Área visible en coordenadas del documento; se usa si `viewBox` no es válido. */
+  bounds?: Bounds;
+  /** Se llama una vez cuando el SVG terminó de medirse. */
+  onReady?: () => void;
 }
 
 /** Miniatura vectorial fiel de un boceto (tinta libre + elementos geométricos). */
-export function SketchPreview({ doc, width, height, background = '#FFFFFF', inkOverride = null, geometryColor = '#171717', foreground = '#171717' }: SketchPreviewProps) {
-  const w = formatNumber(doc.width);
-  const h = formatNumber(doc.height);
+export function SketchPreview({
+  doc,
+  width,
+  height,
+  background = '#FFFFFF',
+  inkOverride = null,
+  geometryColor = '#171717',
+  foreground = '#171717',
+  viewBox,
+  bounds,
+  onReady,
+}: SketchPreviewProps) {
+  const resolvedViewBox = resolveSketchViewBox(doc, { viewBox, bounds });
+  const view = parseViewBox(resolvedViewBox) ?? { minX: 0, minY: 0, maxX: doc.width, maxY: doc.height };
+  const viewWidth = Math.max(0, view.maxX - view.minX);
+  const viewHeight = Math.max(0, view.maxY - view.minY);
+  const notified = useRef(false);
+  const handleLayout = useCallback(() => {
+    if (notified.current) return;
+    notified.current = true;
+    onReady?.();
+  }, [onReady]);
   return (
-    <Svg width={width} height={height} viewBox={`0 0 ${w} ${h}`}>
-      {background ? <Rect x={0} y={0} width={doc.width} height={doc.height} fill={background} /> : null}
+    <Svg
+      width={width}
+      height={height}
+      viewBox={resolvedViewBox}
+      preserveAspectRatio="xMidYMid meet"
+      onLayout={onReady ? handleLayout : undefined}
+    >
+      {background ? (
+        <Rect
+          x={view.minX}
+          y={view.minY}
+          width={viewWidth}
+          height={viewHeight}
+          fill={background}
+        />
+      ) : null}
       {doc.strokes.map((stroke) => (
         <Path
           key={stroke.id}

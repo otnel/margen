@@ -22,6 +22,18 @@ export interface ColorTokens {
   noteSurface: string;
   /** Línea de hoja muy tenue que separa la nota del lienzo sin parecer un campo de formulario. */
   noteHairline: string;
+  /** Texto deshabilitado: ≥4.5:1 sobre canvas, surface y subtle sin usar opacidad global. */
+  disabledText: string;
+  /** Icono deshabilitado: ≥3:1 sobre canvas, surface y subtle. */
+  disabledIcon: string;
+  /** Fondo del visor de imagen y otros medios a pantalla completa. */
+  mediaBackdrop: string;
+  /** Texto e iconos sobre mediaBackdrop. */
+  onMedia: string;
+  /** Velo suave para atenuar contenido sin ocultarlo. */
+  scrimSoft: string;
+  /** Velo fuerte para modales y confirmaciones destructivas. */
+  scrimStrong: string;
 }
 
 export const lightColors: ColorTokens = {
@@ -43,6 +55,12 @@ export const lightColors: ColorTokens = {
   scrim: 'rgba(23, 23, 23, 0.45)',
   noteSurface: '#F7F7F7',
   noteHairline: '#E8E8E8',
+  disabledText: '#6B6B6B',
+  disabledIcon: '#858585',
+  mediaBackdrop: 'rgba(0, 0, 0, 0.92)',
+  onMedia: '#FFFFFF',
+  scrimSoft: 'rgba(23, 23, 23, 0.24)',
+  scrimStrong: 'rgba(23, 23, 23, 0.72)',
 };
 
 export const darkColors: ColorTokens = {
@@ -64,6 +82,12 @@ export const darkColors: ColorTokens = {
   scrim: 'rgba(0, 0, 0, 0.65)',
   noteSurface: '#1B1B1B',
   noteHairline: '#2C2C2C',
+  disabledText: '#909090',
+  disabledIcon: '#7A7A7A',
+  mediaBackdrop: 'rgba(0, 0, 0, 0.94)',
+  onMedia: '#F5F5F5',
+  scrimSoft: 'rgba(0, 0, 0, 0.40)',
+  scrimStrong: 'rgba(0, 0, 0, 0.80)',
 };
 
 export const spacing = {
@@ -79,6 +103,7 @@ export const spacing = {
 export const radius = {
   none: 0,
   sm: 6,
+  control: 8,
   md: 8,
   lg: 12,
   sheet: 20,
@@ -93,7 +118,17 @@ export const controlPressedOpacity = 0.94;
 export const motion = {
   feedback: 120,
   transition: 200,
+  slow: 280,
 } as const;
+
+export const iconSizes = {
+  sm: 16,
+  md: 18,
+  lg: 20,
+  xl: 22,
+  xxl: 24,
+} as const;
+export const iconStroke = 1.7;
 
 export const typography = {
   noteBody: { fontSize: 17, lineHeight: 26, fontWeight: '400' as const },
@@ -105,6 +140,18 @@ export const typography = {
   metadata: { fontSize: 13, lineHeight: 18, fontWeight: '400' as const },
   caption: { fontSize: 12, lineHeight: 16, fontWeight: '400' as const },
   code: { fontSize: 14, lineHeight: 21, fontWeight: '400' as const, fontFamily: 'monospace' },
+  sheetTitle: { fontSize: 20, lineHeight: 26, fontWeight: '600' as const },
+  rowLabel: { fontSize: 15, lineHeight: 20, fontWeight: '500' as const },
+  searchTitle: { fontSize: 17, lineHeight: 24, fontWeight: '600' as const },
+  inputBody: { fontSize: 17, lineHeight: 26, fontWeight: '400' as const },
+  canvasHint: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
+} as const;
+
+// Medidas de composición: columna de lectura, márgenes del editor y ancho de hojas.
+export const layout = {
+  maxReadingColumn: 720,
+  editorPadding: 24,
+  sheetMaxWidth: 520,
 } as const;
 
 // Dimensiones de nodos en unidades de mundo.

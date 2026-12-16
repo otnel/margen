@@ -1,6 +1,24 @@
 import { describe, expect, test } from 'bun:test';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { buildContextPack, validateContextPack, isSafePackPath, CONTEXT_PACK_SCHEMA } from '../../src/domain/contextPack';
+import {
+  buildContextPack,
+  validateContextPack,
+  isSafePackPath,
+  isSafePackEntryPath,
+  CONTEXT_PACK_SCHEMA,
+  MAX_PACK_FILES,
+  MAX_PACK_TOTAL_BYTES,
+  preflightContextPack,
+  preflightPackSize,
+  createPackFileCollector,
+  ContextPackBuildError,
+  PackAbortError,
+  isPackAbortError,
+  throwIfPackAborted,
+  utf8ByteLength,
+  type BuildContextPackInput,
+} from '../../src/domain/contextPack';
+import { zipPackFiles, unzipPackBytes } from '../../src/infrastructure/export/zipService';
 import { createEdge } from '../../src/domain/graph';
 import { createEmptySketch, addStroke, createStroke, addElement } from '../../src/domain/sketch';
 import { createSegment, createCircle } from '../../src/domain/geometry';
@@ -16,14 +34,14 @@ const att = (id: string, noteId: string, kind: Attachment['kind'], name: string,
   id, workspaceId: 'ws1', noteId, kind, name, mime, size: 0, sha256: '', localUri: 'workspaces/ws1/' + id, altText: '', createdAt: '2026-01-01T00:00:00.000Z',
 });
 
-function buildSample() {
+function sampleInput(): BuildContextPackInput {
   const n1 = note('note_a', '# Idea\n\nMemoria y aprendizaje.');
   const n2 = note('note_b', 'Aprendizaje y repaso.');
   const edges = [createEdge({ id: 'edge_1', workspaceId: 'ws1', sourceId: 'note_a', targetId: 'note_b', type: 'relacionada' })];
   const bytes = strToU8('PNG-DEMO-BYTES');
   const sketch = addElement(addStroke(createEmptySketch(), createStroke([{ x: 1, y: 1, p: 0.5 }, { x: 9, y: 9, p: 0.5 }], { id: 'st1' })), createSegment(10, 10, 100, 10, 'sg1'));
   const sketch2 = addElement(sketch, createCircle(50, 50, 20, 'sc1'));
-  return buildContextPack({
+  return {
     workspace: ws, scope: 'workspace', edges, now: '2026-01-02T00:00:00.000Z',
     notes: [
       { note: n1, placement: placement('note_a', 0), attachments: [
@@ -32,7 +50,11 @@ function buildSample() {
       ] },
       { note: n2, placement: placement('note_b', 300), attachments: [] },
     ],
-  });
+  };
+}
+
+function buildSample() {
+  return buildContextPack(sampleInput());
 }
 
 describe('context pack', () => {
@@ -93,5 +115,174 @@ describe('context pack', () => {
       workspace: ws, scope: 'workspace', edges: [],
       notes: [{ note: { ...note('note_x', 'hola'), workspaceId: 'otro' }, placement: placement('note_x', 0), attachments: [] }],
     })).toThrow();
+  });
+
+  test('colector único aplica rutas, duplicados y límites antes de mutar', () => {
+    const collector = createPackFileCollector({ maxFiles: 2, maxTotalBytes: 5 });
+    collector.add('notas/a.md', new Uint8Array([1, 2, 3]));
+    expect(collector.count).toBe(1);
+    expect(collector.totalBytes).toBe(3);
+
+    expect(() => collector.add('notas/a.md', new Uint8Array([1]))).toThrow(ContextPackBuildError);
+    try {
+      collector.add('../evil.md', new Uint8Array([1]));
+      throw new Error('debía fallar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContextPackBuildError);
+      expect((error as ContextPackBuildError).code).toBe('unsafe_path');
+    }
+    try {
+      collector.add('notas/b.md', new Uint8Array([1, 2, 3]));
+      throw new Error('debía fallar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContextPackBuildError);
+      expect((error as ContextPackBuildError).code).toBe('too_large');
+    }
+    expect(collector.count).toBe(1);
+    expect(collector.totalBytes).toBe(3);
+    expect(Object.keys(collector.files)).toEqual(['notas/a.md']);
+
+    collector.add('manifest.json', new Uint8Array([4, 5]));
+    try {
+      collector.add('notas/c.md', new Uint8Array([6]));
+      throw new Error('debía fallar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContextPackBuildError);
+      expect((error as ContextPackBuildError).code).toBe('too_many_files');
+    }
+    expect(collector.count).toBe(2);
+    expect(collector.totalBytes).toBe(5);
+    expect(isSafePackEntryPath('manifest.json')).toBe(true);
+    expect(isSafePackEntryPath('contexto.md')).toBe(true);
+    expect(isSafePackEntryPath('notas/a.md')).toBe(true);
+    expect(isSafePackEntryPath('../manifest.json')).toBe(false);
+  });
+
+  test('buildContextPack aplica los límites del importador con error de dominio', () => {
+    const tooMany = sampleInput();
+    const attachments = Array.from({ length: MAX_PACK_FILES }, (_, i) => ({
+      attachment: att(`att_${i}`, 'note_a', 'file', `f${i}.txt`, 'text/plain'),
+      bytes: new Uint8Array(0),
+    }));
+    tooMany.notes = [{ note: note('note_a', 'hola'), placement: placement('note_a', 0), attachments }];
+    tooMany.edges = [];
+    try {
+      buildContextPack(tooMany);
+      throw new Error('debía fallar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContextPackBuildError);
+      expect((error as ContextPackBuildError).code).toBe('too_many_files');
+    }
+
+    const tooLarge = sampleInput();
+    tooLarge.notes = [{
+      note: note('note_a', 'hola'), placement: placement('note_a', 0),
+      attachments: [{
+        attachment: att('att_big', 'note_a', 'file', 'big.bin', 'application/octet-stream'),
+        // Longitud declarada para probar el límite sin asignar 250 MB en memoria.
+        bytes: { length: MAX_PACK_TOTAL_BYTES + 1 } as unknown as Uint8Array,
+      }],
+    }];
+    tooLarge.edges = [];
+    try {
+      buildContextPack(tooLarge);
+      throw new Error('debía fallar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContextPackBuildError);
+      expect((error as ContextPackBuildError).code).toBe('too_large');
+    }
+
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < MAX_PACK_FILES + 1; i += 1) files[`notas/n${i}.md`] = new Uint8Array(0);
+    const validated = validateContextPack(files);
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) expect(validated.error).toContain('demasiados archivos');
+  });
+
+  test('preflight ligero calcula archivos y rechaza límites antes de construir', () => {
+    const input = sampleInput();
+    const result = preflightContextPack(input);
+    expect(result.ok).toBe(true);
+    expect(result.files).toBe(8);
+    expect(result.bytes).toBe(utf8ByteLength(input.notes[0].note.body) + utf8ByteLength(input.notes[1].note.body) + 14);
+
+    expect(preflightPackSize({ notes: 1, binaryAttachments: 1, sketches: 1, sourceBodies: 1, knownBytes: 10 }))
+      .toEqual({ ok: true, files: 8, bytes: 10 });
+    const many = preflightPackSize({ notes: MAX_PACK_FILES, knownBytes: 0 });
+    expect(many.ok).toBe(false);
+    expect(many.code).toBe('too_many_files');
+    expect(many.error).toContain('demasiados archivos');
+    const heavy = preflightPackSize({ notes: 1, knownBytes: MAX_PACK_TOTAL_BYTES + 1 });
+    expect(heavy.ok).toBe(false);
+    expect(heavy.code).toBe('too_large');
+    expect(preflightPackSize({ notes: 1, knownBytes: MAX_PACK_TOTAL_BYTES }).ok).toBe(true);
+  });
+
+  test('preflight cuenta cuerpos fuente y detecta entradas inválidas', () => {
+    const img = att('att_img', 'note_a', 'image', 'foto.png', 'image/png');
+    const body = 'Hola\n\n![margen](adjunto://att_img)';
+    const input: BuildContextPackInput = {
+      workspace: ws, scope: 'note', edges: [],
+      notes: [{ note: note('note_a', body), placement: placement('note_a', 0), attachments: [{ attachment: img, bytes: strToU8('abc') }] }],
+    };
+    const result = preflightContextPack(input);
+    expect(result.ok).toBe(true);
+    expect(result.files).toBe(6);
+    expect(result.bytes).toBe(utf8ByteLength(body) * 2 + 3);
+
+    expect(preflightContextPack({
+      ...input,
+      notes: [{ ...input.notes[0], note: { ...input.notes[0].note, workspaceId: 'otro' } }],
+    }).code).toBe('invalid_input');
+    expect(preflightContextPack({
+      ...input,
+      notes: [{ ...input.notes[0], attachments: [{ attachment: { ...img, noteId: 'note_b' }, bytes: strToU8('abc') }] }],
+    }).error).toContain('no corresponde');
+    expect(preflightContextPack({
+      ...input,
+      notes: [{ ...input.notes[0], attachments: [{ attachment: img, bytes: null }] }],
+    }).error).toContain('Falta');
+  });
+
+  test('la señal de cancelación produce PackAbortError reconocible', () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(() => throwIfPackAborted(controller.signal)).toThrow(PackAbortError);
+    expect(() => throwIfPackAborted(new AbortController().signal)).not.toThrow();
+
+    try {
+      buildContextPack({ ...sampleInput(), signal: controller.signal });
+      throw new Error('debía cancelar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(PackAbortError);
+      expect(isPackAbortError(error)).toBe(true);
+      expect((error as PackAbortError).code).toBe('PACK_ABORTED');
+    }
+
+    // Simula una señal que se cancela justo después de la comprobación inicial.
+    let reads = 0;
+    const flipping = { get aborted() { reads += 1; return reads > 1; } } as AbortSignal;
+    expect(() => buildContextPack({ ...sampleInput(), signal: flipping })).toThrow(PackAbortError);
+  });
+
+  test('zipService mantiene ida y vuelta y rechaza rutas y bombas', () => {
+    const built = buildSample();
+    const zipped = zipPackFiles(built.files);
+    const unzipped = unzipPackBytes(zipped);
+    expect(unzipped.ok).toBe(true);
+    if (unzipped.ok) expect(Object.keys(unzipped.files).sort()).toEqual(Object.keys(built.files).sort());
+
+    const unsafe = zipSync({ '../evil.md': strToU8('x') });
+    const unsafeResult = unzipPackBytes(unsafe);
+    expect(unsafeResult.ok).toBe(false);
+    if (!unsafeResult.ok) expect(unsafeResult.error).toContain('ruta no permitida');
+
+    const bomb = zipSync({ 'contexto.md': new Uint8Array(2 * 1024 * 1024) });
+    const bombResult = unzipPackBytes(bomb);
+    expect(bombResult.ok).toBe(false);
+    if (!bombResult.ok) expect(bombResult.error).toContain('expansión anormal');
+
+    const badZip = unzipPackBytes(new Uint8Array([1, 2, 3]));
+    expect(badZip.ok).toBe(false);
   });
 });

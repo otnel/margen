@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
+import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Icon, type IconName } from '@/components/Icon';
 import { type PopoverMargins, type PopoverRect, placePopover } from './popover';
 
@@ -11,13 +12,15 @@ interface AnchoredPopoverProps {
   anchor: PopoverRect;
   size: { w: number; h: number };
   onClose: () => void;
+  /** Optional Android hardware-back handler; falls back to the canvas behavior otherwise. */
+  onRequestClose?: () => void;
   children: React.ReactNode;
   nonModal?: boolean;
   testID?: string;
 }
 
 /** Menú flotante junto a un objeto del lienzo. Sin fondo oscuro ni hoja modal. */
-export function AnchoredPopover({ anchor, size, onClose, children, nonModal = false, testID }: AnchoredPopoverProps) {
+export function AnchoredPopover({ anchor, size, onClose, onRequestClose, children, nonModal = false, testID }: AnchoredPopoverProps) {
   const theme = useTheme();
   const c = theme.colors;
   const insets = useSafeAreaInsets();
@@ -26,6 +29,16 @@ export function AnchoredPopover({ anchor, size, onClose, children, nonModal = fa
   const availableWidth = Math.max(1, width - insets.left - insets.right - 24);
   const popoverWidth = Math.min(size.w, availableWidth);
   const [measured, setMeasured] = useState(0);
+  const requestCloseRef = useRef(onRequestClose ?? onClose);
+  requestCloseRef.current = onRequestClose ?? onClose;
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      requestCloseRef.current();
+      return true;
+    });
+    return () => subscription.remove();
+  }, []);
   const margins: PopoverMargins = { top: insets.top, bottom: insets.bottom, left: insets.left, right: insets.right, margin: 12, gap: 10 };
   const pos = placePopover(anchor, { w: popoverWidth, h: Math.min(maxHeight, measured || size.h) }, { width, height }, margins);
   return (
@@ -39,7 +52,7 @@ export function AnchoredPopover({ anchor, size, onClose, children, nonModal = fa
         onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'dismiss') onClose(); }}
         style={[
           styles.popover,
-          { left: pos.x, top: pos.y, width: popoverWidth, maxHeight, backgroundColor: c.surface, borderColor: c.divider },
+          { left: pos.x, top: pos.y, width: popoverWidth, maxHeight, backgroundColor: c.surface, borderColor: c.controlBorder },
         ]}
       >
         <ScrollView bounces={false} keyboardShouldPersistTaps="handled" onContentSizeChange={(_w, h) => setMeasured(h + 10)} style={{ flexGrow: 0, flexShrink: 1 }}>
@@ -49,6 +62,8 @@ export function AnchoredPopover({ anchor, size, onClose, children, nonModal = fa
     </View>
   );
 }
+
+const rowMinHeight = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 
 interface PopoverRowProps {
   icon?: IconName;
@@ -72,14 +87,20 @@ export function PopoverRow({ icon, label, onPress, danger, disabled, testID, tra
       disabled={disabled}
       onPress={onPress}
       testID={testID}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.subtle : 'transparent' }, disabled && styles.disabled]}
+      android_ripple={{ color: c.subtle }}
+      style={({ pressed }) => [
+        styles.row,
+        { minHeight: rowMinHeight, backgroundColor: pressed && !disabled ? c.subtle : 'transparent' },
+        pressed && !disabled ? { opacity: controlPressedOpacity } : null,
+        disabled && styles.disabled,
+      ]}
     >
       {icon ? (
         <View style={styles.rowIcon}>
           <Icon name={icon} size={18} color={fg} />
         </View>
       ) : null}
-      <Text style={[theme.typography.label, { color: fg, flex: 1 }]}  >{label}</Text>
+      <Text style={[theme.typography.label, { color: fg, flex: 1 }]} numberOfLines={1}>{label}</Text>
       {trailing ?? null}
     </Pressable>
   );
@@ -98,39 +119,90 @@ interface ConnectionHandleProps {
   onDragMove: (id: string, worldX: number, worldY: number) => void;
   onDragEnd: (id: string, worldX: number, worldY: number) => void;
   onDragCancel: () => void;
+  /** Optional UI-thread preview coordinates written during the drag (world space). */
+  previewX?: SharedValue<number>;
+  previewY?: SharedValue<number>;
   testID?: string;
 }
 
 /** Punto de conexión que aparece solo al seleccionar una nota; se arrastra hasta otra nota. */
-export function ConnectionHandle({
-  sourceId, anchorWorld, originX, originY, zoom, camZ, onActivate, onDragStart, onDragMove, onDragEnd, onDragCancel, testID,
+export const ConnectionHandle = memo(function ConnectionHandle({
+  sourceId, anchorWorld, originX, originY, zoom, camZ, onActivate, onDragStart, onDragMove, onDragEnd, onDragCancel, previewX, previewY, testID,
 }: ConnectionHandleProps) {
   const theme = useTheme();
   const c = theme.colors;
   const z = Math.max(0.15, zoom);
   const size = (Platform.OS === 'android' ? 48 : 44) / z;
+
+  // Coalesce JS drag callbacks to one per animation frame to avoid redundant renders.
+  const onDragMoveRef = useRef(onDragMove);
+  onDragMoveRef.current = onDragMove;
+  const onDragEndRef = useRef(onDragEnd);
+  onDragEndRef.current = onDragEnd;
+  const onDragCancelRef = useRef(onDragCancel);
+  onDragCancelRef.current = onDragCancel;
+  const pendingMoveRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const flushMove = useCallback(() => {
+    frameRef.current = null;
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (pending) onDragMoveRef.current(pending.id, pending.x, pending.y);
+  }, []);
+  const queueMove = useCallback((id: string, x: number, y: number) => {
+    pendingMoveRef.current = { id, x, y };
+    if (frameRef.current == null) {
+      frameRef.current = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(flushMove)
+        : (setTimeout(flushMove, 16) as unknown as number);
+    }
+  }, [flushMove]);
+  const clearPendingMove = useCallback(() => {
+    if (frameRef.current != null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameRef.current);
+      else clearTimeout(frameRef.current as unknown as ReturnType<typeof setTimeout>);
+      frameRef.current = null;
+    }
+    pendingMoveRef.current = null;
+  }, []);
+  const finishDrag = useCallback((id: string, x: number, y: number) => {
+    clearPendingMove();
+    onDragEndRef.current(id, x, y);
+  }, [clearPendingMove]);
+  const cancelDrag = useCallback(() => {
+    clearPendingMove();
+    onDragCancelRef.current();
+  }, [clearPendingMove]);
+  useEffect(() => () => clearPendingMove(), [clearPendingMove]);
+
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .minDistance(6)
       .onStart(() => {
         'worklet';
+        if (previewX) previewX.value = anchorWorld.x;
+        if (previewY) previewY.value = anchorWorld.y;
         runOnJS(onDragStart)(sourceId);
       })
       .onUpdate((e) => {
         'worklet';
         const wx = anchorWorld.x + e.translationX / camZ.value;
         const wy = anchorWorld.y + e.translationY / camZ.value;
-        runOnJS(onDragMove)(sourceId, wx, wy);
+        if (previewX) previewX.value = wx;
+        if (previewY) previewY.value = wy;
+        runOnJS(queueMove)(sourceId, wx, wy);
       })
       .onEnd((e) => {
         'worklet';
         const wx = anchorWorld.x + e.translationX / camZ.value;
         const wy = anchorWorld.y + e.translationY / camZ.value;
-        runOnJS(onDragEnd)(sourceId, wx, wy);
+        if (previewX) previewX.value = wx;
+        if (previewY) previewY.value = wy;
+        runOnJS(finishDrag)(sourceId, wx, wy);
       })
       .onFinalize((_e, success) => {
         'worklet';
-        if (!success) runOnJS(onDragCancel)();
+        if (!success) runOnJS(cancelDrag)();
       });
     const tap = Gesture.Tap()
       .maxDuration(300)
@@ -140,7 +212,7 @@ export function ConnectionHandle({
         if (success) runOnJS(onActivate)(sourceId);
       });
     return Gesture.Race(pan, tap);
-  }, [sourceId, anchorWorld.x, anchorWorld.y, camZ, onActivate, onDragStart, onDragMove, onDragEnd, onDragCancel]);
+  }, [sourceId, anchorWorld.x, anchorWorld.y, camZ, onActivate, onDragStart, queueMove, finishDrag, cancelDrag, previewX, previewY]);
 
   return (
     <GestureDetector gesture={gesture}>
@@ -178,7 +250,7 @@ export function ConnectionHandle({
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 interface HintChipProps {
   label: string;

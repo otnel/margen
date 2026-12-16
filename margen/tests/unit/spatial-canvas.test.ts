@@ -1,5 +1,20 @@
 import { describe, expect, test } from 'bun:test';
-import { detailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, nearestEdge, queryNotes, visibleWorld } from '../../src/features/canvas/spatial';
+import {
+  boundRouteList,
+  buildCanvasRoutes,
+  detailLevel,
+  groupConnections,
+  groupNotes,
+  hitCanvasRoutes,
+  indexNotes,
+  nearestEdge,
+  queryNotes,
+  RouteCache,
+  routeCacheKey,
+  selectRoutes,
+  TOTAL_ROUTE_BUDGET,
+  visibleWorld,
+} from '../../src/features/canvas/spatial';
 import { edgeLabelPoint, rectForNote, routeEdge } from '../../src/features/canvas/layout';
 import type { Edge, NoteWithPlacement } from '../../src/domain/types';
 
@@ -54,5 +69,64 @@ describe('spatial canvas', () => {
       id, workspaceId:'w', sourceId, targetId, type:'relacionada', directed:false, provenance:'manual', createdAt:'',
     });
     expect(groupConnections(notes,[edge('1','a','c'),edge('2','b','c'),edge('3','a','b')])).toEqual([{source:'0:0',target:'2:0',count:2}]);
+  });
+});
+
+describe('presupuestos y caché de rutas', () => {
+  test('boundRouteList limita el total conservando ids prioritarios', () => {
+    const items = Array.from({ length: 10 }, (_, i) => ({ id: 'e' + i }));
+    const capped = boundRouteList(items, (item) => item.id, { limit: 4, priorityIds: ['e7', 'e2'] });
+    expect(capped.map((item) => item.id)).toEqual(['e0', 'e1', 'e2', 'e7']);
+    expect(boundRouteList(items, (item) => item.id, { limit: 0, priorityIds: ['e1'] })).toEqual([]);
+    expect(boundRouteList(items.slice(0, 2), (item) => item.id, { limit: 5 })).toEqual(items.slice(0, 2));
+  });
+
+  test('selectRoutes acota también las conexiones internas y respeta prioridades', () => {
+    const internal = Array.from({ length: 8 }, (_, i) => ({ edgeId: 'in' + i, internal: true }));
+    const external = Array.from({ length: 6 }, (_, i) => ({ edgeId: 'ex' + i, internal: false, distanceSq: i }));
+    const selected = selectRoutes([...internal, ...external], { denseEdgeBudget: 5, totalRouteBudget: 5, priorityEdgeIds: ['ex4'] }).selected;
+    expect(selected.size).toBe(5);
+    expect(selected.has('ex4')).toBe(true);
+    expect([...selected].filter((id) => id.startsWith('in')).length).toBe(4);
+    const normal = selectRoutes([...internal.slice(0, 2), ...external], { denseEdgeBudget: 5 }).selected;
+    expect(normal.size).toBe(5);
+    expect(normal.has('in0') && normal.has('in1')).toBe(true);
+    expect(normal.has('ex0') && normal.has('ex1') && normal.has('ex2')).toBe(true);
+    expect(TOTAL_ROUTE_BUDGET).toBeGreaterThanOrEqual(300);
+  });
+
+  test('buildCanvasRoutes integra presupuesto total, prioridad y caché estable', () => {
+    const a = note('a', 0, 0), b = note('b', 400, 0);
+    const edges = Array.from({ length: 12 }, (_, i) => ({
+      id: 'edge' + i, workspaceId: 'w', sourceId: 'a', targetId: 'b',
+      type: 'relacionada' as const, directed: false, provenance: 'manual' as const, createdAt: '',
+    }));
+    const limited = buildCanvasRoutes([a, b], edges, 'detail', undefined, undefined, { totalRouteBudget: 5, priorityEdgeIds: ['edge9'] });
+    expect(limited.length).toBe(5);
+    expect(limited.some((item) => item.edge.id === 'edge9')).toBe(true);
+
+    const cache = new RouteCache(4);
+    const first = buildCanvasRoutes([a, b], edges.slice(0, 2), 'detail', undefined, undefined, { cache, revision: 'r1' });
+    const second = buildCanvasRoutes([a, b], edges.slice(0, 2), 'detail', undefined, undefined, { cache, revision: 'r1' });
+    expect(second[0].route).toBe(first[0].route);
+    const revised = buildCanvasRoutes([a, b], edges.slice(0, 2), 'detail', undefined, undefined, { cache, revision: 'r2' });
+    expect(revised[0].route).not.toBe(first[0].route);
+    expect(cache.size).toBeLessThanOrEqual(4);
+  });
+
+  test('routeCacheKey cambia con revisión y obstáculos, no con el mismo layout', () => {
+    const a = rectForNote(note('a', 0, 0)), b = rectForNote(note('b', 400, 0));
+    const base = routeCacheKey('e', a, b, { revision: 1 });
+    expect(routeCacheKey('e', a, b, { revision: 1 })).toBe(base);
+    expect(routeCacheKey('e', a, b, { revision: 2 })).not.toBe(base);
+    expect(routeCacheKey('e', a, b, { revision: 1, obstacles: [{ x: 200, y: 0, w: 100, h: 80 }] })).not.toBe(base);
+    const cache = new RouteCache(2);
+    const route = routeEdge(a, b, []);
+    cache.set('one', route);
+    cache.set('two', route);
+    expect(cache.get('one')).toBe(route);
+    cache.set('three', route);
+    expect(cache.size).toBe(2);
+    expect(cache.get('two')).toBeUndefined();
   });
 });

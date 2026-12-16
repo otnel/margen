@@ -1,3 +1,4 @@
+import type { IconName } from '../../components/Icon';
 import { clamp } from '../../domain/geometry';
 
 export type SketchTool = 'pen' | 'eraser' | 'ruler' | 'compass' | 'select' | 'hand';
@@ -5,6 +6,53 @@ export const sketchToolOrder: readonly SketchTool[] = ['pen', 'eraser', 'ruler',
 export const MIN_SKETCH_SCALE = 0.001;
 export const MAX_SKETCH_SCALE = 8;
 export interface SketchViewState { scale: number; tx: number; ty: number }
+
+export interface SketchToolMeta {
+  icon: IconName;
+  label: string;
+  hint: string;
+}
+
+/** Etiquetas, descripciones e iconos de las seis herramientas principales. */
+export const sketchToolMeta: Readonly<Record<SketchTool, SketchToolMeta>> = {
+  pen: { icon: 'pen', label: 'Lápiz', hint: 'Dibuja trazos libres.' },
+  eraser: { icon: 'eraser', label: 'Borrador', hint: 'Retira trazos u objetos completos.' },
+  ruler: { icon: 'ruler', label: 'Regla', hint: 'Traza segmentos alineados.' },
+  compass: { icon: 'compass', label: 'Compás', hint: 'Construye círculos o arcos.' },
+  select: { icon: 'check-square', label: 'Seleccionar', hint: 'Edita un objeto geométrico.' },
+  hand: { icon: 'hand', label: 'Mover lienzo', hint: 'Desplaza la hoja sin dibujar.' },
+};
+
+/** Instrumentos auxiliares opcionales (medir, transportador, cuadrícula). */
+export type SketchAuxTool = 'measure' | 'protractor' | 'grid';
+export const sketchAuxToolOrder: readonly SketchAuxTool[] = ['measure', 'protractor', 'grid'];
+export interface SketchInstrumentMeta {
+  label: string;
+  hint: string;
+}
+export const sketchAuxToolMeta: Readonly<Record<SketchAuxTool, SketchInstrumentMeta>> = {
+  measure: { label: 'Medir', hint: 'Mide la distancia entre dos puntos.' },
+  protractor: { label: 'Transportador', hint: 'Mide un ángulo o construye uno con valor definido.' },
+  grid: { label: 'Cuadrícula', hint: 'Ajusta y alinea los trazos a una cuadrícula opcional.' },
+};
+export type SketchInstrument = SketchTool | SketchAuxTool;
+export const sketchInstrumentMeta: Readonly<Record<SketchInstrument, SketchInstrumentMeta>> = {
+  pen: sketchToolMeta.pen,
+  eraser: sketchToolMeta.eraser,
+  ruler: sketchToolMeta.ruler,
+  compass: sketchToolMeta.compass,
+  select: sketchToolMeta.select,
+  hand: sketchToolMeta.hand,
+  measure: sketchAuxToolMeta.measure,
+  protractor: sketchAuxToolMeta.protractor,
+  grid: sketchAuxToolMeta.grid,
+};
+
+/** Porcentaje visible de zoom (p. ej. "100%"). Un valor inválido se muestra como 100%. */
+export function sketchScaleLabel(scale: number): string {
+  const safe = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return `${Math.round(safe * 100)}%`;
+}
 
 /** The drawing viewport starts below the header, not at the screen origin. */
 export function fitSketchViewport(w: number, h: number, paperW: number, paperH: number): SketchViewState {

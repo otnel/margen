@@ -50,3 +50,30 @@ test('first revision uses the same verified publish protocol without a prior fil
   expect(f.files.get('new')).toEqual(f.bytes);
   expect(f.files.has('old')).toBe(true);
 });
+
+test('reusing the current revision path is rejected before writing',async()=>{
+  const f=fixture();
+  await expect(commitSketchRevision('old','old',f.bytes,f.storage)).rejects.toThrow();
+  expect(f.current()).toBe('old');
+  expect(f.files.has('old')).toBe(true);
+  expect(f.files.size).toBe(1);
+});
+
+test('a cleanup failure after publish keeps the verified revision and reports success',async()=>{
+  const f=fixture();
+  const storage={...f.storage,cleanup:()=>{throw new Error('disk busy');}};
+  const info=await commitSketchRevision('old','new',f.bytes,storage);
+  expect(info).toEqual({size:f.bytes.length,sha256:sha256Hex(f.bytes)});
+  expect(f.current()).toBe('new');
+  expect(f.files.has('new')).toBe(true);
+});
+
+test('a cleanup failure during verification failure preserves the original error',async()=>{
+  const f=fixture('read');
+  const storage={...f.storage,cleanup:()=>{throw new Error('disk busy');}};
+  await expect(commitSketchRevision('old','new',f.bytes,storage)).rejects.toThrow('verificar');
+  expect(f.current()).toBe('old');
+  expect(f.files.has('old')).toBe(true);
+  // La limpieza fallida deja un archivo huérfano, pero la fuente activa sigue intacta.
+  expect(f.files.has('new')).toBe(true);
+});

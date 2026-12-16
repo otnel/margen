@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { placePopover } from '../../src/features/canvas/popover';
 import { allocateConnectorPorts, buildCanvasRoutes, hitCanvasRoutes, stableDetailLevel } from '../../src/features/canvas/spatial';
-import { composeNote } from '../../src/features/canvas/composition';
+import { composeNote, canvasText } from '../../src/features/canvas/composition';
 import {
   edgeArrowD,
   edgePathD,
@@ -54,9 +54,26 @@ describe('sistema de composición de notas', () => {
     expect(comp.width).toBeGreaterThan(composeNote(note('Memoria')).width);
     const prose = composeNote(note('Apuntes de lectura\nUna nota larga sobre memoria, aprendizaje y repaso espaciado para recordar mejor.'));
     expect(prose.kind).toBe('prose');
-    expect(prose.displayExcerpt).toBe('');
-    expect(prose.displayTitle).toContain('Una nota larga');
-    expect(prose.titleFontWeight).toBe('400');
+    expect(prose.surface).toBe('paper');
+    expect(prose.displayTitle).toBe('Apuntes de lectura');
+    expect(prose.displayExcerpt).toContain('Una nota larga');
+    expect(prose.width).toBe(236);
+    expect(prose.titleFontSize).toBe(17);
+    expect(prose.titleLineHeight).toBe(24);
+    expect(prose.titleFontWeight).toBe('600');
+    expect(prose.excerptFontSize).toBe(14);
+    expect(prose.excerptLineHeight).toBe(21);
+    expect(prose.maxExcerptLines).toBe(4);
+    expect(prose.maxTitleLines).toBeLessThanOrEqual(3);
+  });
+
+  test('canvasText separa título y extracto en prosa y conserva encabezados', () => {
+    const prose = canvasText('Apuntes de lectura\nUna nota larga sobre memoria.\nOtra línea breve.', 'prose');
+    expect(prose.title.map(span => span.text).join('')).toBe('Apuntes de lectura');
+    expect(prose.excerpt.map(span => span.text).join('')).toBe('Una nota larga sobre memoria.\nOtra línea breve.');
+    const heading = canvasText('# Viaje\n\nDía uno', 'heading');
+    expect(heading.title.map(span => span.text).join('')).toBe('Viaje');
+    expect(heading.excerpt.map(span => span.text).join('')).toBe('Día uno');
   });
 
   test('una imagen manda y un bloque de código usa monoespaciada', () => {
@@ -189,6 +206,28 @@ test('context menu stays beside its source and inside safe areas', () => {
   expect(result.y).toBeGreaterThanOrEqual(anchor.y + anchor.h);
   expect(result.x).toBeGreaterThanOrEqual(12);
   expect(result.x + 204).toBeLessThanOrEqual(388);
+});
+
+test('context menu respects side and bottom safe areas when anchored at the corner', () => {
+  const anchor = { x: 330, y: 700, w: 60, h: 60 };
+  const viewport = { width: 400, height: 800 };
+  const insets = { top: 44, bottom: 34, left: 20, right: 16 };
+  const size = { w: 200, h: 150 };
+  const result = placePopover(anchor, size, viewport, insets);
+  expect(result.x).toBeGreaterThanOrEqual(insets.left + 12);
+  expect(result.x + size.w).toBeLessThanOrEqual(viewport.width - insets.right - 12);
+  expect(result.y).toBeGreaterThanOrEqual(insets.top + 12);
+  expect(result.y + size.h).toBeLessThanOrEqual(viewport.height - insets.bottom - 12);
+});
+
+test('oversized popover stays pinned inside the top-left safe area', () => {
+  const result = placePopover(
+    { x: 100, y: 100, w: 10, h: 10 },
+    { w: 1000, h: 2000 },
+    { width: 400, height: 800 },
+    { top: 40, bottom: 24, left: 8, right: 8 },
+  );
+  expect(result).toEqual({ x: 20, y: 52 });
 });
 
 test('zoom thresholds have hysteresis in both directions', () => {

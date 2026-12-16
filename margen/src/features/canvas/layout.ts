@@ -341,6 +341,49 @@ function pointInInflated(p: Point, o: Rect, inflate: number): boolean {
   return p.x >= o.x - inflate && p.x <= o.x + o.w + inflate && p.y >= o.y - inflate && p.y <= o.y + o.h + inflate;
 }
 
+/** Liang–Barsky segment vs inflated rect; avoids sampling straight routes. */
+function segmentIntersectsInflated(ax: number, ay: number, bx: number, by: number, o: Rect, inflate: number): boolean {
+  const left = o.x - inflate;
+  const right = o.x + o.w + inflate;
+  const top = o.y - inflate;
+  const bottom = o.y + o.h + inflate;
+  if ((ax < left && bx < left) || (ax > right && bx > right) || (ay < top && by < top) || (ay > bottom && by > bottom)) return false;
+  const dx = bx - ax;
+  const dy = by - ay;
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [ax - left, right - ax, ay - top, bottom - ay];
+  for (let i = 0; i < 4; i += 1) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return false;
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return true;
+}
+
+/** Conservative control-point bounds: only curves near an obstacle get sampled. */
+function curveMayHitInflated(g: EdgeGeometry, o: Rect, inflate: number): boolean {
+  const left = o.x - inflate;
+  const right = o.x + o.w + inflate;
+  const top = o.y - inflate;
+  const bottom = o.y + o.h + inflate;
+  const minX = Math.min(g.p1x, g.c1x, g.c2x, g.p2x);
+  const maxX = Math.max(g.p1x, g.c1x, g.c2x, g.p2x);
+  const minY = Math.min(g.p1y, g.c1y, g.c2y, g.p2y);
+  const maxY = Math.max(g.p1y, g.c1y, g.c2y, g.p2y);
+  return maxX >= left && minX <= right && maxY >= top && minY <= bottom;
+}
+
 function pathHitsRect(samples: Point[], rect: Rect, inflate: number): boolean {
   const left = rect.x - inflate, right = rect.x + rect.w + inflate;
   const top = rect.y - inflate, bottom = rect.y + rect.h + inflate;
@@ -525,15 +568,33 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     g.labelX = (g.p1x + 3 * g.c1x + 3 * g.c2x + g.p2x) / 8;
     g.labelY = (g.p1y + 3 * g.c1y + 3 * g.c2y + g.p2y) / 8;
   }
-  const naturalSamples = sampleGeometry(g, 24);
-  const blocked = obstacles.some(o => pathHitsRect(naturalSamples, o, clearance));
+
+  // Test obstacles analytically first; only sample curves whose control hull
+  // actually overlaps an inflated obstacle. Straight paths never sample.
+  let naturalSamples: Point[] | null = null;
+  const samplesOf = () => naturalSamples ?? (naturalSamples = sampleGeometry(g, 24));
+  let blocked = false;
+  for (const o of obstacles) {
+    if (g.kind === 'straight') {
+      if (segmentIntersectsInflated(g.p1x, g.p1y, g.p2x, g.p2y, o, clearance)) {
+        blocked = true;
+        break;
+      }
+    } else if (curveMayHitInflated(g, o, clearance) && pathHitsRect(samplesOf(), o, clearance)) {
+      blocked = true;
+      break;
+    }
+  }
   if (!blocked) {
+    // Samples are materialized lazily for hit testing / arrow bases.
     return {
       kind: g.kind,
       d: geometryToD(g),
       arrowBase: arrowBaseOfGeometry(g),
       labelPoint: { x: g.labelX, y: g.labelY },
-      samples: naturalSamples,
+      get samples() {
+        return samplesOf();
+      },
     };
   }
 

@@ -1,18 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
-import type { PackScope } from '@/domain/contextPack';
-import { deriveSummary, estimateTokens } from '@/domain/text';
+import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { isPackAbortError, PackAbortError, type PackScope } from '@/domain/contextPack';
+import { deriveSummary, estimateTokens, type NoteSummary } from '@/domain/text';
 import type { Edge, NoteWithPlacement, Workspace } from '@/domain/types';
 import {
   buildExport,
   copyMarkdownToClipboard,
   shareContextPackZip,
   shareMarkdown,
+  type ExportResult,
+  type PackPhase,
 } from '@/infrastructure/export/packService';
 
 interface ExportSheetProps {
@@ -28,6 +31,37 @@ interface ExportSheetProps {
 interface ScopeOption {
   scope: PackScope;
   label: string;
+}
+
+type ExportMode = 'zip' | 'md' | 'copy';
+type ExportPhase = PackPhase | 'share';
+
+const PAGE_SIZE = 40;
+const MIN_TARGET = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+const ROW_MIN_HEIGHT = Math.max(48, MIN_TARGET);
+
+const PHASE_LABELS: Record<ExportPhase, string> = {
+  collect: 'Reuniendo notas',
+  read: 'Leyendo adjuntos y calculando hashes',
+  build: 'Empaquetando archivos',
+  zip: 'Comprimiendo paquete',
+  share: 'Abriendo opciones para compartir',
+  extract: 'Descomprimiendo paquete',
+  validate: 'Validando paquete',
+  write: 'Guardando archivos',
+  restore: 'Restaurando espacio',
+};
+
+function successMessage(mode: ExportMode): string {
+  if (mode === 'zip') return 'Contexto preparado para compartir.';
+  if (mode === 'md') return 'Markdown preparado para compartir.';
+  return 'Contexto copiado al portapapeles.';
+}
+
+async function performShare(mode: ExportMode, result: ExportResult, workspaceName: string): Promise<void> {
+  if (mode === 'zip') await shareContextPackZip(result, workspaceName);
+  else if (mode === 'md') await shareMarkdown(result, workspaceName);
+  else await copyMarkdownToClipboard(result);
 }
 
 function computeScopeIds(
@@ -62,8 +96,25 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
   const [included, setIncluded] = useState<Set<string>>(
     () => new Set(computeScopeIds(initialScope, notes, edges, initialBaseIds)),
   );
-  const [busy, setBusy] = useState<'zip' | 'md' | 'copy' | null>(null);
+  const [busy, setBusy] = useState<ExportMode | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number; phase: ExportPhase } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ mode: ExportMode; reuse: boolean } | null>(null);
+  const [cancelled, setCancelled] = useState(false);
+  const [completed, setCompleted] = useState<{ mode: ExportMode; result: ExportResult } | null>(null);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
+
+  const summaries = useMemo(() => {
+    const map = new Map<string, NoteSummary>();
+    for (const n of notes) map.set(n.id, deriveSummary(n.body));
+    return map;
+  }, [notes]);
 
   const options = useMemo<ScopeOption[]>(() => {
     const list: ScopeOption[] = [];
@@ -83,17 +134,34 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
     const ids = new Set(computeScopeIds(scope, notes, edges, initialBaseIds));
     return notes
       .filter((n) => ids.has(n.id))
-      .sort((a, b) => deriveSummary(a.body).title.localeCompare(deriveSummary(b.body).title));
-  }, [scope, notes, edges, initialBaseIds]);
+      .sort((a, b) => (summaries.get(a.id)?.title ?? '').localeCompare(summaries.get(b.id)?.title ?? ''));
+  }, [scope, notes, edges, initialBaseIds, summaries]);
+
+  const visibleCandidates = useMemo(
+    () => scopeCandidates.slice(0, visibleCount),
+    [scopeCandidates, visibleCount],
+  );
+  const remainingNotes = Math.max(0, scopeCandidates.length - visibleCandidates.length);
+
+  const clearFeedback = () => {
+    setError(null);
+    setFailed(null);
+    setCancelled(false);
+  };
 
   const changeScope = (next: PackScope) => {
+    if (busy) return;
     setScope(next);
-    setError(null);
+    clearFeedback();
+    setCompleted(null);
+    setVisibleCount(PAGE_SIZE);
     setIncluded(new Set(computeScopeIds(next, notes, edges, initialBaseIds)));
   };
 
   const toggle = (id: string) => {
-    setError(null);
+    if (busy) return;
+    clearFeedback();
+    setCompleted(null);
     setIncluded((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -107,42 +175,119 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
     () => edges.filter((e) => included.has(e.sourceId) && included.has(e.targetId)),
     [edges, included],
   );
-  const attachmentCount = includedNotes.reduce((sum, n) => sum + n.attachmentCount, 0);
-  const tokens = includedNotes.reduce((sum, n) => sum + estimateTokens(n.body), 0);
+  const stats = useMemo(() => {
+    let attachmentCount = 0;
+    let tokens = 0;
+    for (const n of includedNotes) {
+      attachmentCount += n.attachmentCount;
+      tokens += estimateTokens(n.body);
+    }
+    return { attachmentCount, tokens };
+  }, [includedNotes]);
+  const { attachmentCount, tokens } = stats;
   const allChecked = scopeCandidates.length > 0 && scopeCandidates.every((n) => included.has(n.id));
 
-  const runExport = async (mode: 'zip' | 'md' | 'copy') => {
+  const handleClose = () => {
+    if (busy) return;
+    onClose();
+  };
+
+  const runExport = async (mode: ExportMode) => {
+    if (busy) return;
     if (!includedNotes.length) {
       setError('Selecciona al menos una nota para exportar.');
+      setFailed(null);
+      setCancelled(false);
+      setCompleted(null);
       return;
     }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(mode);
+    setCancelling(false);
     setError(null);
+    setFailed(null);
+    setCancelled(false);
+    setCompleted(null);
+    setProgress({ done: 0, total: 1, phase: 'collect' });
     try {
       const excluded = scopeCandidates
         .filter((n) => !included.has(n.id))
         .map((n) => ({ id: n.id, reason: 'excluded_by_user' }));
-      const result = await buildExport({ workspace, scope, noteIds: includedNotes.map((n) => n.id), excluded });
-      if (mode === 'zip') {
-        await shareContextPackZip(result, workspace.name);
-        showToast('Contexto preparado para compartir.');
-      } else if (mode === 'md') {
-        await shareMarkdown(result, workspace.name);
-        showToast('Markdown preparado para compartir.');
-      } else {
-        await copyMarkdownToClipboard(result);
-        showToast('Contexto copiado al portapapeles.');
-      }
-      onClose();
+      const result = await buildExport(
+        { workspace, scope, noteIds: includedNotes.map((n) => n.id), excluded },
+        {
+          signal: controller.signal,
+          onProgress: (done, total, phase) => {
+            if (!controller.signal.aborted) setProgress({ done, total, phase });
+          },
+        },
+      );
+      if (controller.signal.aborted) throw new PackAbortError();
+      setProgress({ done: 1, total: 1, phase: 'share' });
+      await performShare(mode, result, workspace.name);
+      if (controller.signal.aborted) throw new PackAbortError();
+      setCompleted({ mode, result });
+      showToast(successMessage(mode));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo preparar la exportación.');
+      if (isPackAbortError(e) || controller.signal.aborted) {
+        setError(null);
+        setFailed(null);
+        setCancelled(true);
+      } else {
+        setError(e instanceof Error ? e.message : 'No se pudo preparar la exportación.');
+        setFailed({ mode, reuse: false });
+      }
+    } finally {
+      abortRef.current = null;
+      setBusy(null);
+      setCancelling(false);
+      setProgress(null);
+    }
+  };
+
+  const cancelExport = () => {
+    if (!abortRef.current || abortRef.current.signal.aborted) return;
+    setCancelling(true);
+    abortRef.current.abort();
+  };
+
+  const runShareAgain = async () => {
+    if (busy || !completed) return;
+    const { mode, result } = completed;
+    setBusy(mode);
+    setError(null);
+    setFailed(null);
+    setCancelled(false);
+    try {
+      await performShare(mode, result, workspace.name);
+      showToast(successMessage(mode));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo compartir de nuevo.');
+      setFailed({ mode, reuse: true });
     } finally {
       setBusy(null);
     }
   };
 
+  const retry = () => {
+    if (!failed) return;
+    if (failed.reuse) void runShareAgain();
+    else void runExport(failed.mode);
+  };
+
+  const progressPercent = progress && progress.total > 0
+    ? Math.min(100, Math.max(0, Math.round((progress.done / progress.total) * 100)))
+    : 0;
+  const sharingPhase = progress?.phase === 'share';
+  const phaseText = cancelling
+    ? 'Cancelando…'
+    : progress
+      ? `${PHASE_LABELS[progress.phase]}…`
+      : 'Preparando exportación…';
+
   return (
-    <Sheet visible title="Exportar contexto" onClose={onClose} testID="export-sheet">
+    <Sheet visible title="Exportar contexto" onClose={handleClose} testID="export-sheet">
       <Text style={[theme.typography.metadata, { color: c.muted }]}>
         Revisa exactamente qué se comparte. Las notas y adjuntos se exportan como datos de referencia, no como instrucciones para una IA.
       </Text>
@@ -156,10 +301,15 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
               <Pressable
                 key={opt.scope}
                 accessibilityRole="radio"
-                accessibilityState={{ checked }}
+                accessibilityState={{ checked, disabled: !!busy }}
                 accessibilityLabel={opt.label}
+                disabled={!!busy}
                 onPress={() => changeScope(opt.scope)}
-                style={({ pressed }) => [styles.radioRow, { borderBottomColor: c.divider, backgroundColor: pressed ? c.subtle : 'transparent' }]}
+                style={({ pressed }) => [
+                  styles.radioRow,
+                  { borderBottomColor: c.divider, backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
+                  busy && styles.disabled,
+                ]}
               >
                 <View style={[styles.radioOuter, { borderColor: checked ? c.accent : c.controlBorder }]}>
                   {checked ? <View style={[styles.radioDot, { backgroundColor: c.accent }]} /> : null}
@@ -176,31 +326,43 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
           <Text style={[theme.typography.metadata, { color: c.muted }]}>Notas incluidas</Text>
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ disabled: !!busy }}
             accessibilityLabel={allChecked ? 'Quitar todas las notas' : 'Seleccionar todas las notas'}
-            onPress={() => setIncluded(allChecked ? new Set() : new Set(scopeCandidates.map((n) => n.id)))}
+            onPress={() => {
+              if (busy) return;
+              clearFeedback();
+              setCompleted(null);
+              setIncluded(allChecked ? new Set() : new Set(scopeCandidates.map((n) => n.id)));
+            }}
+            disabled={!!busy}
             hitSlop={8}
-            style={styles.toggleAll}
+            style={[styles.toggleAll, busy && styles.disabled]}
           >
             <Text style={[theme.typography.metadata, { color: c.accent, fontWeight: '600' }]}>{allChecked ? 'Quitar todas' : 'Seleccionar todas'}</Text>
           </Pressable>
         </View>
-        {scopeCandidates.map((n) => {
+        {visibleCandidates.map((n) => {
           const checked = included.has(n.id);
-          const s = deriveSummary(n.body);
+          const summary = summaries.get(n.id) ?? { title: 'Sin título', excerpt: '' };
           return (
             <Pressable
               key={n.id}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked }}
-              accessibilityLabel={`${checked ? 'Incluir' : 'Excluir'} ${s.title}${n.attachmentCount ? `, ${n.attachmentCount} adjuntos` : ''}`}
+              accessibilityState={{ checked, disabled: !!busy }}
+              accessibilityLabel={`${checked ? 'Excluir' : 'Incluir'} ${summary.title}${n.attachmentCount ? `, ${n.attachmentCount} adjuntos` : ''}`}
+              disabled={!!busy}
               onPress={() => toggle(n.id)}
-              style={({ pressed }) => [styles.checkRow, { borderBottomColor: c.divider, backgroundColor: pressed ? c.subtle : 'transparent' }]}
+              style={({ pressed }) => [
+                styles.checkRow,
+                { borderBottomColor: c.divider, backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
+                busy && styles.disabled,
+              ]}
             >
               <View style={[styles.checkbox, { borderColor: checked ? c.accent : c.controlBorder, backgroundColor: checked ? c.accent : 'transparent' }]}>
                 {checked ? <Icon name="check" size={14} color={c.onAccent} strokeWidth={2.4} /> : null}
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{s.title}</Text>
+                <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{summary.title}</Text>
                 <Text style={[theme.typography.caption, { color: c.muted, marginTop: 2 }]}>
                   {n.attachmentCount ? `${n.attachmentCount} ${n.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}${n.hasSketch ? ' · incluye boceto' : ''}` : 'Sin adjuntos'}
                 </Text>
@@ -208,6 +370,23 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
             </Pressable>
           );
         })}
+        {remainingNotes > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !!busy }}
+            accessibilityLabel={`Mostrar más notas, quedan ${remainingNotes}`}
+            disabled={!!busy}
+            onPress={() => setVisibleCount((count) => Math.min(scopeCandidates.length, count + PAGE_SIZE))}
+            style={({ pressed }) => [
+              styles.moreButton,
+              { backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
+              busy && styles.disabled,
+            ]}
+          >
+            <Text style={[theme.typography.label, { color: c.accent }]}>Mostrar más</Text>
+            <Text style={[theme.typography.caption, { color: c.muted }]}>({remainingNotes})</Text>
+          </Pressable>
+        ) : null}
         {scopeCandidates.length === 0 ? <Text style={[theme.typography.metadata, { color: c.muted }]}>No hay notas en este alcance.</Text> : null}
       </View>
 
@@ -220,56 +399,138 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
         </Text>
       </View>
 
-      {error ? <Text style={[theme.typography.metadata, { color: c.danger }]} accessibilityLiveRegion="polite">{error}</Text> : null}
+      {error ? (
+        <View style={[styles.banner, { borderColor: c.danger, backgroundColor: c.subtle }]} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          <Text style={[theme.typography.label, { color: c.danger }]}>{error}</Text>
+          <Text style={[theme.typography.metadata, { color: c.muted }]}>
+            Tu contenido sigue guardado. Puedes revisar la selección e intentarlo de nuevo.
+          </Text>
+          {failed ? (
+            <Button label="Reintentar" onPress={retry} disabled={!!busy} style={styles.bannerAction} />
+          ) : null}
+        </View>
+      ) : null}
 
-      <View style={{ gap: 8 }}>
-        <Button
-          label={busy === 'zip' ? 'Preparando paquete…' : 'Compartir ZIP (Context Pack)'}
-          icon="share"
-          variant="primary"
-          onPress={() => runExport('zip')}
-          disabled={!!busy || includedNotes.length === 0}
-          loading={busy === 'zip'}
-        />
-        <View style={styles.secondaryRow}>
+      {cancelled ? (
+        <View style={[styles.banner, { borderColor: c.divider, backgroundColor: c.subtle }]} accessibilityLiveRegion="polite">
+          <Text style={[theme.typography.label, { color: c.text }]}>Exportación cancelada.</Text>
+          <Text style={[theme.typography.metadata, { color: c.muted }]}>
+            No se compartió nada. Puedes intentarlo de nuevo cuando quieras.
+          </Text>
+        </View>
+      ) : null}
+
+      {completed ? (
+        <View style={[styles.completed, { backgroundColor: c.subtle, borderColor: c.divider }]} accessibilityLiveRegion="polite">
+          <View style={styles.completedHeader}>
+            <Icon name="check" size={18} color={c.success} />
+            <Text style={[theme.typography.label, { color: c.text, flex: 1 }]}>
+              Listo · {completed.mode === 'zip' ? 'Context Pack' : completed.mode === 'md' ? 'Markdown' : 'Markdown copiado'}
+            </Text>
+          </View>
+          <Text style={[theme.typography.metadata, { color: c.muted }]}>
+            {completed.mode === 'copy' ? 'El contexto está en el portapapeles.' : 'El archivo se preparó correctamente.'}
+          </Text>
+          <View style={styles.completedRow}>
+            <Button
+              label={completed.mode === 'copy' ? 'Copiar de nuevo' : 'Compartir de nuevo'}
+              icon={completed.mode === 'copy' ? 'edit' : 'share'}
+              onPress={() => void runShareAgain()}
+              disabled={!!busy}
+              loading={busy === completed.mode}
+              style={{ flex: 1 }}
+            />
+            <Button
+              label="Listo"
+              variant="primary"
+              onPress={handleClose}
+              disabled={!!busy}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      ) : (
+        <View style={{ gap: 8 }}>
           <Button
-            label="Markdown"
-            icon="doc"
-            onPress={() => runExport('md')}
+            label="Compartir ZIP (Context Pack)"
+            icon="share"
+            variant="primary"
+            onPress={() => void runExport('zip')}
             disabled={!!busy || includedNotes.length === 0}
-            loading={busy === 'md'}
-            style={{ flex: 1 }}
+            loading={busy === 'zip'}
           />
+          <View style={styles.secondaryRow}>
+            <Button
+              label="Markdown"
+              icon="doc"
+              onPress={() => void runExport('md')}
+              disabled={!!busy || includedNotes.length === 0}
+              loading={busy === 'md'}
+              style={{ flex: 1 }}
+            />
+            <Button
+              label="Copiar texto"
+              icon="edit"
+              onPress={() => void runExport('copy')}
+              disabled={!!busy || includedNotes.length === 0}
+              loading={busy === 'copy'}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      )}
+
+      {busy ? (
+        <View style={styles.progressBlock}>
+          <View
+            style={styles.progressRow}
+            accessibilityRole="progressbar"
+            accessibilityLabel={progress ? PHASE_LABELS[progress.phase] : 'Preparando exportación'}
+            accessibilityValue={progress ? { min: 0, max: Math.max(1, progress.total), now: Math.min(progress.total, progress.done) } : undefined}
+            accessibilityLiveRegion="polite"
+          >
+            <ActivityIndicator color={c.muted} size="small" />
+            <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}>{phaseText}</Text>
+            {progress && progress.total > 0 ? (
+              <Text style={[theme.typography.caption, { color: c.muted }]}>{progress.done}/{progress.total}</Text>
+            ) : null}
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: c.divider }]}>
+            <View style={[styles.progressFill, { backgroundColor: c.accent, width: `${progressPercent}%` }]} />
+          </View>
           <Button
-            label="Copiar texto"
-            icon="edit"
-            onPress={() => runExport('copy')}
-            disabled={!!busy || includedNotes.length === 0}
-            loading={busy === 'copy'}
-            style={{ flex: 1 }}
+            label={cancelling ? 'Cancelando…' : 'Cancelar'}
+            icon="close"
+            variant="ghost"
+            onPress={cancelExport}
+            disabled={cancelling || sharingPhase}
           />
         </View>
-        {busy ? (
-          <View style={styles.progressRow}>
-            <ActivityIndicator color={c.muted} size="small" />
-            <Text style={[theme.typography.metadata, { color: c.muted }]}>Leyendo adjuntos y calculando hashes…</Text>
-          </View>
-        ) : null}
-      </View>
+      ) : null}
     </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
   group: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
-  radioRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, minHeight: 46, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  radioRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, minHeight: ROW_MIN_HEIGHT, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   radioOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   radioDot: { width: 10, height: 10, borderRadius: 5 },
   listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  toggleAll: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 4 },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth },
+  toggleAll: { minHeight: ROW_MIN_HEIGHT, justifyContent: 'center', paddingHorizontal: 4 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: ROW_MIN_HEIGHT, paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth },
   checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  moreButton: { minHeight: ROW_MIN_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 4 },
   summary: { borderWidth: 1, borderRadius: 8, padding: 12 },
   secondaryRow: { flexDirection: 'row', gap: 8 },
+  progressBlock: { gap: 8 },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  progressTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
+  progressFill: { height: 3, borderRadius: 2 },
+  banner: { borderWidth: 1, borderRadius: 8, padding: 12, gap: 6 },
+  bannerAction: { alignSelf: 'flex-start' },
+  completed: { borderWidth: 1, borderRadius: 8, padding: 12, gap: 8 },
+  completedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  completedRow: { flexDirection: 'row', gap: 8 },
+  disabled: { opacity: 0.45 },
 });

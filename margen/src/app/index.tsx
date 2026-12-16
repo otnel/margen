@@ -681,7 +681,6 @@ export default function CanvasScreen() {
       }
     }
     return closest;
-    return null;
   }, [camZ]);
 
   const connectionPendingRef = useRef(false);

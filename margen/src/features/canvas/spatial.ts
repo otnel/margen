@@ -229,6 +229,183 @@ const ROUTE_OBSTACLE_MARGIN = 64;
 export const FULL_ROUTE_BUDGET = 180;
 /** Umbral adaptativo de conexiones antes de podar primero los extremos fuera de pantalla. */
 export const DENSE_EDGE_BUDGET = 300;
+/** Límite duro de rutas dibujadas (internas y externas comparten el presupuesto). */
+export const TOTAL_ROUTE_BUDGET = 420;
+
+export interface BoundRouteOptions {
+  /** Máximo de elementos que se conservan. */
+  limit: number;
+  /** Ids que se eligen antes que el resto cuando hay exceso. */
+  priorityIds?: Iterable<string>;
+}
+
+/**
+ * Límite determinista para listas de rutas: primero los ids prioritarios, luego
+ * el orden original. Nunca devuelve más de `limit` elementos.
+ */
+export function boundRouteList<T>(
+  items: readonly T[],
+  idOf: (item: T) => string,
+  options: BoundRouteOptions,
+): T[] {
+  const limit = Math.max(0, Math.floor(options.limit));
+  if (items.length <= limit) return [...items];
+  if (limit === 0) return [];
+  const priorityIds = new Set(options.priorityIds ?? []);
+  const priority: number[] = [];
+  const rest: number[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    if (priorityIds.has(idOf(items[index]))) priority.push(index);
+    else rest.push(index);
+  }
+  // Keep the earliest indices from each group, then restore input order.
+  const keep = new Set<number>();
+  for (const index of priority.slice(0, limit)) keep.add(index);
+  for (const index of rest.slice(0, Math.max(0, limit - keep.size))) keep.add(index);
+  return items.filter((_, index) => keep.has(index));
+}
+
+export interface RouteCandidateInfo {
+  edgeId: string;
+  /** Ambos extremos están montados en pantalla. */
+  internal: boolean;
+  /** Distancia entre centros; menor se conserva primero entre conexiones externas. */
+  distanceSq?: number;
+}
+
+export interface RouteSelectionOptions {
+  denseEdgeBudget?: number;
+  totalRouteBudget?: number;
+  priorityEdgeIds?: Iterable<string>;
+}
+
+export interface RouteSelection {
+  /** Ids que se rutean y dibujan. */
+  selected: Set<string>;
+}
+
+/**
+ * Elige qué conexiones caben en los presupuestos. En grafos densos se podan
+ * primero los extremos fuera de pantalla; las internas también quedan acotadas
+ * por el presupuesto total, conservando siempre primero los ids prioritarios.
+ */
+export function selectRoutes(
+  candidates: readonly RouteCandidateInfo[],
+  options: RouteSelectionOptions = {},
+): RouteSelection {
+  const denseBudget = Math.max(0, Math.floor(options.denseEdgeBudget ?? DENSE_EDGE_BUDGET));
+  const totalBudget = Math.max(0, Math.floor(options.totalRouteBudget ?? TOTAL_ROUTE_BUDGET));
+  const limit = candidates.length > denseBudget ? Math.min(denseBudget, totalBudget) : totalBudget;
+  if (candidates.length <= limit) {
+    return { selected: new Set(candidates.map(c => c.edgeId)) };
+  }
+  const priorityIds = new Set(options.priorityEdgeIds ?? []);
+  const ordered: RouteCandidateInfo[] = [];
+  for (const candidate of candidates) if (priorityIds.has(candidate.edgeId)) ordered.push(candidate);
+  for (const candidate of candidates) {
+    if (!priorityIds.has(candidate.edgeId) && candidate.internal) ordered.push(candidate);
+  }
+  const external = candidates
+    .filter(c => !priorityIds.has(c.edgeId) && !c.internal)
+    .sort((a, b) => (a.distanceSq ?? Infinity) - (b.distanceSq ?? Infinity) || a.edgeId.localeCompare(b.edgeId));
+  ordered.push(...external);
+  return { selected: new Set(ordered.slice(0, limit).map(c => c.edgeId)) };
+}
+
+export interface RouteCacheKeyOptions {
+  revision?: string | number;
+  level?: NoteRenderLevel;
+  sourceOffset?: number;
+  targetOffset?: number;
+  clearance?: number;
+  cornerRadius?: number;
+  obstacles?: readonly Rect[];
+}
+
+function cacheNumber(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/** Stable key from rounded endpoint geometry, options, obstacles and revision. */
+export function routeCacheKey(
+  edgeId: string,
+  source: Rect,
+  target: Rect,
+  options: RouteCacheKeyOptions = {},
+): string {
+  const rect = (r: Rect) => `${cacheNumber(r.x)},${cacheNumber(r.y)},${cacheNumber(r.w)},${cacheNumber(r.h)}`;
+  const parts = [
+    edgeId,
+    rect(source),
+    rect(target),
+    `so${cacheNumber(options.sourceOffset ?? 0)}`,
+    `to${cacheNumber(options.targetOffset ?? 0)}`,
+    `c${cacheNumber(options.clearance ?? 10)}`,
+    `k${cacheNumber(options.cornerRadius ?? 10)}`,
+  ];
+  if (options.revision !== undefined) parts.push(`rev:${String(options.revision)}`);
+  if (options.level) parts.push(`lvl:${options.level}`);
+  if (options.obstacles?.length) {
+    const obstacleKeys = options.obstacles.map(rect).sort();
+    parts.push('obs:' + obstacleKeys.join(';'));
+  }
+  return parts.join('|');
+}
+
+/**
+ * Caché acotada de rutas estables. La clave debe venir de `routeCacheKey` para
+ * invalidar cuando cambian posición, revisión u obstáculos.
+ */
+export class RouteCache {
+  private readonly entries = new Map<string, RoutedConnector>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = 2048) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: string): RoutedConnector | undefined {
+    const hit = this.entries.get(key);
+    if (hit === undefined) return undefined;
+    // Refresh recency so active routes survive eviction.
+    this.entries.delete(key);
+    this.entries.set(key, hit);
+    return hit;
+  }
+
+  set(key: string, route: RoutedConnector): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, route);
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  resolve(key: string, compute: () => RoutedConnector): RoutedConnector {
+    const hit = this.get(key);
+    if (hit) return hit;
+    const route = compute();
+    this.set(key, route);
+    return route;
+  }
+
+  /** Descarta entradas que ya no corresponden al fotograma actual. */
+  retain(keys: ReadonlySet<string>): void {
+    for (const key of this.entries.keys()) {
+      if (!keys.has(key)) this.entries.delete(key);
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
 
 function unionRect(a: Rect, b: Rect): Rect {
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
@@ -254,8 +431,16 @@ export interface RouteBuildOptions {
   viewport?: Rect;
   /** Máximo de rutas con esquiva de obstáculos antes de degradar a geometría natural. */
   fullRouteBudget?: number;
-  /** Si se supera, se conservan todas las conexiones internas y se podan stubs fuera de pantalla. */
+  /** Si se supera, se podan primero stubs fuera de pantalla y luego internas. */
   denseEdgeBudget?: number;
+  /** Límite duro de rutas totales (internas + externas). */
+  totalRouteBudget?: number;
+  /** Ids de conexión que se conservan antes que el resto al aplicar presupuestos. */
+  priorityEdgeIds?: Iterable<string>;
+  /** Caché persistente opcional; las claves incluyen extremos, opciones, obstáculos y revisión. */
+  cache?: RouteCache;
+  /** Revisión de layout/grafo para invalidar la caché. */
+  revision?: string | number;
 }
 
 export function buildCanvasRoutes(
@@ -270,10 +455,11 @@ export function buildCanvasRoutes(
   const offsets = portOffsets ?? allocateConnectorPorts(rects, edges);
   const grid = buildRectGrid(rects);
   const viewport = options.viewport;
-  const fullBudget = options.fullRouteBudget ?? FULL_ROUTE_BUDGET;
+  const fullBudget = Math.max(0, Math.floor(options.fullRouteBudget ?? FULL_ROUTE_BUDGET));
   const denseBudget = options.denseEdgeBudget ?? DENSE_EDGE_BUDGET;
+  const priorityIds = new Set(options.priorityEdgeIds ?? []);
 
-  type Candidate = { edge: CanvasEdge; sourceRect: Rect; targetRect: Rect; internal: boolean };
+  type Candidate = { edge: CanvasEdge; sourceRect: Rect; targetRect: Rect; internal: boolean; index: number };
   const candidates: Candidate[] = [];
   for (const edge of edges) {
     const sourceRect = rects.get(edge.sourceId) ?? endpointRects?.get(edge.sourceId);
@@ -282,40 +468,66 @@ export function buildCanvasRoutes(
     // Culling por geometría visible: si el corredor de la conexión no toca pantalla, no se rutea.
     if (viewport && !intersects(routeObstacleArea(sourceRect, targetRect), viewport)) continue;
     const internal = rects.has(edge.sourceId) && rects.has(edge.targetId);
-    candidates.push({ edge, sourceRect, targetRect, internal });
+    candidates.push({ edge, sourceRect, targetRect, internal, index: candidates.length });
   }
 
-  // En grafos densos se sacrifican primero las conexiones hacia notas fuera de pantalla,
-  // nunca las que unen dos notas visibles; el modelo de datos no cambia.
-  let allowedExternal: Set<string> | null = null;
-  if (candidates.length > denseBudget) {
-    const internalCount = candidates.reduce((n, c) => n + (c.internal ? 1 : 0), 0);
-    const externalBudget = Math.max(0, denseBudget - internalCount);
-    const external = candidates
-      .filter(c => !c.internal)
-      .sort((x, y) => centerDistanceSq(x.sourceRect, x.targetRect) - centerDistanceSq(y.sourceRect, y.targetRect) || x.edge.id.localeCompare(y.edge.id));
-    allowedExternal = new Set(external.slice(0, externalBudget).map(c => c.edge.id));
+  // Presupuesto total: en grafos densos se sacrifican primero las conexiones
+  // hacia notas fuera de pantalla, luego las internas; los ids prioritarios van primero.
+  const selection = selectRoutes(
+    candidates.map(c => ({
+      edgeId: c.edge.id,
+      internal: c.internal,
+      distanceSq: centerDistanceSq(c.sourceRect, c.targetRect),
+    })),
+    {
+      denseEdgeBudget: denseBudget,
+      totalRouteBudget: options.totalRouteBudget ?? TOTAL_ROUTE_BUDGET,
+      priorityEdgeIds: priorityIds,
+    },
+  );
+
+  // Las rutas con esquiva también tienen presupuesto; prioridad primero.
+  const fullRouteIds = new Set<string>();
+  if (level === 'detail' && fullBudget > 0) {
+    const eligible = candidates
+      .filter(c => selection.selected.has(c.edge.id) && c.internal)
+      .sort((a, b) => Number(priorityIds.has(b.edge.id)) - Number(priorityIds.has(a.edge.id)) || a.index - b.index);
+    for (const candidate of eligible.slice(0, fullBudget)) fullRouteIds.add(candidate.edge.id);
   }
 
   const result: CanvasRoute[] = [];
-  let fullRoutesUsed = 0;
-  for (const { edge, sourceRect, targetRect, internal } of candidates) {
-    if (!internal && allowedExternal && !allowedExternal.has(edge.id)) continue;
+  for (const { edge, sourceRect, targetRect } of candidates) {
+    if (!selection.selected.has(edge.id)) continue;
     const routeOptions = {
       clearance: 10,
       cornerRadius: 10,
       sourceOffset: offsets.get(edge.id + ':source'),
       targetOffset: offsets.get(edge.id + ':target'),
     };
-    const useFullRoute = level === 'detail' && internal && fullRoutesUsed < fullBudget;
+    const useFullRoute = fullRouteIds.has(edge.id);
     let obstacles: Rect[] = [];
     if (useFullRoute) {
-      fullRoutesUsed += 1;
       obstacles = queryRectGrid(grid, routeObstacleArea(sourceRect, targetRect))
         .filter(entry => entry.id !== edge.sourceId && entry.id !== edge.targetId)
         .map(entry => entry.rect);
     }
-    result.push({ edge, sourceRect, targetRect, route: routeEdge(sourceRect, targetRect, obstacles, routeOptions) });
+    const computeRoute = () => routeEdge(sourceRect, targetRect, obstacles, routeOptions);
+    let route: RoutedConnector;
+    if (options.cache) {
+      const key = routeCacheKey(edge.id, sourceRect, targetRect, {
+        revision: options.revision,
+        level,
+        sourceOffset: routeOptions.sourceOffset,
+        targetOffset: routeOptions.targetOffset,
+        clearance: routeOptions.clearance,
+        cornerRadius: routeOptions.cornerRadius,
+        obstacles: useFullRoute ? obstacles : undefined,
+      });
+      route = options.cache.resolve(key, computeRoute);
+    } else {
+      route = computeRoute();
+    }
+    result.push({ edge, sourceRect, targetRect, route });
   }
   return result;
 }

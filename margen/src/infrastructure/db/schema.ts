@@ -1,9 +1,25 @@
-export const SCHEMA_VERSION = 2;
+import { noteLinks } from '../../domain/knowledge';
+import { normalizeText } from '../../domain/text';
+
+export const SCHEMA_VERSION = 3;
 
 /** Pending = legacy/new file awaiting a token. Detached = retained for undo or explicit recovery. */
 export const SCHEMA_V2_SQL = `
 ALTER TABLE attachments ADD COLUMN document_state TEXT NOT NULL DEFAULT 'pending' CHECK (document_state IN ('pending','active','detached'));
 CREATE INDEX IF NOT EXISTS idx_attachments_document_state ON attachments(note_id, document_state);
+`;
+
+export const SCHEMA_V3_SQL = `
+CREATE TABLE IF NOT EXISTS note_tags (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+  tag_key TEXT NOT NULL,
+  tag_label TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, note_id, tag_key)
+);
+CREATE INDEX IF NOT EXISTS idx_note_tags_lookup ON note_tags(workspace_id, tag_key, note_id);
+CREATE INDEX IF NOT EXISTS idx_note_tags_note ON note_tags(note_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_note_state_kind ON attachments(note_id, document_state, kind, created_at);
 `;
 
 export const SCHEMA_V1_SQL = `
@@ -127,3 +143,127 @@ CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
   tokenize = 'unicode61 remove_diacritics 2'
 );
 `;
+
+/** Tags de una nota, normalizadas igual que `noteLinks` (código y URLs quedan fuera). */
+export function tagRowsForBody(body: string): { key: string; label: string }[] {
+  return [...noteLinks(body).tags].map(([key, label]) => ({ key, label }));
+}
+
+/** Consulta FTS5 segura: cada token se entrecomilla y solo se añade el prefijo fuera de comillas. */
+export function buildFtsMatchQuery(query: string): string | null {
+  const tokens = normalizeText(query).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const unique: string[] = [];
+  for (const token of tokens) {
+    if (!unique.includes(token)) unique.push(token);
+    if (unique.length >= 8) break;
+  }
+  if (!unique.length) return null;
+  return unique.map((token) => `"${token.replace(/"/g, '""')}"*`).join(' AND ');
+}
+
+/** Consulta FTS5 para sugerencias: coincide con cualquiera de los términos ya extraídos. */
+export function buildAnyTermFtsQuery(terms: readonly string[]): string | null {
+  const unique: string[] = [];
+  for (const term of terms) {
+    const token = normalizeText(term).replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!token || unique.includes(token)) continue;
+    unique.push(token);
+    if (unique.length >= 12) break;
+  }
+  if (!unique.length) return null;
+  return unique.map((token) => `"${token.replace(/"/g, '""')}"`).join(' OR ');
+}
+
+/** Patrón LIKE literal (escapa comodines de SQLite con `ESCAPE '!'`). */
+export function buildLikePattern(query: string): string {
+  return `%${query.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
+}
+
+/** Tres parámetros `workspaceId` para los agregados de adjuntos (uno por subconsulta). */
+export function graphScopeParams(workspaceId: string): string[] {
+  return [workspaceId, workspaceId, workspaceId];
+}
+
+export const GRAPH_NOTE_COLUMNS = `
+  n.id, n.workspace_id, n.body_format, n.body, n.preview, n.revision, n.created_at, n.updated_at, n.deleted_at,
+  p.x, p.y, p.width, p.height,
+  COALESCE(st.attachment_count, 0) AS attachment_count,
+  img.image_uri AS image_uri,
+  COALESCE(st.sketch_count, 0) AS sketch_count,
+  sk.sketch_attachment_id AS sketch_attachment_id,
+  sk.sketch_updated_at AS sketch_updated_at
+`;
+
+export const GRAPH_NOTE_JOINS = `
+  LEFT JOIN (
+    SELECT workspace_id, note_id,
+           COUNT(*) AS attachment_count,
+           SUM(CASE WHEN kind = 'sketch' THEN 1 ELSE 0 END) AS sketch_count
+    FROM attachments
+    WHERE document_state <> 'detached' AND workspace_id = ?
+    GROUP BY workspace_id, note_id
+  ) st ON st.workspace_id = n.workspace_id AND st.note_id = n.id
+  LEFT JOIN (
+    SELECT workspace_id, note_id, local_uri AS image_uri
+    FROM (
+      SELECT workspace_id, note_id, local_uri,
+             ROW_NUMBER() OVER (PARTITION BY workspace_id, note_id ORDER BY created_at ASC, id ASC) AS rn
+      FROM attachments
+      WHERE document_state <> 'detached' AND kind = 'image' AND workspace_id = ?
+    ) AS ranked_image
+    WHERE rn = 1
+  ) img ON img.workspace_id = n.workspace_id AND img.note_id = n.id
+  LEFT JOIN (
+    SELECT workspace_id, note_id, attachment_id AS sketch_attachment_id, sketch_updated_at
+    FROM (
+      SELECT a.workspace_id, a.note_id, a.id AS attachment_id, s.updated_at AS sketch_updated_at,
+             ROW_NUMBER() OVER (PARTITION BY a.workspace_id, a.note_id ORDER BY a.created_at ASC, a.id ASC) AS rn
+      FROM attachments a
+      JOIN sketches s ON s.attachment_id = a.id
+      WHERE a.document_state <> 'detached' AND a.kind = 'sketch' AND a.workspace_id = ?
+    ) AS ranked_sketch
+    WHERE rn = 1
+  ) sk ON sk.workspace_id = n.workspace_id AND sk.note_id = n.id
+`;
+
+export const GRAPH_NOTE_SELECT = `
+  SELECT ${GRAPH_NOTE_COLUMNS}
+  FROM notes n
+  JOIN placements p ON p.note_id = n.id
+  ${GRAPH_NOTE_JOINS}
+`;
+
+export function tagGraphSearchQuery(): string {
+  return `
+    SELECT ${GRAPH_NOTE_COLUMNS}
+    FROM notes n
+    JOIN note_tags t ON t.workspace_id = n.workspace_id AND t.note_id = n.id
+    JOIN placements p ON p.note_id = n.id
+    ${GRAPH_NOTE_JOINS}
+    WHERE t.workspace_id = ? AND t.tag_key = ? AND n.workspace_id = ? AND n.deleted_at IS NULL
+    ORDER BY n.updated_at DESC, n.id
+    LIMIT ? OFFSET ?
+  `;
+}
+
+export function ftsGraphSearchQuery(): string {
+  return `
+    SELECT ${GRAPH_NOTE_COLUMNS}
+    FROM notes_fts
+    JOIN notes n ON n.id = notes_fts.note_id AND n.workspace_id = notes_fts.workspace_id
+    JOIN placements p ON p.note_id = n.id
+    ${GRAPH_NOTE_JOINS}
+    WHERE notes_fts MATCH ? AND notes_fts.workspace_id = ? AND n.workspace_id = ? AND n.deleted_at IS NULL
+    ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
+    LIMIT ? OFFSET ?
+  `;
+}
+
+export function likeGraphSearchQuery(): string {
+  return `
+    ${GRAPH_NOTE_SELECT}
+    WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND lower(n.body) LIKE ? ESCAPE '!'
+    ORDER BY n.updated_at DESC, n.id
+    LIMIT ? OFFSET ?
+  `;
+}

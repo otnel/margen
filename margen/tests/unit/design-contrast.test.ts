@@ -1,8 +1,35 @@
 import { describe, expect, test } from 'bun:test';
-import { controlPressedOpacity, darkColors, lightColors, touchTarget, touchTargetAndroid } from '../../src/design/tokens';
+import {
+  controlPressedOpacity,
+  darkColors,
+  iconSizes,
+  iconStroke,
+  layout,
+  lightColors,
+  motion,
+  radius,
+  touchTarget,
+  touchTargetAndroid,
+  typography,
+  type ColorTokens,
+} from '../../src/design/tokens';
+
+type Rgba = { rgb: number[]; alpha: number };
+
+function parse(color: string): Rgba {
+  if (color.startsWith('#')) {
+    return { rgb: [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)), alpha: 1 };
+  }
+  const match = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/);
+  if (!match) throw new Error(`Color no reconocido: ${color}`);
+  return {
+    rgb: [Number(match[1]), Number(match[2]), Number(match[3])],
+    alpha: match[4] === undefined ? 1 : Number(match[4]),
+  };
+}
 
 function rgb(hex: string): number[] {
-  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return parse(hex).rgb;
 }
 
 function luminance(values: number[]): number {
@@ -19,24 +46,126 @@ function ratio(a: number[], b: number[]): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-function blend(fg: number[], bg: number[]): number[] {
-  return fg.map((v, i) => v * controlPressedOpacity + bg[i] * (1 - controlPressedOpacity));
+function blend(fg: number[], bg: number[], alpha: number): number[] {
+  return fg.map((v, i) => v * alpha + bg[i] * (1 - alpha));
 }
 
+function over(foreground: Rgba, background: Rgba): number[] {
+  return foreground.rgb.map((v, i) => v * foreground.alpha + background.rgb[i] * (1 - foreground.alpha));
+}
+
+const palettes: [string, ColorTokens][] = [
+  ['light', lightColors],
+  ['dark', darkColors],
+];
+
+const surfaces: (keyof ColorTokens)[] = ['canvas', 'surface', 'subtle'];
+
 describe('design tokens', () => {
-  for (const [name, c] of [['light', lightColors], ['dark', darkColors]] as const) {
+  for (const [name, c] of palettes) {
     test(name + ': normal text and actionable boundaries', () => {
       expect(ratio(rgb(c.text), rgb(c.canvas))).toBeGreaterThanOrEqual(4.5);
       expect(ratio(rgb(c.muted), rgb(c.canvas))).toBeGreaterThanOrEqual(4.5);
       expect(ratio(rgb(c.controlBorder), rgb(c.surface))).toBeGreaterThanOrEqual(3);
       expect(ratio(rgb(c.onAccent), rgb(c.accent))).toBeGreaterThanOrEqual(4.5);
     });
+
+    test(name + ': text and muted copy stay legible on every surface', () => {
+      for (const surface of surfaces) {
+        expect(ratio(rgb(c.text), rgb(c[surface]))).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(rgb(c.muted), rgb(c[surface]))).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    test(name + ': accent, danger and success carry text on canvas and surface', () => {
+      for (const surface of ['canvas', 'surface'] as const) {
+        expect(ratio(rgb(c.accent), rgb(c[surface]))).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(rgb(c.danger), rgb(c[surface]))).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(rgb(c.success), rgb(c[surface]))).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    test(name + ': note surface keeps text contrast', () => {
+      expect(ratio(rgb(c.text), rgb(c.noteSurface))).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(rgb(c.muted), rgb(c.noteSurface))).toBeGreaterThanOrEqual(4.5);
+    });
+
     test(name + ': pressed primary text on canvas and surface', () => {
       for (const background of [c.canvas, c.surface, c.subtle]) {
-        expect(ratio(blend(rgb(c.onAccent), rgb(background)), blend(rgb(c.accent), rgb(background)))).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(blend(rgb(c.onAccent), rgb(background), controlPressedOpacity), blend(rgb(c.accent), rgb(background), controlPressedOpacity))).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    test(name + ': disabled text meets WCAG AA on canvas, surface and subtle', () => {
+      for (const surface of surfaces) {
+        expect(ratio(rgb(c.disabledText), rgb(c[surface]))).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    test(name + ': disabled icons meet WCAG AA non-text contrast on every surface', () => {
+      for (const surface of surfaces) {
+        expect(ratio(rgb(c.disabledIcon), rgb(c[surface]))).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    test(name + ': media text stays legible over the media backdrop', () => {
+      const backdrop = parse(c.mediaBackdrop);
+      expect(backdrop.alpha).toBeGreaterThan(0.85);
+      for (const surface of surfaces) {
+        const composited = over(backdrop, { rgb: rgb(c[surface]), alpha: 1 });
+        expect(ratio(rgb(c.onMedia), composited)).toBeGreaterThanOrEqual(4.5);
       }
     });
   }
+
+  test('light and dark palettes expose identical keys with non-empty values', () => {
+    const lightKeys = Object.keys(lightColors).sort();
+    const darkKeys = Object.keys(darkColors).sort();
+    expect(darkKeys).toEqual(lightKeys);
+    for (const [name, c] of palettes) {
+      for (const key of lightKeys) {
+        const value = (c as unknown as Record<string, string>)[key];
+        expect(typeof value, `${name}.${key}`).toBe('string');
+        expect(value.length, `${name}.${key}`).toBeGreaterThan(0);
+        expect(() => parse(value), `${name}.${key}`).not.toThrow();
+      }
+    }
+  });
+
+  test('overlay scrims are translucent layers', () => {
+    for (const [, c] of palettes) {
+      for (const token of [c.backdrop, c.scrim, c.scrimSoft, c.scrimStrong]) {
+        const { alpha } = parse(token);
+        expect(alpha).toBeGreaterThan(0);
+        expect(alpha).toBeLessThan(1);
+      }
+    }
+  });
+
+  test('typography roles include sheets, rows, search, input and canvas hint', () => {
+    expect(typography.sheetTitle).toEqual({ fontSize: 20, lineHeight: 26, fontWeight: '600' });
+    expect(typography.rowLabel).toEqual({ fontSize: 15, lineHeight: 20, fontWeight: '500' });
+    expect(typography.searchTitle).toEqual({ fontSize: 17, lineHeight: 24, fontWeight: '600' });
+    expect(typography.inputBody).toEqual({ fontSize: 17, lineHeight: 26, fontWeight: '400' });
+    expect(typography.canvasHint).toEqual({ fontSize: 16, lineHeight: 24, fontWeight: '400' });
+    // Roles existentes se conservan.
+    expect(typography.noteBody).toEqual({ fontSize: 17, lineHeight: 26, fontWeight: '400' });
+    expect(typography.noteHeading).toEqual({ fontSize: 26, lineHeight: 34, fontWeight: '600' });
+    expect(typography.code.fontFamily).toBe('monospace');
+  });
+
+  test('icon, motion, radius and layout scales', () => {
+    expect(iconSizes).toEqual({ sm: 16, md: 18, lg: 20, xl: 22, xxl: 24 });
+    expect(iconStroke).toBe(1.7);
+    expect(motion.feedback).toBe(120);
+    expect(motion.transition).toBe(200);
+    expect(motion.slow).toBe(280);
+    expect(radius.control).toBe(8);
+    expect(radius.md).toBe(8);
+    expect(radius.sheet).toBe(20);
+    expect(layout).toEqual({ maxReadingColumn: 720, editorPadding: 24, sheetMaxWidth: 520 });
+  });
+
   test('platform touch targets', () => {
     expect(touchTarget).toBeGreaterThanOrEqual(44);
     expect(touchTargetAndroid).toBeGreaterThanOrEqual(48);

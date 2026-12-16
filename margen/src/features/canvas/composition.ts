@@ -1,9 +1,30 @@
 import type { NoteWithPlacement } from '@/domain/types';
-import { deriveSummary } from '@/domain/text';
+import { deriveSummary, truncate } from '@/domain/text';
 import { parseMarkdown, type InlineSpan } from '@/domain/markdown';
 
 export type NoteCompositionKind = 'fragment' | 'heading' | 'prose' | 'media' | 'code';
 export type NoteRenderLevel = 'detail' | 'compact';
+
+/** Split inline spans on hard line breaks so titles and excerpts stay separate. */
+function pushSpanLines(lines: InlineSpan[][], spans: InlineSpan[]): void {
+  let current: InlineSpan[] = [];
+  const flush = () => {
+    if (current.length) lines.push(current);
+    current = [];
+  };
+  for (const span of spans) {
+    const parts = span.text.split('\n');
+    if (parts.length === 1) {
+      current.push(span);
+      continue;
+    }
+    for (let i = 0; i < parts.length; i += 1) {
+      if (i > 0) flush();
+      if (parts[i]) current.push({ ...span, text: parts[i] });
+    }
+  }
+  flush();
+}
 
 /** Limit rich text to the first visible rows. The full source stays in the editor. */
 export function canvasText(body: string, kind: NoteCompositionKind) {
@@ -12,21 +33,22 @@ export function canvasText(body: string, kind: NoteCompositionKind) {
     if (block.type === 'media') continue;
     if (block.type === 'rule') continue;
     if (block.type === 'list') {
-      block.items.forEach((item, i) => lines.push([{ text: block.markers[i] + ' ' }, ...item]));
+      block.items.forEach((item, i) => pushSpanLines(lines, [{ text: block.markers[i] + ' ' }, ...item]));
     } else if (block.type === 'task') {
-      lines.push([{ text: block.checked ? '☑ ' : '☐ ' }, ...block.spans.map(span => ({ ...span, strike: block.checked || span.strike }))]);
+      pushSpanLines(lines, [{ text: block.checked ? '☑ ' : '☐ ' }, ...block.spans.map(span => ({ ...span, strike: block.checked || span.strike }))]);
     } else if (block.type === 'callout') {
-      lines.push([{ text: block.mark === '!' ? '¡Importante!  ' : 'Pregunta  ', bold: true }, ...block.spans]);
+      pushSpanLines(lines, [{ text: block.mark === '!' ? '¡Importante!  ' : 'Pregunta  ', bold: true }, ...block.spans]);
     } else if (block.type === 'code') {
-      lines.push([{ text: block.text, code: true }]);
+      pushSpanLines(lines, [{ text: block.text, code: true }]);
     } else if (block.type === 'quote') {
-      lines.push(block.spans.map(span => ({ ...span, italic: true })));
+      pushSpanLines(lines, block.spans.map(span => ({ ...span, italic: true })));
     } else {
-      lines.push(block.spans);
+      pushSpanLines(lines, block.spans);
     }
   }
   const join = (rows: InlineSpan[][]) => rows.slice(0, 8).flatMap((line, i) => i ? [{ text: '\n' }, ...line] : line);
-  if (kind === 'heading') return { title: lines[0], excerpt: join(lines.slice(1)) };
+  // Heading and prose separate a title line from the multi-line excerpt.
+  if (kind === 'heading' || kind === 'prose') return { title: lines[0] ?? [], excerpt: join(lines.slice(1)) };
   return { title: join(lines), excerpt: [] };
 }
 
@@ -88,6 +110,28 @@ function metaFor(note: NoteCompositionInput, kind: NoteCompositionKind): string 
   return `${count} adjuntos`;
 }
 
+const PARAGRAPH_BLOCK_START = /^\s{0,3}(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|~~~|[!?]\s|\[[ xX]\]|(?:-{3,}|\*{3,}|_{3,})\s*$|!\[margen\]\()/;
+
+/**
+ * A paragraph with soft line breaks is split into its first line (title) and
+ * the remaining text (excerpt), matching the prose composition class.
+ */
+function splitMultilineParagraph(body: string): { title: string; excerpt: string } | null {
+  const lines = body.split(/\r?\n/);
+  let start = 0;
+  while (start < lines.length && !lines[start].trim()) start += 1;
+  if (start >= lines.length || PARAGRAPH_BLOCK_START.test(lines[start])) return null;
+  let end = start + 1;
+  while (end < lines.length && lines[end].trim() && !PARAGRAPH_BLOCK_START.test(lines[end])) end += 1;
+  if (end - start < 2) return null;
+  const title = deriveSummary(lines[start], 140, 0).title;
+  if (!title || title === 'Sin título') return null;
+  const rest = deriveSummary(lines.slice(start + 1).join('\n'), 240, 240);
+  const restTitle = rest.title === 'Sin título' ? '' : rest.title;
+  const excerpt = truncate([restTitle, rest.excerpt].filter(Boolean).join(' ').trim(), 240);
+  return { title, excerpt };
+}
+
 export function composeNote(note: NoteCompositionInput): NoteComposition {
   const summary = deriveSummary(note.body, 140, 240);
   const trimmed = note.body.trim();
@@ -95,10 +139,16 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   const hasVisual = hasImage || !!note.sketchAttachmentId;
   const explicitHeading = /^#{1,6}\s+/.test(trimmed);
   const isCode = /^ {0,3}(?:`{3,}|~{3,})/.test(trimmed);
-  const hasText = summary.title !== 'Sin título';
+  let hasText = summary.title !== 'Sin título';
   const fallbackTitle = hasImage ? 'Imagen' : note.hasSketch ? 'Boceto' : note.attachmentCount > 0 ? 'Archivo adjunto' : 'Sin título';
   let displayTitle = hasText ? summary.title : fallbackTitle;
   let displayExcerpt = summary.excerpt;
+  const multiline = splitMultilineParagraph(note.body);
+  if (multiline) {
+    displayTitle = multiline.title;
+    displayExcerpt = multiline.excerpt;
+    hasText = true;
+  }
 
   let kind: NoteCompositionKind;
   if (hasVisual) kind = 'media';
@@ -107,10 +157,6 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   else if (hasText && !displayExcerpt && summary.title.length <= 30 && !trimmed.includes('nota://') && note.attachmentCount === 0) kind = 'fragment';
   else kind = 'prose';
 
-  if (kind === 'prose' && hasText && displayExcerpt) {
-    displayTitle = (displayTitle + '\n' + displayExcerpt).slice(0, 380);
-    displayExcerpt = '';
-  }
   let width: number;
   let paddingX: number;
   let paddingY: number;
@@ -156,9 +202,9 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
     case 'prose':
     default:
       width = 236; paddingX = 16; paddingY = 15; gap = 5;
-      titleFontSize = 17; titleLineHeight = 24; titleFontWeight = '400'; titleLetterSpacing = -0.1;
-      excerptFontSize = 17; excerptLineHeight = 24;
-      maxTitleLines = 7; maxExcerptLines = 0;
+      titleFontSize = 17; titleLineHeight = 24; titleFontWeight = '600'; titleLetterSpacing = -0.1;
+      excerptFontSize = 14; excerptLineHeight = 21;
+      maxTitleLines = 3; maxExcerptLines = 4;
       break;
   }
 

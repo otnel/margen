@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
@@ -7,22 +8,56 @@ import { Sheet } from '@/components/Sheet';
 import { deriveSummary } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
 import { searchNotes } from '@/infrastructure/db/repository';
-import { appendUniqueResults, searchExcerpt, searchRequestIsCurrent } from './searchPresentation';
+import {
+  applySearchFailure,
+  applySearchPage,
+  emptySearchResults,
+  formatSearchResultCount,
+  searchExcerpt,
+  searchRequestIsCurrent,
+  type SearchResultsState,
+} from './searchPresentation';
 
 const PAGE_SIZE=20;
+const minimumTarget=Platform.OS==='android'?touchTargetAndroid:touchTarget;
+
 interface SearchSheetProps {
   visible:boolean; onClose:()=>void; workspaceId:string;
   onPick:(note:NoteWithPlacement)=>void;
   onLocate?:(note:NoteWithPlacement)=>void;
   initialTag?:string;
 }
-interface Results {
-  items:NoteWithPlacement[]; offset:number; hasMore:boolean;
-  loading:boolean; searched:boolean; error:string|null;
-  /** Consulta a la que pertenecen los elementos visibles (para no mezclar extractos). */
-  itemsQuery:string;
+type Results = SearchResultsState<NoteWithPlacement>;
+
+interface ResultRowProps {
+  note:NoteWithPlacement;
+  title:string;
+  excerpt:string;
+  stale:boolean;
+  onPick:(note:NoteWithPlacement)=>void;
+  onLocate?:(note:NoteWithPlacement)=>void;
 }
-const emptyResults=():Results=>({items:[],offset:0,hasMore:false,loading:false,searched:false,error:null,itemsQuery:''});
+
+/** Fila memoizada: título y extracto se calculan una vez por elemento y consulta. */
+const ResultRow=React.memo(function ResultRow({note,title,excerpt,stale,onPick,onLocate}:ResultRowProps) {
+  const theme=useTheme(), c=theme.colors;
+  const showExcerpt=!!excerpt&&excerpt!==title;
+  const label=showExcerpt?`Abrir ${title}. ${excerpt}`:`Abrir ${title}`;
+  return <View style={[styles.result,{borderBottomColor:c.divider}]}>
+    <Pressable accessibilityRole="button" accessibilityState={{disabled:stale}} accessibilityLabel={label} disabled={stale}
+      onPress={()=>onPick(note)} android_ripple={stale?undefined:{color:c.subtle}}
+      style={({pressed})=>[styles.resultMain,{backgroundColor:pressed&&!stale?c.subtle:'transparent'}]}>
+      <Text numberOfLines={2} style={[theme.typography.searchTitle,{color:stale?c.muted:c.text}]}>{title}</Text>
+      {showExcerpt?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted,lineHeight:20}]}>{excerpt}</Text>:null}
+    </Pressable>
+    {onLocate?<Pressable accessibilityRole="button" accessibilityState={{disabled:stale}}
+      accessibilityLabel={`Localizar ${title} en el lienzo`} disabled={stale} onPress={()=>onLocate(note)}
+      android_ripple={stale?undefined:{color:c.subtle}}
+      style={({pressed})=>[styles.locate,{backgroundColor:pressed&&!stale?c.subtle:'transparent'}]}>
+      <Text style={[theme.typography.label,{color:stale?c.disabledText:c.accent}]}>Localizar</Text>
+    </Pressable>:null}
+  </View>;
+});
 
 export function SearchSheet(props:SearchSheetProps) {
   if (!props.visible) return null;
@@ -31,7 +66,7 @@ export function SearchSheet(props:SearchSheetProps) {
 function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:SearchSheetProps) {
   const theme=useTheme(), c=theme.colors;
   const [query,setQuery]=useState(initialTag ?? '');
-  const [results,setResults]=useState<Results>(() => ({ ...emptyResults(), loading: !!initialTag }));
+  const [results,setResults]=useState<Results>(() => ({ ...emptySearchResults<NoteWithPlacement>(), loading: !!initialTag }));
   const requestRef=useRef(0);
   const timerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const loadingRef=useRef(false);
@@ -44,25 +79,13 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
       const page=await searchNotes(workspaceId,text,PAGE_SIZE,offset);
       if(!searchRequestIsCurrent(request,requestRef.current))return;
       failedPageRef.current=null;
-      setResults(prev=>({
-        items:appendUniqueResults(append?prev.items:[],page.items),
-        offset:offset+page.items.length,hasMore:page.hasMore&&page.items.length>0,
-        searched:true,loading:false,error:null,
-        itemsQuery:append?prev.itemsQuery:text,
-      }));
+      setResults(prev=>applySearchPage(prev,page,text,offset,append));
     } catch(error) {
       if(!searchRequestIsCurrent(request,requestRef.current))return;
       failedPageRef.current={text,offset,append};
       const message=error instanceof Error?error.message:'No se pudo buscar.';
-      setResults(prev=>{
-        // Un error al paginar conserva lo ya cargado; un error de consulta nueva no muestra resultados viejos.
-        const keep=append||prev.itemsQuery===text;
-        return {
-          items:keep?prev.items:[],offset:keep?prev.offset:0,hasMore:keep?prev.hasMore:false,
-          searched:keep?prev.searched:false,loading:false,error:message,
-          itemsQuery:keep?prev.itemsQuery:'',
-        };
-      });
+      // Un error al paginar conserva lo ya cargado; un error de consulta nueva no muestra resultados viejos.
+      setResults(prev=>applySearchFailure(prev,text,append,message));
     } finally {
       if(searchRequestIsCurrent(request,requestRef.current))loadingRef.current=false;
     }
@@ -78,7 +101,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
     const trimmed=text.trim();
     if(!trimmed){
       loadingRef.current=false;
-      setResults(emptyResults());
+      setResults(emptySearchResults<NoteWithPlacement>());
       return;
     }
     loadingRef.current=true;
@@ -116,6 +139,11 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
 
   const trimmedQuery=query.trim();
   const stale=results.loading&&results.itemsQuery!==trimmedQuery;
+  const rows=useMemo(()=>results.items.map(note=>{
+    const summary=deriveSummary(note.body);
+    return { note, title:summary.title, excerpt:searchExcerpt(note.body,results.itemsQuery) };
+  }),[results.items,results.itemsQuery]);
+  const countLabel=stale?'Buscando…':formatSearchResultCount(results.items.length,results.hasMore);
 
   return <Sheet visible title="Buscar notas" onClose={onClose} testID="search-sheet">
     <View style={[styles.field,{backgroundColor:c.subtle,borderColor:c.controlBorder}]}>
@@ -127,7 +155,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
         autoCorrect={false} autoCapitalize="none" returnKeyType="search"
         onSubmitEditing={()=>changeQuery(query,true)} accessibilityLabel="Buscar notas en este espacio"
         testID="search-query" style={[theme.typography.noteBody,styles.input,{color:c.text}]}/>
-      {query.length>0?<IconButton icon="close" label="Borrar búsqueda" iconSize={18} onPress={()=>changeQuery('')}/>:null}
+      {query.length>0?<IconButton icon="close" label="Limpiar búsqueda" iconSize={18} onPress={()=>changeQuery('')} testID="search-clear"/>:null}
     </View>
     {!trimmedQuery?<Text style={[theme.typography.metadata,{color:c.muted}]}>Escribe # seguido del nombre para buscar una etiqueta exacta.</Text>:null}
     {results.error?<View accessibilityLiveRegion="polite" style={styles.message}>
@@ -141,20 +169,9 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
       <Text style={[theme.typography.label,{color:c.text}]}>No se encontraron notas</Text>
       <Text style={[theme.typography.metadata,{color:c.muted}]}>Prueba con otra palabra o una consulta más corta.</Text>
     </View>:null}
-    {results.items.length>0?<View>
-      <Text accessibilityLiveRegion="polite" style={[theme.typography.caption,{color:c.muted,marginBottom:4}]}>{stale?'Buscando…':`${results.items.length} ${results.hasMore?'resultados cargados':results.items.length===1?'resultado':'resultados'}`}</Text>
-      {results.items.map(note=>{
-        const summary=deriveSummary(note.body);
-        const excerpt=searchExcerpt(note.body,results.itemsQuery);
-        return <View key={note.id} style={[styles.result,{borderBottomColor:c.divider,opacity:stale?0.55:1}]}>
-          <Pressable accessibilityRole="button" accessibilityState={{disabled:stale}} accessibilityLabel={`Abrir ${summary.title}. ${excerpt}`} disabled={stale} onPress={()=>onPick(note)}
-            style={({pressed})=>[styles.resultMain,{backgroundColor:pressed?c.subtle:'transparent'}]}>
-            <Text numberOfLines={2} style={[theme.typography.noteBody,{fontWeight:'600',color:c.text}]}>{summary.title}</Text>
-            {excerpt&&excerpt!==summary.title?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted,lineHeight:20}]}>{excerpt}</Text>:null}
-          </Pressable>
-          {onLocate ? <Button label="Localizar" variant="ghost" disabled={stale} onPress={()=>onLocate(note)}/> : null}
-        </View>;
-      })}
+    {rows.length>0?<View>
+      <Text accessibilityLiveRegion="polite" testID="search-count" style={[theme.typography.caption,{color:c.muted,marginBottom:4}]}>{countLabel}</Text>
+      {rows.map(row=><ResultRow key={row.note.id} note={row.note} title={row.title} excerpt={row.excerpt} stale={stale} onPick={onPick} onLocate={onLocate}/>)}
     </View>:null}
     {results.hasMore&&!results.error?<Button label={stale?'Buscando…':results.loading?'Cargando…':'Cargar más resultados'} variant="secondary" disabled={results.loading||stale} loading={results.loading&&!stale} onPress={loadMore}/>:null}
   </Sheet>;
@@ -165,5 +182,6 @@ const styles=StyleSheet.create({
   input:{flex:1,minWidth:0,minHeight:48,paddingVertical:10,paddingHorizontal:0},
   message:{alignItems:'center',gap:8,paddingVertical:20},
   result:{flexDirection:'row',alignItems:'center',borderBottomWidth:StyleSheet.hairlineWidth,gap:8},
-  resultMain:{flex:1,minWidth:0,minHeight:52,paddingVertical:12,gap:4,borderRadius:6},
+  resultMain:{flex:1,minWidth:0,minHeight:Math.max(52,minimumTarget),paddingVertical:12,gap:4,borderRadius:6},
+  locate:{minHeight:minimumTarget,minWidth:minimumTarget,paddingHorizontal:12,alignItems:'center',justifyContent:'center',borderRadius:8},
 });

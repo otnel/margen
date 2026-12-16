@@ -59,11 +59,18 @@ export async function writeText(relativePath: string, text: string): Promise<{ s
   return writeBytes(relativePath, utf8Encode(text));
 }
 
-export async function readBytes(relativePath: string): Promise<Uint8Array> {
+export async function readBytes(relativePath: string, maxBytes?: number): Promise<Uint8Array> {
   const file = fileFor(relativePath);
   if (!file.exists) throw new Error('No se encontró un archivo local.');
+  if (typeof maxBytes === 'number' && typeof file.size === 'number' && file.size > maxBytes) {
+    throw new Error('El archivo local excede el tamaño máximo permitido.');
+  }
   const data = await file.bytes();
-  return data instanceof Uint8Array ? data : new Uint8Array(data);
+  const out = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (typeof maxBytes === 'number' && out.length > maxBytes) {
+    throw new Error('El archivo local excede el tamaño máximo permitido.');
+  }
+  return out;
 }
 
 export async function readText(relativePath: string): Promise<string> {
@@ -124,7 +131,10 @@ export function sketchSourceRelativePath(workspaceId: string, attachmentId: stri
 }
 
 /** Escribe un archivo temporal para compartir (caché de la app). */
-export async function writeCacheExportFile(filename: string, data: Uint8Array): Promise<string> {
+export async function writeCacheExportFile(filename: string, data: Uint8Array, maxBytes?: number): Promise<string> {
+  if (typeof maxBytes === 'number' && data.length > maxBytes) {
+    throw new Error('El archivo de exportación excede el tamaño máximo permitido.');
+  }
   const dir = new Directory(Paths.cache, 'margen-exports');
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   const safeName = filename.replace(/[^A-Za-z0-9_.-]/g, '_') || 'margen-export';

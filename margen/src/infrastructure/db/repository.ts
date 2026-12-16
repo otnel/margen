@@ -1,11 +1,31 @@
-import { getDb, isFtsAvailable } from './database';
+import {
+  getDb,
+  hasFtsTable,
+  isFtsAvailable,
+  isNoteTagsReady,
+  replaceNoteFts,
+  replaceNoteTags,
+  runWrite,
+  withWriteTransaction,
+} from './database';
+import {
+  GRAPH_NOTE_SELECT,
+  buildAnyTermFtsQuery,
+  buildFtsMatchQuery,
+  buildLikePattern,
+  ftsGraphSearchQuery,
+  graphScopeParams,
+  likeGraphSearchQuery,
+  tagGraphSearchQuery,
+} from './schema';
 import { canvasEdges, noteLinks } from '@/domain/knowledge';
 import { deriveSummary, normalizeText } from '@/domain/text';
-import { findMediaRanges, referencedAttachmentIds, stripMediaTokens } from '@/domain/mediaTokens';
+import { findMediaRanges, referencedAttachmentIds } from '@/domain/mediaTokens';
 import { nextAttachmentDocumentState } from '@/domain/documentHistory';
 import { newId } from '@/domain/ids';
 import { createEdge, type CreateEdgeInput } from '@/domain/graph';
 import {
+  extractTerms,
   generateSuggestions,
   draftToSuggestion,
   type SuggestionDraft,
@@ -224,10 +244,10 @@ export async function getSetting(key: string): Promise<string | null> {
 }
 
 export async function setSetting(key: string, value: string): Promise<void> {
-  await getDb().runAsync(
+  await runWrite((db) => db.runAsync(
     'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     [key, value],
-  );
+  ));
 }
 
 // ---------------------------------------------------------------------------
@@ -254,33 +274,44 @@ export async function createWorkspace(name: string): Promise<Workspace> {
   const clean = cleanWorkspaceName(name);
   const now = nowIso();
   const workspace: Workspace = { id: newId('ws'), name: clean, createdAt: now, updatedAt: now };
-  await getDb().runAsync('INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+  await runWrite((db) => db.runAsync('INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', [
     workspace.id,
     workspace.name,
     workspace.createdAt,
     workspace.updatedAt,
-  ]);
+  ]));
   return workspace;
 }
 
 export async function ensureDefaultWorkspace(): Promise<Workspace> {
-  const existing = await listWorkspaces();
-  if (existing.length) return existing[0];
-  return createWorkspace('Personal');
+  return withWriteTransaction(async (txn) => {
+    const existing = await txn.getFirstAsync<WorkspaceRow>(
+      'SELECT * FROM workspaces ORDER BY created_at ASC, name ASC LIMIT 1',
+    );
+    if (existing) return mapWorkspace(existing);
+    const now = nowIso();
+    const workspace: Workspace = { id: newId('ws'), name: 'Personal', createdAt: now, updatedAt: now };
+    await txn.runAsync('INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+      workspace.id,
+      workspace.name,
+      workspace.createdAt,
+      workspace.updatedAt,
+    ]);
+    return workspace;
+  });
 }
 
 export async function renameWorkspace(id: string, name: string): Promise<void> {
   const clean = cleanWorkspaceName(name);
-  const result = await getDb().runAsync('UPDATE workspaces SET name = ?, updated_at = ? WHERE id = ?', [clean, nowIso(), id]);
+  const result = await runWrite((db) => db.runAsync('UPDATE workspaces SET name = ?, updated_at = ? WHERE id = ?', [clean, nowIso(), id]));
   if (result.changes === 0) throw new Error('El espacio ya no existe.');
 }
 
 export async function deleteWorkspace(id: string): Promise<{ localUris: string[] }> {
-  const db = getDb();
-  const total = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) AS count FROM workspaces');
-  if ((total?.count ?? 0) <= 1) throw new Error('Debe existir al menos un espacio.');
   const uris: string[] = [];
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
+    const total = await txn.getFirstAsync<{ count: number }>('SELECT COUNT(*) AS count FROM workspaces');
+    if ((total?.count ?? 0) <= 1) throw new Error('Debe existir al menos un espacio.');
     const atts = await txn.getAllAsync<{ local_uri: string }>('SELECT local_uri FROM attachments WHERE workspace_id = ?', [id]);
     uris.push(...atts.map((a) => a.local_uri));
     const sketches = await txn.getAllAsync<{ source_uri: string; preview_uri: string | null }>(
@@ -291,12 +322,29 @@ export async function deleteWorkspace(id: string): Promise<{ localUris: string[]
       uris.push(s.source_uri);
       if (s.preview_uri) uris.push(s.preview_uri);
     }
-    const notes = await txn.getAllAsync<{ id: string }>('SELECT id FROM notes WHERE workspace_id = ?', [id]);
-    if (isFtsAvailable()) {
-      for (const n of notes) await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [n.id]);
+    if (hasFtsTable()) {
+      await txn.runAsync(
+        'DELETE FROM notes_fts WHERE workspace_id = ? OR note_id IN (SELECT id FROM notes WHERE workspace_id = ?)',
+        [id, id],
+      );
     }
+    await txn.runAsync(
+      'DELETE FROM note_tags WHERE workspace_id = ? OR note_id IN (SELECT id FROM notes WHERE workspace_id = ?)',
+      [id, id],
+    );
+    await txn.runAsync(
+      'DELETE FROM geometry_elements WHERE sketch_id IN (SELECT a.id FROM attachments a WHERE a.workspace_id = ?)',
+      [id],
+    );
+    await txn.runAsync(
+      'DELETE FROM sketches WHERE attachment_id IN (SELECT id FROM attachments WHERE workspace_id = ?)',
+      [id],
+    );
+    await txn.runAsync('DELETE FROM attachments WHERE workspace_id = ?', [id]);
+    await txn.runAsync('DELETE FROM placements WHERE workspace_id = ?', [id]);
     await txn.runAsync('DELETE FROM suggestions WHERE workspace_id = ?', [id]);
     await txn.runAsync('DELETE FROM edges WHERE workspace_id = ?', [id]);
+    await txn.runAsync('DELETE FROM notes WHERE workspace_id = ?', [id]);
     await txn.runAsync('DELETE FROM workspaces WHERE id = ?', [id]);
   });
   return { localUris: [...new Set(uris)] };
@@ -318,29 +366,17 @@ export async function getCamera(workspaceId: string): Promise<CameraState> {
 
 export async function saveCamera(workspaceId: string, camera: CameraState): Promise<void> {
   if (!Number.isFinite(camera.x) || !Number.isFinite(camera.y) || !Number.isFinite(camera.z) || camera.z <= 0) return;
-  await getDb().runAsync('UPDATE workspaces SET camera_x = ?, camera_y = ?, camera_z = ? WHERE id = ?', [
+  await runWrite((db) => db.runAsync('UPDATE workspaces SET camera_x = ?, camera_y = ?, camera_z = ? WHERE id = ?', [
     camera.x,
     camera.y,
     camera.z,
     workspaceId,
-  ]);
+  ]));
 }
 
 // ---------------------------------------------------------------------------
 // Notes & placements
 // ---------------------------------------------------------------------------
-
-const GRAPH_NOTE_SELECT = `
-  SELECT n.id, n.workspace_id, n.body_format, n.body, n.preview, n.revision, n.created_at, n.updated_at, n.deleted_at,
-         p.x, p.y, p.width, p.height,
-         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached') AS attachment_count,
-         (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-         (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch') AS sketch_count,
-         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
-         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
-  FROM notes n
-  JOIN placements p ON p.note_id = n.id
-`;
 
 export interface WorkspaceGraph {
   notes: NoteWithPlacement[];
@@ -351,7 +387,7 @@ export async function loadWorkspaceGraph(workspaceId: string): Promise<Workspace
   const db = getDb();
   const noteRows = await db.getAllAsync<GraphNoteRow>(
     `${GRAPH_NOTE_SELECT} WHERE n.workspace_id = ? AND n.deleted_at IS NULL ORDER BY n.created_at ASC`,
-    [workspaceId],
+    [...graphScopeParams(workspaceId), workspaceId],
   );
   const edgeRows = await db.getAllAsync<EdgeRow>('SELECT * FROM edges WHERE workspace_id = ? ORDER BY created_at ASC', [workspaceId]);
   return { notes: noteRows.map(mapGraphNote), edges: edgeRows.map(mapEdge) };
@@ -367,8 +403,18 @@ export interface NoteWithPlacementRecord {
   placement: Placement;
 }
 
-export async function getNoteWithPlacement(noteId: string): Promise<NoteWithPlacementRecord | null> {
-  const row = await getDb().getFirstAsync<GraphNoteRow>(`${GRAPH_NOTE_SELECT} WHERE n.id = ? AND n.deleted_at IS NULL`, [noteId]);
+export async function getNoteWithPlacement(noteId: string, workspaceId?: string): Promise<NoteWithPlacementRecord | null> {
+  const db = getDb();
+  let scope = workspaceId;
+  if (!scope) {
+    const owner = await db.getFirstAsync<{ workspace_id: string }>('SELECT workspace_id FROM notes WHERE id = ? AND deleted_at IS NULL', [noteId]);
+    if (!owner) return null;
+    scope = owner.workspace_id;
+  }
+  const row = await db.getFirstAsync<GraphNoteRow>(
+    `${GRAPH_NOTE_SELECT} WHERE n.id = ? AND n.workspace_id = ? AND n.deleted_at IS NULL`,
+    [...graphScopeParams(scope), noteId, scope],
+  );
   if (!row) return null;
   const mapped = mapGraphNote(row);
   return {
@@ -402,12 +448,11 @@ export interface SaveNoteInput {
 }
 
 export async function saveNote(input: SaveNoteInput): Promise<Note> {
-  const db = getDb();
   const now = nowIso();
   const preview = deriveSummary(input.body).excerpt;
   let saved: Note | null = null;
 
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const existing = await txn.getFirstAsync<NoteRow>('SELECT * FROM notes WHERE id = ?', [input.id]);
     if (existing && existing.workspace_id !== input.workspaceId) {
       throw new Error('La nota pertenece a otro espacio.');
@@ -424,13 +469,13 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
           'UPDATE notes SET body = ?, preview = ?, revision = ?, updated_at = ?, deleted_at = NULL WHERE id = ? AND workspace_id = ?',
           [input.body, preview, revision, updatedAt, input.id, input.workspaceId],
         );
-        if (isFtsAvailable()) {
-          await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [input.id]);
-          const ftsBody = stripMediaTokens(input.body);
-          if (ftsBody.trim()) {
-            await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [input.id, input.workspaceId, ftsBody]);
-          }
-        }
+        await replaceNoteFts(txn, input.workspaceId, input.id, input.body);
+        await replaceNoteTags(txn, input.workspaceId, input.id, input.body);
+      } else if (existing.deleted_at) {
+        await txn.runAsync(
+          'UPDATE notes SET deleted_at = NULL, preview = ?, updated_at = ? WHERE id = ? AND workspace_id = ?',
+          [preview, updatedAt, input.id, input.workspaceId],
+        );
       }
       saved = {
         id: existing.id,
@@ -447,12 +492,8 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
         'INSERT INTO notes (id, workspace_id, body_format, body, preview, revision, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
         [input.id, input.workspaceId, 'markdown', input.body, preview, 1, now, now],
       );
-      if (isFtsAvailable()) {
-        const ftsBody = stripMediaTokens(input.body);
-        if (ftsBody.trim()) {
-          await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [input.id, input.workspaceId, ftsBody]);
-        }
-      }
+      await replaceNoteFts(txn, input.workspaceId, input.id, input.body);
+      await replaceNoteTags(txn, input.workspaceId, input.id, input.body);
       saved = {
         id: input.id,
         workspaceId: input.workspaceId,
@@ -476,7 +517,10 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
       if (state !== item.document_state) await txn.runAsync('UPDATE attachments SET document_state = ? WHERE id = ? AND note_id = ? AND workspace_id = ?', [state,item.id,input.id,input.workspaceId]);
     }
 
-    const placement = await txn.getFirstAsync<{ note_id: string }>('SELECT note_id FROM placements WHERE note_id = ?', [input.id]);
+    const placement = await txn.getFirstAsync<{ note_id: string }>(
+      'SELECT note_id FROM placements WHERE note_id = ? AND workspace_id = ?',
+      [input.id, input.workspaceId],
+    );
     if (!placement) {
       const p = input.initialPlacement ?? { x: 0, y: 0, width: 208, height: 104 };
       await txn.runAsync(
@@ -484,7 +528,10 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
         [input.id, input.workspaceId, p.x, p.y, p.width, p.height, now],
       );
     } else if (input.updatedHeight != null && Number.isFinite(input.updatedHeight)) {
-      await txn.runAsync('UPDATE placements SET height = ?, updated_at = ? WHERE note_id = ?', [input.updatedHeight, now, input.id]);
+      await txn.runAsync(
+        'UPDATE placements SET height = ?, updated_at = ? WHERE note_id = ? AND workspace_id = ?',
+        [input.updatedHeight, now, input.id, input.workspaceId],
+      );
     }
   });
 
@@ -513,29 +560,43 @@ export async function updatePlacement(noteId: string, workspaceId: string, patch
   if (!fields.length) return;
   fields.push('updated_at = ?');
   values.push(nowIso(), noteId, workspaceId);
-  const result = await getDb().runAsync(`UPDATE placements SET ${fields.join(', ')} WHERE note_id = ? AND workspace_id = ?`, values);
+  const result = await runWrite((db) => db.runAsync(`UPDATE placements SET ${fields.join(', ')} WHERE note_id = ? AND workspace_id = ?`, values));
   if (result.changes === 0) throw new Error('La nota ya no está disponible en este espacio.');
 }
 
 export async function deleteNote(noteId: string, workspaceId: string): Promise<{ localUris: string[] }> {
-  const db = getDb();
   const uris: string[] = [];
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const note = await txn.getFirstAsync<{ workspace_id: string }>('SELECT workspace_id FROM notes WHERE id = ?', [noteId]);
     if (!note) return;
     if (note.workspace_id !== workspaceId) throw new Error('La nota pertenece a otro espacio.');
-    const atts = await txn.getAllAsync<{ local_uri: string }>('SELECT local_uri FROM attachments WHERE note_id = ?', [noteId]);
+    const atts = await txn.getAllAsync<{ local_uri: string }>(
+      'SELECT local_uri FROM attachments WHERE note_id = ? AND workspace_id = ?',
+      [noteId, workspaceId],
+    );
     uris.push(...atts.map((a) => a.local_uri));
     const sketches = await txn.getAllAsync<{ source_uri: string; preview_uri: string | null }>(
-      'SELECT s.source_uri, s.preview_uri FROM sketches s JOIN attachments a ON a.id = s.attachment_id WHERE a.note_id = ?',
-      [noteId],
+      'SELECT s.source_uri, s.preview_uri FROM sketches s JOIN attachments a ON a.id = s.attachment_id WHERE a.note_id = ? AND a.workspace_id = ?',
+      [noteId, workspaceId],
     );
     for (const s of sketches) {
       uris.push(s.source_uri);
       if (s.preview_uri) uris.push(s.preview_uri);
     }
-    if (isFtsAvailable()) await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [noteId]);
-    await txn.runAsync('DELETE FROM suggestions WHERE source_id = ? OR target_id = ?', [noteId, noteId]);
+    if (hasFtsTable()) await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [noteId]);
+    await txn.runAsync('DELETE FROM note_tags WHERE note_id = ?', [noteId]);
+    await txn.runAsync(
+      'DELETE FROM geometry_elements WHERE sketch_id IN (SELECT id FROM attachments WHERE note_id = ? AND workspace_id = ?)',
+      [noteId, workspaceId],
+    );
+    await txn.runAsync(
+      'DELETE FROM sketches WHERE attachment_id IN (SELECT id FROM attachments WHERE note_id = ? AND workspace_id = ?)',
+      [noteId, workspaceId],
+    );
+    await txn.runAsync('DELETE FROM attachments WHERE note_id = ? AND workspace_id = ?', [noteId, workspaceId]);
+    await txn.runAsync('DELETE FROM placements WHERE note_id = ? AND workspace_id = ?', [noteId, workspaceId]);
+    await txn.runAsync('DELETE FROM suggestions WHERE workspace_id = ? AND (source_id = ? OR target_id = ?)', [workspaceId, noteId, noteId]);
+    await txn.runAsync('DELETE FROM edges WHERE workspace_id = ? AND (source_id = ? OR target_id = ?)', [workspaceId, noteId, noteId]);
     await txn.runAsync('DELETE FROM notes WHERE id = ? AND workspace_id = ?', [noteId, workspaceId]);
   });
   return { localUris: [...new Set(uris)] };
@@ -558,18 +619,39 @@ export interface SearchPage {
   hasMore: boolean;
 }
 
-function buildFtsQuery(query: string): string | null {
-  const tokens = normalizeText(query).match(/[a-z0-9]+/g) ?? [];
-  const usable = tokens.filter((t) => t.length >= 1).slice(0, 8);
-  if (!usable.length) return null;
-  return usable.map((t) => `"${t.replace(/"/g, '""')}"*`).join(' AND ');
+export function listWritingCandidates(workspaceId: string, excludeId: string): AsyncIterable<Pick<Note, 'id' | 'body'>> {
+  return (async function* () {
+    const db = getDb();
+    const statement = await db.prepareAsync(
+      'SELECT id, body FROM notes WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY updated_at DESC, id',
+    );
+    try {
+      const result = await statement.executeAsync<Pick<Note, 'id' | 'body'>>([workspaceId, excludeId]);
+      for await (const row of result) yield { id: row.id, body: row.body };
+    } finally {
+      await statement.finalizeAsync();
+    }
+  })();
 }
 
-export function listWritingCandidates(workspaceId: string, excludeId: string) {
-  return getDb().getEachAsync<Pick<Note, 'id' | 'body'>>(
-    'SELECT id, body FROM notes WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY updated_at DESC, id',
-    [workspaceId, excludeId],
+async function legacyTagSearch(db: ReturnType<typeof getDb>, workspaceId: string, key: string, safeLimit: number, safeOffset: number): Promise<SearchPage> {
+  const ids: string[] = [];
+  let found = 0;
+  for await (const row of db.getEachAsync<Pick<Note, 'id' | 'body'>>(
+    "SELECT id, body FROM notes WHERE workspace_id = ? AND deleted_at IS NULL AND instr(body, '#') > 0 ORDER BY updated_at DESC, id",
+    [workspaceId],
+  )) {
+    if (!noteLinks(row.body).tags.has(key) || found++ < safeOffset) continue;
+    ids.push(row.id);
+    if (ids.length > safeLimit) break;
+  }
+  if (!ids.length) return { items: [], hasMore: false };
+  const page = ids.slice(0, safeLimit);
+  const rows = await db.getAllAsync<GraphNoteRow>(
+    `${GRAPH_NOTE_SELECT} WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND n.id IN (${page.map(() => '?').join(',')}) ORDER BY n.updated_at DESC, n.id`,
+    [...graphScopeParams(workspaceId), workspaceId, ...page],
   );
+  return { items: rows.map(mapGraphNote), hasMore: ids.length > safeLimit };
 }
 
 export async function searchNotes(workspaceId: string, query: string, limit = 20, offset = 0): Promise<SearchPage> {
@@ -578,46 +660,24 @@ export async function searchNotes(workspaceId: string, query: string, limit = 20
   const db = getDb();
   const safeLimit = Math.min(50, Math.max(1, limit));
   const safeOffset = Math.max(0, offset);
-  // FTS drops punctuation. Match actual tags, ignoring code, URLs and longer tags.
+  // Las etiquetas se buscan en note_tags (código y URLs ya quedaron fuera al indexar).
   if (/^#[\p{L}\p{N}_][\p{L}\p{M}\p{N}_-]*$/u.test(trimmed)) {
     const key = normalizeText(trimmed);
-    const ids: string[] = [];
-    let found = 0;
-    for await (const row of db.getEachAsync<Pick<Note, 'id' | 'body'>>(
-      "SELECT id, body FROM notes WHERE workspace_id = ? AND deleted_at IS NULL AND instr(body, '#') > 0 ORDER BY updated_at DESC, id",
-      [workspaceId],
-    )) {
-      if (!noteLinks(row.body).tags.has(key) || found++ < safeOffset) continue;
-      ids.push(row.id);
-      if (ids.length > safeLimit) break;
-    }
-    if (!ids.length) return { items: [], hasMore: false };
-    const page = ids.slice(0, safeLimit);
+    if (!isNoteTagsReady()) return legacyTagSearch(db, workspaceId, key, safeLimit, safeOffset);
     const rows = await db.getAllAsync<GraphNoteRow>(
-      GRAPH_NOTE_SELECT + ' WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND n.id IN (' + page.map(() => '?').join(',') + ') ORDER BY n.updated_at DESC, n.id',
-      [workspaceId, ...page],
+      tagGraphSearchQuery(),
+      [...graphScopeParams(workspaceId), workspaceId, key, workspaceId, safeLimit + 1, safeOffset],
     );
-    return { items: rows.map(mapGraphNote), hasMore: ids.length > safeLimit };
+    const hasMore = rows.length > safeLimit;
+    return { items: rows.slice(0, safeLimit).map(mapGraphNote), hasMore };
   }
   if (isFtsAvailable()) {
-    const match = buildFtsQuery(trimmed);
+    const match = buildFtsMatchQuery(trimmed);
     if (!match) return { items: [], hasMore: false };
     try {
       const rows = await db.getAllAsync<GraphNoteRow>(
-        `SELECT n.id, n.workspace_id, n.body_format, n.body, n.preview, n.revision, n.created_at, n.updated_at, n.deleted_at,
-                p.x, p.y, p.width, p.height,
-                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached') AS attachment_count,
-                (SELECT a.local_uri FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'image' ORDER BY a.created_at ASC LIMIT 1) AS image_uri,
-                (SELECT COUNT(*) FROM attachments a WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch') AS sketch_count,
-         (SELECT a.id FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_attachment_id,
-         (SELECT s.updated_at FROM attachments a JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = n.id AND a.document_state <> 'detached' AND a.kind = 'sketch' ORDER BY a.created_at, a.id LIMIT 1) AS sketch_updated_at
-         FROM notes_fts
-         JOIN notes n ON n.id = notes_fts.note_id
-         JOIN placements p ON p.note_id = n.id
-         WHERE notes_fts MATCH ? AND notes_fts.workspace_id = ? AND n.workspace_id = ? AND n.deleted_at IS NULL
-         ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
-         LIMIT ? OFFSET ?`,
-        [match, workspaceId, workspaceId, safeLimit + 1, safeOffset],
+        ftsGraphSearchQuery(),
+        [...graphScopeParams(workspaceId), match, workspaceId, workspaceId, safeLimit + 1, safeOffset],
       );
       const hasMore = rows.length > safeLimit;
       return { items: rows.slice(0, safeLimit).map(mapGraphNote), hasMore };
@@ -625,10 +685,10 @@ export async function searchNotes(workspaceId: string, query: string, limit = 20
       console.warn('Búsqueda FTS falló; usando respaldo.', error);
     }
   }
-  const like = `%${trimmed.toLowerCase()}%`;
+  const like = buildLikePattern(trimmed);
   const rows = await db.getAllAsync<GraphNoteRow>(
-    `${GRAPH_NOTE_SELECT} WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND lower(n.body) LIKE ? ORDER BY n.updated_at DESC LIMIT ? OFFSET ?`,
-    [workspaceId, like, safeLimit + 1, safeOffset],
+    likeGraphSearchQuery(),
+    [...graphScopeParams(workspaceId), workspaceId, like, safeLimit + 1, safeOffset],
   );
   const hasMore = rows.length > safeLimit;
   return { items: rows.slice(0, safeLimit).map(mapGraphNote), hasMore };
@@ -645,12 +705,11 @@ export async function listEdges(workspaceId: string): Promise<Edge[]> {
 
 export async function addEdge(input: CreateEdgeInput): Promise<Edge> {
   const edge = createEdge(input);
-  const db = getDb();
   const now = nowIso();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const notes = await txn.getAllAsync<{ id: string; workspace_id: string; deleted_at: string | null }>(
-      'SELECT id, workspace_id, deleted_at FROM notes WHERE id IN (?, ?)',
-      [edge.sourceId, edge.targetId],
+      'SELECT id, workspace_id, deleted_at FROM notes WHERE workspace_id = ? AND id IN (?, ?)',
+      [edge.workspaceId, edge.sourceId, edge.targetId],
     );
     if (notes.length !== 2 || notes.some((n) => n.workspace_id !== edge.workspaceId || n.deleted_at)) {
       throw new Error('Las notas ya no están disponibles en este espacio.');
@@ -675,13 +734,13 @@ export async function addEdge(input: CreateEdgeInput): Promise<Edge> {
 /** Edit the existing relationship atomically; never delete/recreate its ID or notes. */
 export async function updateEdgeRelation(edgeId: string, workspaceId: string, type: EdgeType, reverse = false): Promise<Edge> {
   let updated: Edge | null = null;
-  await getDb().withExclusiveTransactionAsync(async txn => {
+  await withWriteTransaction(async txn => {
     const row = await txn.getFirstAsync<EdgeRow>('SELECT * FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]);
     if (!row) throw new Error('La conexión ya no existe.');
     const sourceId = reverse ? row.target_id : row.source_id;
     const targetId = reverse ? row.source_id : row.target_id;
     const notes = await txn.getAllAsync<{ id: string; workspace_id: string; deleted_at: string | null }>(
-      'SELECT id, workspace_id, deleted_at FROM notes WHERE id IN (?, ?)', [sourceId, targetId],
+      'SELECT id, workspace_id, deleted_at FROM notes WHERE workspace_id = ? AND id IN (?, ?)', [workspaceId, sourceId, targetId],
     );
     if (notes.length !== 2 || notes.some(n => n.workspace_id !== workspaceId || n.deleted_at)) {
       throw new Error('Las notas ya no están disponibles en este espacio.');
@@ -712,14 +771,13 @@ export async function updateEdge(
   targetId: string,
 ): Promise<Edge> {
   const canonical = createEdge({ workspaceId, sourceId, targetId, type, provenance: 'manual' });
-  const db = getDb();
   let updated: Edge | null = null;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const row = await txn.getFirstAsync<EdgeRow>('SELECT * FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]);
     if (!row) throw new Error('La conexión ya no existe.');
     const notes = await txn.getAllAsync<{ id: string; workspace_id: string; deleted_at: string | null }>(
-      'SELECT id, workspace_id, deleted_at FROM notes WHERE id IN (?, ?)',
-      [canonical.sourceId, canonical.targetId],
+      'SELECT id, workspace_id, deleted_at FROM notes WHERE workspace_id = ? AND id IN (?, ?)',
+      [workspaceId, canonical.sourceId, canonical.targetId],
     );
     if (notes.length !== 2 || notes.some((n) => n.workspace_id !== workspaceId || n.deleted_at)) {
       throw new Error('Las notas de esta conexión ya no están disponibles.');
@@ -741,7 +799,7 @@ export async function updateEdge(
 }
 
 export async function removeEdge(edgeId: string, workspaceId: string): Promise<void> {
-  const result = await getDb().runAsync('DELETE FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]);
+  const result = await runWrite((db) => db.runAsync('DELETE FROM edges WHERE id = ? AND workspace_id = ?', [edgeId, workspaceId]));
   if (result.changes === 0) throw new Error('La conexión ya no existe.');
 }
 
@@ -762,34 +820,135 @@ export async function listPendingSuggestions(workspaceId: string): Promise<Sugge
   return rows.map(mapSuggestion);
 }
 
+const MAX_SUGGESTION_CANDIDATES = 200;
+
+interface SuggestionCandidateRow {
+  id: string;
+  workspace_id: string;
+  body: string;
+  revision: number;
+  created_at: string;
+}
+
+async function loadSuggestionCandidates(
+  workspaceId: string,
+  sourceId: string,
+  sourceBody: string,
+): Promise<SuggestionCandidateRow[]> {
+  const db = getDb();
+  const picked = new Map<string, SuggestionCandidateRow>();
+  const add = (row: SuggestionCandidateRow) => {
+    if (row.id === sourceId || picked.has(row.id) || picked.size >= MAX_SUGGESTION_CANDIDATES) return;
+    picked.set(row.id, row);
+  };
+
+  if (isFtsAvailable()) {
+    const match = buildAnyTermFtsQuery(extractTerms(sourceBody));
+    if (match) {
+      try {
+        const rows = await db.getAllAsync<SuggestionCandidateRow>(
+          `SELECT n.id, n.workspace_id, n.body, n.revision, n.created_at
+           FROM notes_fts
+           JOIN notes n ON n.id = notes_fts.note_id AND n.workspace_id = notes_fts.workspace_id
+           WHERE notes_fts MATCH ? AND notes_fts.workspace_id = ? AND n.workspace_id = ? AND n.deleted_at IS NULL AND n.id <> ?
+           ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
+           LIMIT ?`,
+          [match, workspaceId, workspaceId, sourceId, MAX_SUGGESTION_CANDIDATES],
+        );
+        for (const row of rows) add(row);
+      } catch (error) {
+        console.warn('Índice de búsqueda falló al sugerir; usando notas recientes.', error);
+      }
+    }
+  }
+  if (picked.size < MAX_SUGGESTION_CANDIDATES) {
+    const rows = await db.getAllAsync<SuggestionCandidateRow>(
+      `SELECT id, workspace_id, body, revision, created_at FROM notes
+       WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL
+       ORDER BY updated_at DESC, id LIMIT ?`,
+      [workspaceId, sourceId, MAX_SUGGESTION_CANDIDATES - picked.size],
+    );
+    for (const row of rows) add(row);
+  }
+  return [...picked.values()];
+}
+
 /**
  * Genera y persiste sugerencias locales para una nota dentro de su mismo espacio.
  * Devuelve las sugerencias pendientes de esa nota (incluidas las ya existentes).
  */
 export async function createSuggestionsForNote(workspaceId: string, sourceId: string, limit = 5): Promise<Suggestion[]> {
   const db = getDb();
-  const created: Suggestion[] = [];
-  await db.withExclusiveTransactionAsync(async (txn) => {
-    const noteRows = await txn.getAllAsync<NoteRow>(
-      'SELECT * FROM notes WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY created_at ASC',
-      [workspaceId],
+  const snapshot = await db.getFirstAsync<{ id: string; workspace_id: string; body: string; revision: number; created_at: string }>(
+    'SELECT id, workspace_id, body, revision, created_at FROM notes WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL',
+    [sourceId, workspaceId],
+  );
+  if (!snapshot) throw new Error('La nota ya no está disponible en este espacio.');
+  const candidates = await loadSuggestionCandidates(workspaceId, sourceId, snapshot.body);
+
+  await withWriteTransaction(async (txn) => {
+    // Revalidar la fuente dentro de la transacción corta: pudo cambiar durante el escaneo acotado.
+    const sourceRow = await txn.getFirstAsync<{ id: string; workspace_id: string; body: string; revision: number; created_at: string }>(
+      'SELECT id, workspace_id, body, revision, created_at FROM notes WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL',
+      [sourceId, workspaceId],
     );
-    const notes = noteRows.map(mapNote);
-    const source = notes.find((n) => n.id === sourceId);
-    if (!source) throw new Error('La nota ya no está disponible en este espacio.');
-    const edgeRows = await txn.getAllAsync<EdgeRow>('SELECT * FROM edges WHERE workspace_id = ?', [workspaceId]);
-    const edges = edgeRows.map(mapEdge);
-    const suggestionRows = await txn.getAllAsync<SuggestionRow>('SELECT * FROM suggestions WHERE workspace_id = ?', [workspaceId]);
-    const previous = suggestionRows.map(mapSuggestion);
+    if (!sourceRow) throw new Error('La nota ya no está disponible en este espacio.');
+    const edgeRows = await txn.getAllAsync<EdgeRow>(
+      'SELECT * FROM edges WHERE workspace_id = ? AND (source_id = ? OR target_id = ?)',
+      [workspaceId, sourceId, sourceId],
+    );
+    const suggestionRows = await txn.getAllAsync<SuggestionRow>(
+      'SELECT * FROM suggestions WHERE workspace_id = ? AND source_id = ?',
+      [workspaceId, sourceId],
+    );
+    const canvasNotes: Note[] = [
+      {
+        id: sourceRow.id, workspaceId: sourceRow.workspace_id, bodyFormat: 'markdown', body: sourceRow.body,
+        preview: '', revision: sourceRow.revision, createdAt: sourceRow.created_at, updatedAt: '',
+      },
+      ...candidates.map((candidate) => ({
+        id: candidate.id, workspaceId: candidate.workspace_id, bodyFormat: 'markdown' as const, body: candidate.body,
+        preview: '', revision: candidate.revision, createdAt: candidate.created_at, updatedAt: '',
+      })),
+    ];
+    // Precalcular conjuntos evita recorrer aristas y sugerencias por cada candidato dentro de generateSuggestions.
+    const connected = new Set<string>();
+    for (const edge of canvasEdges(canvasNotes, edgeRows.map(mapEdge))) {
+      if (edge.sourceId === sourceRow.id) connected.add(edge.targetId);
+      if (edge.targetId === sourceRow.id) connected.add(edge.sourceId);
+    }
+    const pendingTargets = new Set<string>();
+    const rejected = new Set<string>();
+    for (const suggestion of suggestionRows.map(mapSuggestion)) {
+      if (suggestion.sourceId !== sourceRow.id) continue;
+      if (suggestion.status === 'pending') pendingTargets.add(suggestion.targetId);
+      else if (suggestion.status === 'rejected') {
+        rejected.add(`${suggestion.targetId}|${suggestion.sourceRevision}|${suggestion.targetRevision}`);
+      }
+    }
+    const eligible = candidates.filter((candidate) =>
+      !connected.has(candidate.id) &&
+      !pendingTargets.has(candidate.id) &&
+      !rejected.has(`${candidate.id}|${sourceRow.revision}|${candidate.revision}`),
+    );
     const drafts: SuggestionDraft[] = generateSuggestions({
-      source: { id: source.id, workspaceId: source.workspaceId, body: source.body, revision: source.revision },
-      candidates: notes.map((n) => ({ id: n.id, workspaceId: n.workspaceId, body: n.body, revision: n.revision })),
-      existingEdges: canvasEdges(notes, edges),
-      previousSuggestions: previous,
+      source: { id: sourceRow.id, workspaceId: sourceRow.workspace_id, body: sourceRow.body, revision: sourceRow.revision },
+      candidates: eligible.map((c) => ({ id: c.id, workspaceId: c.workspace_id, body: c.body, revision: c.revision })),
+      existingEdges: [],
+      previousSuggestions: [],
       limit,
     });
+    if (!drafts.length) return;
+
     const now = nowIso();
+    const targetIds = [...new Set(drafts.map((draft) => draft.targetId))];
+    const currentTargets = await txn.getAllAsync<{ id: string; revision: number }>(
+      `SELECT id, revision FROM notes WHERE workspace_id = ? AND deleted_at IS NULL AND id IN (${targetIds.map(() => '?').join(',')})`,
+      [workspaceId, ...targetIds],
+    );
+    const currentById = new Map(currentTargets.map((row) => [row.id, row.revision]));
     for (const draft of drafts) {
+      if (currentById.get(draft.targetId) !== draft.targetRevision) continue;
       const suggestion = draftToSuggestion(draft, now);
       await txn.runAsync(
         'INSERT INTO suggestions (id, workspace_id, source_id, target_id, type, directed, reason, engine, source_revision, target_revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -809,7 +968,6 @@ export async function createSuggestionsForNote(workspaceId: string, sourceId: st
           suggestion.updatedAt,
         ],
       );
-      created.push(suggestion);
     }
   });
   const pending = await listPendingSuggestions(workspaceId);
@@ -821,11 +979,10 @@ export async function setSuggestionStatus(
   workspaceId: string,
   status: 'accepted' | 'rejected',
 ): Promise<{ suggestion: Suggestion; edge: Edge | null }> {
-  const db = getDb();
   const now = nowIso();
   let suggestionResult: Suggestion | null = null;
   let edgeResult: Edge | null = null;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const row = await txn.getFirstAsync<SuggestionRow>('SELECT * FROM suggestions WHERE id = ? AND workspace_id = ?', [suggestionId, workspaceId]);
     if (!row) throw new Error('La sugerencia ya no existe.');
     if (row.status !== 'pending') throw new Error('La sugerencia ya fue revisada.');
@@ -836,8 +993,8 @@ export async function setSuggestionStatus(
       return;
     }
     const notes = await txn.getAllAsync<{ id: string; workspace_id: string; deleted_at: string | null }>(
-      'SELECT id, workspace_id, deleted_at FROM notes WHERE id IN (?, ?)',
-      [current.sourceId, current.targetId],
+      'SELECT id, workspace_id, deleted_at FROM notes WHERE workspace_id = ? AND id IN (?, ?)',
+      [workspaceId, current.sourceId, current.targetId],
     );
     if (notes.length !== 2 || notes.some((n) => n.workspace_id !== workspaceId || n.deleted_at)) {
       throw new Error('Las notas de esta sugerencia ya no están disponibles.');
@@ -887,8 +1044,7 @@ export async function getAttachment(attachmentId: string): Promise<Attachment | 
 }
 
 export async function insertAttachment(attachment: Attachment): Promise<void> {
-  const db = getDb();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const note = await txn.getFirstAsync<{ workspace_id: string }>('SELECT workspace_id FROM notes WHERE id = ? AND deleted_at IS NULL', [attachment.noteId]);
     if (!note || note.workspace_id !== attachment.workspaceId) {
       throw new Error('La nota del adjunto no pertenece a este espacio.');
@@ -937,14 +1093,13 @@ export async function updateAttachmentMeta(
   }
   if (!fields.length) return;
   values.push(attachmentId, workspaceId);
-  await getDb().runAsync(`UPDATE attachments SET ${fields.join(', ')} WHERE id = ? AND workspace_id = ?`, values);
+  await runWrite((db) => db.runAsync(`UPDATE attachments SET ${fields.join(', ')} WHERE id = ? AND workspace_id = ?`, values));
 }
 
 export async function deleteAttachment(attachmentId: string, workspaceId: string, document?: { noteId: string; expectedBody: string }): Promise<{ localUris: string[]; body?: string }> {
-  const db = getDb();
   const uris: string[] = [];
   let body: string | undefined;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const row = await txn.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ? AND workspace_id = ?', [attachmentId, workspaceId]);
     if (!row) throw new Error('El medio ya no existe.');
     if (document) {
@@ -959,11 +1114,8 @@ export async function deleteAttachment(attachmentId: string, workspaceId: string
       for (const token of ranges.reverse()) next = next.slice(0, token.start) + next.slice(token.end);
       if (next !== note.body) {
         await txn.runAsync('UPDATE notes SET body = ?, preview = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND workspace_id = ?', [next, deriveSummary(next).excerpt, nowIso(), note.id, workspaceId]);
-        if (isFtsAvailable()) {
-          await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [note.id]);
-          const searchable = stripMediaTokens(next);
-          if (searchable.trim()) await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [note.id, workspaceId, searchable]);
-        }
+        await replaceNoteFts(txn, workspaceId, note.id, next);
+        await replaceNoteTags(txn, workspaceId, note.id, next);
       }
       body = next;
     }
@@ -973,6 +1125,11 @@ export async function deleteAttachment(attachmentId: string, workspaceId: string
       uris.push(sketch.source_uri);
       if (sketch.preview_uri) uris.push(sketch.preview_uri);
     }
+    await txn.runAsync(
+      'DELETE FROM geometry_elements WHERE sketch_id IN (SELECT attachment_id FROM sketches WHERE attachment_id = ?)',
+      [attachmentId],
+    );
+    await txn.runAsync('DELETE FROM sketches WHERE attachment_id = ?', [attachmentId]);
     await txn.runAsync('DELETE FROM attachments WHERE id = ? AND workspace_id = ?', [attachmentId, workspaceId]);
   });
   return { localUris: [...new Set(uris)], body };
@@ -994,8 +1151,7 @@ export interface StoredSketch {
 }
 
 export async function insertSketchAttachment(attachment: Attachment, meta: Omit<SketchMeta, 'attachmentId'>, elements: GeometryElement[] = []): Promise<void> {
-  const db = getDb();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const note = await txn.getFirstAsync<{ workspace_id: string }>('SELECT workspace_id FROM notes WHERE id = ? AND deleted_at IS NULL', [attachment.noteId]);
     if (!note || note.workspace_id !== attachment.workspaceId) throw new Error('La nota del boceto no pertenece a este espacio.');
     await txn.runAsync(
@@ -1041,20 +1197,19 @@ function elementFromRow(row: ElementRow): GeometryElement | null {
 }
 
 export async function getSketchRecord(attachmentId: string): Promise<StoredSketch | null> {
-  let result: StoredSketch | null = null;
-  await getDb().withExclusiveTransactionAsync(async db => {
-    const attRow = await db.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
-    if (!attRow) return;
-    const sketchRow = await db.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
-    if (!sketchRow) return;
-    const elementRows = await db.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
+  return runWrite(async (conn) => {
+    const attRow = await conn.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
+    if (!attRow) return null;
+    const sketchRow = await conn.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
+    if (!sketchRow) return null;
+    const elementRows = await conn.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
     const elements: GeometryElement[] = [];
     for (const row of elementRows) {
       const el = elementFromRow(row);
       if (!el) throw new Error('El boceto contiene geometría dañada.');
       elements.push(el);
     }
-    result = {
+    return {
       attachment: mapAttachment(attRow),
       meta: {
         attachmentId: sketchRow.attachment_id,
@@ -1068,7 +1223,6 @@ export async function getSketchRecord(attachmentId: string): Promise<StoredSketc
       elements,
     };
   });
-  return result;
 }
 
 /**
@@ -1082,9 +1236,8 @@ export async function saveSketchElements(
   elements: GeometryElement[],
   revision: { previousUri: string; sourceUri: string; size: number; sha256: string },
 ): Promise<void> {
-  const db = getDb();
   const now = nowIso();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     const sketch = await txn.getFirstAsync<{ attachment_id: string; workspace_id: string; source_uri: string; local_uri: string }>(
       'SELECT s.attachment_id, a.workspace_id, s.source_uri, a.local_uri FROM sketches s JOIN attachments a ON a.id = s.attachment_id WHERE s.attachment_id = ?',
       [attachmentId],
@@ -1133,8 +1286,7 @@ export interface RestorePackInput {
 
 /** Inserta un paquete ya validado y con archivos copiados; todo ocurre en una transacción. */
 export async function restorePackData(input: RestorePackInput): Promise<void> {
-  const db = getDb();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(async (txn) => {
     await txn.runAsync('INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', [
       input.workspace.id,
       input.workspace.name,
@@ -1151,12 +1303,8 @@ export async function restorePackData(input: RestorePackInput): Promise<void> {
         'INSERT INTO placements (note_id, workspace_id, x, y, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [placement.noteId, input.workspace.id, placement.x, placement.y, placement.width, placement.height, input.workspace.createdAt],
       );
-      if (isFtsAvailable()) {
-        const ftsBody = stripMediaTokens(note.body);
-        if (ftsBody.trim()) {
-          await txn.runAsync('INSERT INTO notes_fts (note_id, workspace_id, body) VALUES (?, ?, ?)', [note.id, input.workspace.id, ftsBody]);
-        }
-      }
+      await replaceNoteFts(txn, input.workspace.id, note.id, note.body);
+      await replaceNoteTags(txn, input.workspace.id, note.id, note.body);
     }
     for (const edge of input.edges) {
       await txn.runAsync(

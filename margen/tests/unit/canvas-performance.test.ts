@@ -113,4 +113,23 @@ describe('renderizado progresivo del lienzo', () => {
     expect(contradictionPath(100, 100, 1, 0, 1)).toBe('M100 95L100 105');
     expect(contradictionPath(100, 100, 0, 1, 1)).toBe('M105 100L95 100');
   });
+
+  test('routeEdge descarta obstáculos lejanos sin alterar la ruta natural y reutiliza muestras', () => {
+    const a = rectForNote(note('a', 0, 0));
+    const b = rectForNote(note('b', 400, 0));
+    const far: Rect = { x: 2000, y: 2000, w: 100, h: 100 };
+    const straight = routeEdge(a, b, [far]);
+    expect(straight.kind).toBe('straight');
+    expect(straight.d).toBe(routeEdge(a, b, []).d);
+    expect(straight.samples.length).toBeGreaterThan(1);
+    expect(straight.samples).toBe(straight.samples);
+
+    const diagonalTarget = rectForNote(note('d', 400, 300));
+    const diagonal = routeEdge(a, diagonalTarget, [far]);
+    expect(diagonal.kind).toBe('curve');
+    expect(diagonal.d).toBe(routeEdge(a, diagonalTarget, []).d);
+
+    const blocker: Rect = { x: 180, y: -20, w: 40, h: 140 };
+    expect(routeEdge(a, b, [blocker]).kind).toBe('detour');
+  });
 });

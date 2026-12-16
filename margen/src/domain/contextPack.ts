@@ -11,6 +11,42 @@ export const CONTEXT_PACK_VERSION = 1;
 export const MAX_PACK_FILES = 5000;
 export const MAX_PACK_TOTAL_BYTES = 250 * 1024 * 1024;
 
+export const PACK_LIMIT_MESSAGES = {
+  tooManyFiles: `El paquete contiene demasiados archivos (máximo ${MAX_PACK_FILES}).`,
+  tooLarge: `El paquete excede el tamaño máximo permitido (${Math.max(1, Math.round(MAX_PACK_TOTAL_BYTES / (1024 * 1024)))} MB).`,
+} as const;
+
+export type ContextPackBuildErrorCode = 'too_many_files' | 'too_large' | 'unsafe_path' | 'duplicate_path' | 'invalid_input';
+
+/** Error de dominio con código estable para límites y rutas del paquete. */
+export class ContextPackBuildError extends Error {
+  readonly code: ContextPackBuildErrorCode;
+
+  constructor(code: ContextPackBuildErrorCode, message: string) {
+    super(message);
+    this.name = 'ContextPackBuildError';
+    this.code = code;
+  }
+}
+
+/** Error reconocible cuando se cancela una exportación o importación. */
+export class PackAbortError extends Error {
+  readonly code = 'PACK_ABORTED' as const;
+
+  constructor(message = 'Operación cancelada.') {
+    super(message);
+    this.name = 'PackAbortError';
+  }
+}
+
+export function isPackAbortError(error: unknown): error is PackAbortError {
+  return error instanceof PackAbortError || (error instanceof Error && error.name === 'PackAbortError');
+}
+
+export function throwIfPackAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new PackAbortError();
+}
+
 export type PackScope = 'note' | 'neighbors' | 'selection' | 'workspace';
 
 export interface PackAttachmentInput {
@@ -105,6 +141,8 @@ export interface BuildContextPackInput {
   excluded?: { id: string; reason: string }[];
   now?: string;
   appVersion?: string;
+  /** Permite cancelar la construcción entre notas o adjuntos. */
+  signal?: AbortSignal;
 }
 
 export interface BuiltContextPack {
@@ -130,6 +168,150 @@ export function isSafePackPath(path: unknown): path is string {
   if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) return false;
   const allowedRoots = ['notas', 'adjuntos', 'sketches', 'derivados'];
   return segments.length >= 2 && allowedRoots.includes(segments[0]);
+}
+
+export function isSafePackEntryPath(path: unknown): path is string {
+  return path === 'manifest.json' || path === 'contexto.md' || path === 'grafo.json' || isSafePackPath(path);
+}
+
+export interface PackLimits {
+  maxFiles: number;
+  maxTotalBytes: number;
+}
+
+export const PACK_LIMITS: PackLimits = { maxFiles: MAX_PACK_FILES, maxTotalBytes: MAX_PACK_TOTAL_BYTES };
+
+export interface PackFileCollector {
+  files: Record<string, Uint8Array>;
+  readonly count: number;
+  readonly totalBytes: number;
+  add(path: string, bytes: Uint8Array): void;
+}
+
+/** Acumulador único de archivos: valida ruta, duplicados y límites antes de añadir. */
+export function createPackFileCollector(limits: PackLimits = PACK_LIMITS): PackFileCollector {
+  const files: Record<string, Uint8Array> = {};
+  let count = 0;
+  let totalBytes = 0;
+  return {
+    files,
+    get count() { return count; },
+    get totalBytes() { return totalBytes; },
+    add(path: string, bytes: Uint8Array): void {
+      if (!isSafePackEntryPath(path)) {
+        throw new ContextPackBuildError('unsafe_path', `Ruta no permitida en el paquete: ${path}`);
+      }
+      if (Object.prototype.hasOwnProperty.call(files, path)) {
+        throw new ContextPackBuildError('duplicate_path', `El paquete contiene archivos duplicados: ${path}`);
+      }
+      if (count + 1 > limits.maxFiles) {
+        throw new ContextPackBuildError('too_many_files', PACK_LIMIT_MESSAGES.tooManyFiles);
+      }
+      const size = bytes.length;
+      if (!Number.isFinite(size) || size < 0 || size > limits.maxTotalBytes - totalBytes) {
+        throw new ContextPackBuildError('too_large', PACK_LIMIT_MESSAGES.tooLarge);
+      }
+      files[path] = bytes;
+      count += 1;
+      totalBytes += size;
+    },
+  };
+}
+
+/** Longitud en bytes UTF-8 sin asignar un búfer intermedio. */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (
+      code >= 0xd800 && code <= 0xdbff && i + 1 < text.length
+      && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+export interface PackPreflightPlan {
+  notes: number;
+  binaryAttachments?: number;
+  sketches?: number;
+  sourceBodies?: number;
+  knownBytes: number;
+  sourceBytes?: number;
+}
+
+export interface PackPreflightResult {
+  ok: boolean;
+  files: number;
+  bytes: number;
+  code?: ContextPackBuildErrorCode;
+  error?: string;
+}
+
+function nonNegativeCount(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+/** Comprobación ligera de límites a partir de un plan de archivos ya conocido. */
+export function preflightPackSize(plan: PackPreflightPlan): PackPreflightResult {
+  const notes = nonNegativeCount(plan.notes);
+  const binaryAttachments = nonNegativeCount(plan.binaryAttachments);
+  const sketches = nonNegativeCount(plan.sketches);
+  const sourceBodies = nonNegativeCount(plan.sourceBodies);
+  const knownBytes = nonNegativeCount(plan.knownBytes);
+  const sourceBytes = nonNegativeCount(plan.sourceBytes);
+  // 3 archivos raíz + una nota por entrada + cuerpo fuente opcional + adjuntos + 2 por boceto.
+  const files = 3 + notes + sourceBodies + binaryAttachments + sketches * 2;
+  const bytes = knownBytes + sourceBytes;
+  if (files > MAX_PACK_FILES) {
+    return { ok: false, files, bytes, code: 'too_many_files', error: PACK_LIMIT_MESSAGES.tooManyFiles };
+  }
+  if (bytes > MAX_PACK_TOTAL_BYTES) {
+    return { ok: false, files, bytes, code: 'too_large', error: PACK_LIMIT_MESSAGES.tooLarge };
+  }
+  return { ok: true, files, bytes };
+}
+
+/** Comprobación previa ligera sobre las entradas ya cargadas (sin serializar ni hashear). */
+export function preflightContextPack(input: BuildContextPackInput): PackPreflightResult {
+  let notes = 0;
+  let binaryAttachments = 0;
+  let sketches = 0;
+  let sourceBodies = 0;
+  let knownBytes = 0;
+  let sourceBytes = 0;
+  const invalid = (error: string): PackPreflightResult => ({ ok: false, files: 0, bytes: 0, code: 'invalid_input', error });
+  for (const item of input.notes) {
+    const { note, attachments } = item;
+    if (note.workspaceId !== input.workspace.id) return invalid('Una nota no pertenece al espacio seleccionado.');
+    if (!isSafePackId(note.id)) return invalid('Identificador de nota no válido para exportar.');
+    notes += 1;
+    const bodyBytes = utf8ByteLength(note.body);
+    knownBytes += bodyBytes;
+    if (findMediaRanges(note.body).length > 0) {
+      sourceBodies += 1;
+      sourceBytes += bodyBytes;
+    }
+    for (const att of attachments) {
+      const a = att.attachment;
+      if (a.noteId !== note.id) return invalid('Un adjunto no corresponde a su nota.');
+      if (!isSafePackId(a.id)) return invalid('Identificador de adjunto no válido para exportar.');
+      if (a.kind === 'sketch') {
+        sketches += 1;
+        knownBytes += Number.isFinite(a.size) && a.size > 0 ? a.size : 0;
+      } else {
+        if (!att.bytes) return invalid('Falta el contenido de un adjunto.');
+        binaryAttachments += 1;
+        knownBytes += att.bytes.length;
+      }
+    }
+  }
+  return preflightPackSize({ notes, binaryAttachments, sketches, sourceBodies, knownBytes, sourceBytes });
 }
 
 export function safeExtension(name: string, mime: string): string {
@@ -249,6 +431,8 @@ function buildMarkdown(
 export function buildContextPack(input: BuildContextPackInput): BuiltContextPack {
   const now = input.now ?? new Date().toISOString();
   const appVersion = input.appVersion ?? '0.1.0';
+  const { signal } = input;
+  throwIfPackAborted(signal);
   const includedIds = new Set(input.notes.map((n) => n.note.id));
   for (const item of input.notes) {
     if (item.note.workspaceId !== input.workspace.id) throw new Error('Una nota no pertenece al espacio seleccionado.');
@@ -257,7 +441,8 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
   const includedEdges = input.edges.filter((e) => includedIds.has(e.sourceId) && includedIds.has(e.targetId));
   const titles = new Map(input.notes.map((item) => [item.note.id, displayTitle(item.note)]));
 
-  const files: Record<string, Uint8Array> = {};
+  const collector = createPackFileCollector();
+  const { files } = collector;
   const manifestNotes: ManifestNoteEntry[] = [];
   const manifestAttachments: ManifestAttachmentEntry[] = [];
   const graphNodes: GraphFileNode[] = [];
@@ -265,10 +450,12 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
   const bodyById = new Map<string, string>();
 
   for (const item of input.notes) {
+    throwIfPackAborted(signal);
     const { note, placement, attachments } = item;
     const path = `notas/${note.id}.md`;
     const refs = new Map<string, { kind: 'image' | 'file' | 'sketch'; name: string; path: string; svgPath?: string }>();
     for (const att of attachments) {
+      throwIfPackAborted(signal);
       const a = att.attachment;
       if (a.noteId !== note.id) throw new Error('Un adjunto no corresponde a su nota.');
       if (!isSafePackId(a.id)) throw new Error('Identificador de adjunto no válido para exportar.');
@@ -280,8 +467,8 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
         const svgBytes = strToU8(sketchToSvg(validated));
         const jsonPath = `sketches/${a.id}.json`;
         const svgPath = `sketches/${a.id}.svg`;
-        files[jsonPath] = jsonBytes;
-        files[svgPath] = svgBytes;
+        collector.add(jsonPath, jsonBytes);
+        collector.add(svgPath, svgBytes);
         refs.set(a.id, { kind: 'sketch', name: a.name, path: jsonPath, svgPath });
         manifestAttachments.push({
           id: a.id,
@@ -300,7 +487,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
         if (!att.bytes) throw new Error('Falta el contenido de un adjunto.');
         const ext = safeExtension(a.name, a.mime);
         const attPath = `adjuntos/${a.id}.${ext}`;
-        files[attPath] = att.bytes;
+        collector.add(attPath, att.bytes);
         refs.set(a.id, { kind: a.kind, name: a.name, path: attPath });
         manifestAttachments.push({
           id: a.id,
@@ -320,10 +507,10 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     const exportedBody = humanizeMediaTokens(note.body, refs);
     bodyById.set(note.id, exportedBody);
     const bytes = strToU8(exportedBody);
-    files[path] = bytes;
+    collector.add(path, bytes);
     const sourcePath = `derivados/source/${note.id}.md`;
     const sourceBytes = exportedBody !== note.body ? strToU8(note.body) : null;
-    if (sourceBytes) files[sourcePath] = sourceBytes;
+    if (sourceBytes) collector.add(sourcePath, sourceBytes);
     manifestNotes.push({
       id: note.id,
       title: titles.get(note.id) ?? 'Sin título',
@@ -346,6 +533,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
   }
 
   for (const edge of includedEdges) {
+    throwIfPackAborted(signal);
     relations.push({
       id: edge.id,
       sourceId: edge.sourceId,
@@ -385,10 +573,11 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     nodes: graphNodes,
     edges: relations,
   };
+  throwIfPackAborted(signal);
   const markdown = buildMarkdown(manifest, input.notes, includedEdges, titles, bodyById);
-  files['contexto.md'] = strToU8(markdown);
-  files['grafo.json'] = strToU8(JSON.stringify(graph, null, 2));
-  files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));
+  collector.add('contexto.md', strToU8(markdown));
+  collector.add('grafo.json', strToU8(JSON.stringify(graph, null, 2)));
+  collector.add('manifest.json', strToU8(JSON.stringify(manifest, null, 2)));
 
   return { files, manifest, markdown, graph };
 }
@@ -454,14 +643,16 @@ function matchesHash(bytes: Uint8Array, expectedSize: unknown, expectedHash: unk
 /** Valida un paquete propio antes de restaurar: esquema, hashes, rutas, referencias y geometría. */
 export function validateContextPack(files: Record<string, Uint8Array>): PackValidationResult {
   const names = Object.keys(files);
-  if (names.length > MAX_PACK_FILES) return fail('El paquete contiene demasiados archivos.');
+  if (names.length > MAX_PACK_FILES) return fail(PACK_LIMIT_MESSAGES.tooManyFiles);
   let total = 0;
   for (const name of names) {
-    if (name !== 'manifest.json' && name !== 'contexto.md' && name !== 'grafo.json' && !isSafePackPath(name)) {
+    if (!isSafePackEntryPath(name)) {
       return fail(`Ruta no permitida en el paquete: ${name}`);
     }
-    total += files[name].length;
-    if (total > MAX_PACK_TOTAL_BYTES) return fail('El paquete excede el tamaño máximo permitido.');
+    const bytes = files[name];
+    if (!(bytes instanceof Uint8Array)) return fail(`Archivo inválido en el paquete: ${name}`);
+    total += bytes.length;
+    if (total > MAX_PACK_TOTAL_BYTES) return fail(PACK_LIMIT_MESSAGES.tooLarge);
   }
   const manifestResult = parseJsonFile(files, 'manifest.json', 4 * 1024 * 1024);
   if (!manifestResult.ok) return fail(manifestResult.error);

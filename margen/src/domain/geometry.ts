@@ -8,6 +8,10 @@ export const RAD_TO_DEG = 180 / Math.PI;
 export const MIN_RADIUS = 0.01;
 export const MAX_RADIUS = 1_000_000;
 export const MAX_COORD = 1_000_000;
+export const DEFAULT_GRID_SIZE = 50;
+export const DEFAULT_ANGLE_SNAP_DEG = 15;
+export const DEFAULT_ANGLE_SNAP_TOLERANCE_DEG = 4;
+export const DEFAULT_DUPLICATE_OFFSET = 16;
 const EPS = 1e-9;
 
 export interface Point {
@@ -19,8 +23,22 @@ export function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function assertFinite(name: string, value: number): void {
+export function assertFiniteNumber(value: unknown, name = 'Valor'): asserts value is number {
   if (!isFiniteNumber(value)) throw new Error(`${name} debe ser un número finito.`);
+}
+
+export function isFinitePoint(value: unknown): value is Point {
+  if (!value || typeof value !== 'object') return false;
+  const pt = value as Record<string, unknown>;
+  return isFiniteNumber(pt.x) && isFiniteNumber(pt.y);
+}
+
+export function assertFinitePoint(point: unknown, name = 'Punto'): asserts point is Point {
+  if (!isFinitePoint(point)) throw new Error(`${name} necesita coordenadas finitas.`);
+}
+
+function assertFinite(name: string, value: number): void {
+  assertFiniteNumber(value, name);
 }
 
 function assertCoord(name: string, value: number): void {
@@ -152,6 +170,12 @@ export function segmentMidpoint(el: SegmentElement): Point {
   return { x: (el.x1 + el.x2) / 2, y: (el.y1 + el.y2) / 2 };
 }
 
+/** Punto sobre el segmento con parámetro t en [0, 1]. */
+export function segmentPointAt(el: SegmentElement, t: number): Point {
+  const f = isFiniteNumber(t) ? clamp(t, 0, 1) : 0;
+  return { x: el.x1 + (el.x2 - el.x1) * f, y: el.y1 + (el.y2 - el.y1) * f };
+}
+
 /** Proyección ortogonal de un punto sobre la recta infinita que pasa por a y b. */
 export function projectPointOnLine(p: Point, a: Point, b: Point): { point: Point; t: number } {
   const dx = b.x - a.x;
@@ -164,6 +188,11 @@ export function projectPointOnLine(p: Point, a: Point, b: Point): { point: Point
 
 export function distancePointToSegment(p: Point, a: Point, b: Point): number {
   return distance(p, clampProjection(p, a, b));
+}
+
+/** Alias corto de distancePointToSegment. */
+export function distanceToSegment(p: Point, a: Point, b: Point): number {
+  return distancePointToSegment(p, a, b);
 }
 
 function clampProjection(p: Point, a: Point, b: Point): Point {
@@ -194,6 +223,19 @@ export function arcStartPoint(el: Pick<ArcElement, 'cx' | 'cy' | 'r' | 'startRad
 
 export function arcEndPoint(el: Pick<ArcElement, 'cx' | 'cy' | 'r' | 'startRad' | 'sweepRad'>): Point {
   return arcPoint(el.cx, el.cy, el.r, el.startRad + el.sweepRad);
+}
+
+/** Punto sobre el arco con parámetro t en [0, 1] a lo largo del barrido firmado. */
+export function arcPointAt(
+  el: Pick<ArcElement, 'cx' | 'cy' | 'r' | 'startRad' | 'sweepRad'>,
+  t: number,
+): Point {
+  const f = isFiniteNumber(t) ? clamp(t, 0, 1) : 0;
+  return arcPoint(el.cx, el.cy, el.r, el.startRad + el.sweepRad * f);
+}
+
+export function arcMidpoint(el: Pick<ArcElement, 'cx' | 'cy' | 'r' | 'startRad' | 'sweepRad'>): Point {
+  return arcPointAt(el, 0.5);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +305,21 @@ export interface Bounds {
   maxY: number;
 }
 
+/** Bounds finitos con ancho y alto positivos. */
+export function isFiniteBounds(value: unknown): value is Bounds {
+  if (!value || typeof value !== 'object') return false;
+  const b = value as Record<string, unknown>;
+  return (
+    isFiniteNumber(b.minX) && isFiniteNumber(b.minY) &&
+    isFiniteNumber(b.maxX) && isFiniteNumber(b.maxY) &&
+    b.maxX > b.minX && b.maxY > b.minY
+  );
+}
+
+export function clampToBounds(p: Point, bounds: Bounds): Point {
+  return { x: clamp(p.x, bounds.minX, bounds.maxX), y: clamp(p.y, bounds.minY, bounds.maxY) };
+}
+
 export function elementBounds(el: GeometryElement): Bounds {
   if (el.type === 'segment') {
     return {
@@ -293,10 +350,219 @@ export function moveElement(el: GeometryElement, dx: number, dy: number): Geomet
   return { ...el, cx: el.cx + dx, cy: el.cy + dy };
 }
 
+/**
+ * Copia un elemento con un identificador nuevo y lo desplaza.
+ * Un número desplaza ambos ejes; por defecto 16 unidades.
+ */
+export function duplicateElement(
+  el: GeometryElement,
+  offset: number | Point = DEFAULT_DUPLICATE_OFFSET,
+  id?: string,
+): GeometryElement {
+  const dx = typeof offset === 'number' ? offset : offset?.x;
+  const dy = typeof offset === 'number' ? offset : offset?.y;
+  assertFinite('dx', dx);
+  assertFinite('dy', dy);
+  const copy: GeometryElement = { ...el, id: id ?? newId('geo') };
+  return moveElement(copy, dx, dy);
+}
+
+/** Distancia mínima a la geometría del elemento dentro de la tolerancia. */
+export function hitTestElement(el: GeometryElement, point: Point, tolerance = 0): boolean {
+  if (!isFinitePoint(point) || !isFiniteNumber(tolerance) || tolerance < 0) return false;
+  return distancePointToElement(point, el) <= tolerance + EPS;
+}
+
+/** Elemento más reciente (último dibujado) que toca el punto, o null. */
+export function elementAtPoint(
+  elements: readonly GeometryElement[],
+  point: Point,
+  tolerance = 0,
+): GeometryElement | null {
+  if (!isFinitePoint(point) || !isFiniteNumber(tolerance) || tolerance < 0) return null;
+  for (let i = elements.length - 1; i >= 0; i -= 1) {
+    if (hitTestElement(elements[i], point, tolerance)) return elements[i];
+  }
+  return null;
+}
+
+export function elementCenter(el: GeometryElement): Point {
+  return el.type === 'segment' ? segmentMidpoint(el) : { x: el.cx, y: el.cy };
+}
+
+/** Puntos útiles para snapping: extremos, centros y cardinales del elemento. */
+export function elementSnapPoints(el: GeometryElement): Point[] {
+  if (el.type === 'segment') {
+    return [{ x: el.x1, y: el.y1 }, { x: el.x2, y: el.y2 }];
+  }
+  if (el.type === 'circle') {
+    return [
+      { x: el.cx, y: el.cy },
+      { x: el.cx + el.r, y: el.cy },
+      { x: el.cx - el.r, y: el.cy },
+      { x: el.cx, y: el.cy + el.r },
+      { x: el.cx, y: el.cy - el.r },
+    ];
+  }
+  const points: Point[] = [{ x: el.cx, y: el.cy }, arcStartPoint(el), arcEndPoint(el)];
+  for (const cardinal of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+    if (angleOnArc(cardinal, el.startRad, el.sweepRad)) {
+      points.push(arcPoint(el.cx, el.cy, el.r, cardinal));
+    }
+  }
+  return points;
+}
+
+export function collectSnapTargets(elements: readonly GeometryElement[]): Point[] {
+  const targets: Point[] = [];
+  for (const el of elements) targets.push(...elementSnapPoints(el));
+  return targets;
+}
+
 export function elementLabel(el: GeometryElement): string {
   if (el.type === 'segment') return `Segmento de ${formatNumber(segmentLength(el))} u · ${formatNumber(segmentAngleDeg(el))}°`;
   if (el.type === 'circle') return `Círculo de radio ${formatNumber(el.r)} u`;
   return `Arco de radio ${formatNumber(el.r)} u · ${formatNumber(Math.abs(radToDeg(el.sweepRad)))}°`;
+}
+
+// ---------------------------------------------------------------------------
+// Ajuste (snapping): puntos, cuadrícula y ángulos
+// ---------------------------------------------------------------------------
+
+export interface SnapTargetHit {
+  point: Point;
+  index: number;
+  distance: number;
+}
+
+/** Objetivo más cercano dentro de la tolerancia, o null. Los empates conservan el primero. */
+export function findSnapTarget(
+  point: Point,
+  targets: readonly Point[],
+  tolerance: number,
+): SnapTargetHit | null {
+  if (!isFinitePoint(point) || !isFiniteNumber(tolerance) || tolerance < 0 || !Array.isArray(targets)) return null;
+  let best: SnapTargetHit | null = null;
+  for (let i = 0; i < targets.length; i += 1) {
+    const target = targets[i];
+    if (!isFinitePoint(target)) continue;
+    const d = distance(point, target);
+    if (d <= tolerance + EPS && (best === null || d < best.distance)) {
+      best = { point: { x: target.x, y: target.y }, index: i, distance: d };
+    }
+  }
+  return best;
+}
+
+/** Devuelve el objetivo más cercano dentro de la tolerancia o una copia del punto original. */
+export function snapPoint(point: Point, targets: readonly Point[], tolerance: number): Point {
+  const hit = findSnapTarget(point, targets, tolerance);
+  return hit ? hit.point : { x: point.x, y: point.y };
+}
+
+export function snapPointToGrid(point: Point, gridSize: number, origin: Point = { x: 0, y: 0 }): Point {
+  assertFinitePoint(point, 'Punto');
+  assertFinitePoint(origin, 'Origen');
+  assertFiniteNumber(gridSize, 'gridSize');
+  if (gridSize <= 0) throw new Error('La cuadrícula debe tener un tamaño mayor que cero.');
+  const snap = (value: number, base: number) => base + Math.round((value - base) / gridSize) * gridSize;
+  return { x: snap(point.x, origin.x), y: snap(point.y, origin.y) };
+}
+
+export interface AngleSnap {
+  angleRad: number;
+  angleDeg: number;
+  snapped: boolean;
+}
+
+/** Cuantiza siempre al múltiplo más cercano de stepDeg, normalizado a [0, 2π). */
+export function quantizeAngleRad(rad: number, stepDeg: number = DEFAULT_ANGLE_SNAP_DEG): number {
+  assertFiniteNumber(rad, 'rad');
+  assertFiniteNumber(stepDeg, 'stepDeg');
+  if (stepDeg <= 0) return normalizeRad(rad);
+  return normalizeRad(degToRad(Math.round(radToDeg(rad) / stepDeg) * stepDeg));
+}
+
+/** Ajusta el ángulo al múltiplo más cercano solo si está dentro de toleranceDeg. */
+export function snapAngleRad(
+  rad: number,
+  stepDeg: number = DEFAULT_ANGLE_SNAP_DEG,
+  toleranceDeg: number = DEFAULT_ANGLE_SNAP_TOLERANCE_DEG,
+): AngleSnap {
+  assertFiniteNumber(rad, 'rad');
+  assertFiniteNumber(stepDeg, 'stepDeg');
+  assertFiniteNumber(toleranceDeg, 'toleranceDeg');
+  const normalized = normalizeRad(rad);
+  if (stepDeg <= 0 || toleranceDeg < 0) {
+    return { angleRad: normalized, angleDeg: radToDeg(normalized), snapped: false };
+  }
+  const deg = radToDeg(normalized);
+  const nearest = Math.round(deg / stepDeg) * stepDeg;
+  let delta = deg - nearest;
+  while (delta > 180) delta -= 360;
+  while (delta < -180) delta += 360;
+  if (Math.abs(delta) > toleranceDeg + EPS) {
+    return { angleRad: normalized, angleDeg: deg, snapped: false };
+  }
+  return {
+    angleRad: normalizeRad(degToRad(nearest)),
+    angleDeg: normalizeDeg(nearest),
+    snapped: true,
+  };
+}
+
+export function snapAngleDeg(
+  deg: number,
+  stepDeg: number = DEFAULT_ANGLE_SNAP_DEG,
+  toleranceDeg: number = DEFAULT_ANGLE_SNAP_TOLERANCE_DEG,
+): AngleSnap {
+  assertFiniteNumber(deg, 'deg');
+  return snapAngleRad(degToRad(deg), stepDeg, toleranceDeg);
+}
+
+export interface PointAngleSnap extends AngleSnap {
+  point: Point;
+}
+
+/** Ajusta la dirección desde origin manteniendo la distancia radial. */
+export function snapPointToAngle(
+  origin: Point,
+  point: Point,
+  stepDeg: number = DEFAULT_ANGLE_SNAP_DEG,
+  toleranceDeg: number = DEFAULT_ANGLE_SNAP_TOLERANCE_DEG,
+): PointAngleSnap {
+  assertFinitePoint(origin, 'Origen');
+  assertFinitePoint(point, 'Punto');
+  const angleRad = normalizeRad(Math.atan2(point.y - origin.y, point.x - origin.x));
+  const radius = distance(origin, point);
+  if (radius < EPS) {
+    return {
+      point: { x: origin.x, y: origin.y },
+      angleRad,
+      angleDeg: radToDeg(angleRad),
+      snapped: false,
+    };
+  }
+  const snapped = snapAngleRad(angleRad, stepDeg, toleranceDeg);
+  if (!snapped.snapped) return { ...snapped, point: { x: point.x, y: point.y } };
+  return {
+    ...snapped,
+    point: {
+      x: origin.x + Math.cos(snapped.angleRad) * radius,
+      y: origin.y + Math.sin(snapped.angleRad) * radius,
+    },
+  };
+}
+
+/** Proyección ortogonal sobre la recta que pasa por origin con dirección angleRad. */
+export function projectPointAtAngle(origin: Point, point: Point, angleRad: number): Point {
+  assertFinitePoint(origin, 'Origen');
+  assertFinitePoint(point, 'Punto');
+  assertFiniteNumber(angleRad, 'angleRad');
+  const ux = Math.cos(angleRad);
+  const uy = Math.sin(angleRad);
+  const t = (point.x - origin.x) * ux + (point.y - origin.y) * uy;
+  return { x: origin.x + ux * t, y: origin.y + uy * t };
 }
 
 // ---------------------------------------------------------------------------

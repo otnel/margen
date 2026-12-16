@@ -6,23 +6,35 @@ import {
   distancePointToElement,
   elementBounds,
   elementPath,
+  elementSnapPoints,
   formatNumber,
+  isFiniteBounds,
   isFiniteNumber,
   sanitizeElement,
   type Bounds,
+  type Point,
 } from './geometry';
 
 export const SKETCH_FORMAT_VERSION = 1 as const;
 export const SKETCH_WIDTH = 1000;
 export const SKETCH_HEIGHT = 1000;
+export const MIN_SKETCH_SIZE = 100;
+export const MAX_SKETCH_SIZE = 10000;
 export const MAX_POINTS_PER_STROKE = 20000;
 export const MAX_STROKES = 5000;
 export const MAX_ELEMENTS = 5000;
 export const MAX_TOTAL_POINTS = 200000;
 export const DEFAULT_STROKE_COLOR = '#171717';
 export const DEFAULT_STROKE_WIDTH = 2.6;
+export const DEFAULT_PADDING_RATIO = 0.04;
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const VIEWBOX_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const SVG_DIMENSION_RE = /^(?:\d+\.?\d*|\.\d+)(?:%|px|pt)?$/;
+
+// Reexport aditivo para consumidores que importan bounds desde el dominio de boceto.
+export { elementBounds };
+export type { Bounds, Point };
 
 export function normalizeInkColor(color: unknown): string {
   return typeof color === 'string' && COLOR_RE.test(color) ? color : DEFAULT_STROKE_COLOR;
@@ -101,6 +113,14 @@ export function sanitizeStroke(raw: unknown, index = 0): Stroke | null {
   return { id, color: normalizeInkColor(obj.color), width, points: clean };
 }
 
+export function isValidSketchSize(width: unknown, height: unknown): boolean {
+  return (
+    isFiniteNumber(width) && isFiniteNumber(height) &&
+    width >= MIN_SKETCH_SIZE && width <= MAX_SKETCH_SIZE &&
+    height >= MIN_SKETCH_SIZE && height <= MAX_SKETCH_SIZE
+  );
+}
+
 /** Valida un documento de boceto no confiable (importación). Devuelve null si es inválido. */
 export function validateSketchDocument(raw: unknown): SketchDocument | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -109,7 +129,7 @@ export function validateSketchDocument(raw: unknown): SketchDocument | null {
   const width = obj.width;
   const height = obj.height;
   if (!isFiniteNumber(width) || !isFiniteNumber(height)) return null;
-  if (width < 100 || width > 10000 || height < 100 || height > 10000) return null;
+  if (!isValidSketchSize(width, height)) return null;
   if (!Array.isArray(obj.strokes) || !Array.isArray(obj.elements)) return null;
   if (obj.strokes.length > MAX_STROKES || obj.elements.length > MAX_ELEMENTS) return null;
   const strokes: Stroke[] = [];
@@ -134,6 +154,19 @@ export function validateSketchDocument(raw: unknown): SketchDocument | null {
     elements.push(el);
   }
   return { formatVersion: SKETCH_FORMAT_VERSION, width, height, strokes, elements };
+}
+
+/** Igual que validateSketchDocument pero lanza un error en español si el documento es inválido. */
+export function requireValidSketchDocument(raw: unknown): SketchDocument {
+  const doc = validateSketchDocument(raw);
+  if (!doc) throw new Error('El archivo del boceto está dañado.');
+  return doc;
+}
+
+export function sketchPointCount(doc: SketchDocument): number {
+  let total = 0;
+  for (const stroke of doc.strokes) total += stroke.points.length;
+  return total;
 }
 
 export function buildStrokePath(points: StrokePoint[]): string {
@@ -216,6 +249,38 @@ export function sketchBounds(doc: SketchDocument): Bounds | null {
   return { minX, minY, maxX, maxY };
 }
 
+/**
+ * Bounds del contenido con un margen proporcional al lado mayor.
+ * Sin contenido devuelve la hoja completa. No recorta contenido fuera de la hoja.
+ */
+export function paddedSketchBounds(doc: SketchDocument, paddingRatio: number = DEFAULT_PADDING_RATIO): Bounds {
+  const content = sketchBounds(doc);
+  if (!content) return { minX: 0, minY: 0, maxX: doc.width, maxY: doc.height };
+  const ratio = isFiniteNumber(paddingRatio) && paddingRatio > 0 ? paddingRatio : 0;
+  const width = content.maxX - content.minX;
+  const height = content.maxY - content.minY;
+  const pad = Math.max(width, height) * ratio;
+  return {
+    minX: content.minX - pad,
+    minY: content.minY - pad,
+    maxX: content.maxX + pad,
+    maxY: content.maxY + pad,
+  };
+}
+
+/** Puntos de snapping del boceto: geometría (extremos/centros/cardinales) y extremos de trazos. */
+export function sketchSnapTargets(doc: SketchDocument): Point[] {
+  const targets: Point[] = [];
+  for (const el of doc.elements) targets.push(...elementSnapPoints(el));
+  for (const stroke of doc.strokes) {
+    const first = stroke.points[0];
+    const last = stroke.points[stroke.points.length - 1];
+    if (first) targets.push({ x: first.x, y: first.y });
+    if (last && last !== first) targets.push({ x: last.x, y: last.y });
+  }
+  return targets;
+}
+
 export function hitTestStroke(stroke: Stroke, p: { x: number; y: number }, tolerance: number): boolean {
   const tol = tolerance + strokeRenderWidth(stroke) / 2;
   const pts = stroke.points;
@@ -250,21 +315,75 @@ export function eraseAt(doc: SketchDocument, p: { x: number; y: number }, tolera
   return null;
 }
 
+/** Rectángulo visible "minX minY ancho alto" normalizado, o null si es inválido. */
+export function parseViewBox(value: string | null | undefined): Bounds | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(/[\s,]+/);
+  if (parts.length !== 4 || !parts.every((part) => VIEWBOX_NUMBER_RE.test(part))) return null;
+  const [minX, minY, width, height] = parts.map((part) => Number(part));
+  if (!isFiniteNumber(minX) || !isFiniteNumber(minY) || !isFiniteNumber(width) || !isFiniteNumber(height)) return null;
+  if (width <= 0 || height <= 0) return null;
+  return { minX, minY, maxX: minX + width, maxY: minY + height };
+}
+
+export function formatViewBox(bounds: Bounds): string {
+  if (!isFiniteBounds(bounds)) return '0 0 1 1';
+  return `${formatNumber(bounds.minX)} ${formatNumber(bounds.minY)} ${formatNumber(bounds.maxX - bounds.minX)} ${formatNumber(bounds.maxY - bounds.minY)}`;
+}
+
+/** Resuelve el viewBox efectivo: viewBox explícito válido > bounds válidos > hoja completa. */
+export function resolveSketchViewBox(
+  doc: SketchDocument,
+  options: { viewBox?: string; bounds?: Bounds } = {},
+): string {
+  const parsed = parseViewBox(options.viewBox);
+  if (parsed) return formatViewBox(parsed);
+  if (isFiniteBounds(options.bounds)) return formatViewBox(options.bounds);
+  const width = isFiniteNumber(doc.width) && doc.width > 0 ? doc.width : SKETCH_WIDTH;
+  const height = isFiniteNumber(doc.height) && doc.height > 0 ? doc.height : SKETCH_HEIGHT;
+  return `0 0 ${formatNumber(width)} ${formatNumber(height)}`;
+}
+
+function svgDimension(value: number | string | undefined, fallback: number): string {
+  if (isFiniteNumber(value) && value > 0) return formatNumber(value);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (SVG_DIMENSION_RE.test(trimmed)) return trimmed;
+  }
+  return formatNumber(fallback);
+}
+
 export interface SvgOptions {
   /** Color de fondo; null para fondo transparente. */
   background?: string | null;
   strokeColorOverride?: string | null;
+  /** Rectángulo visible personalizado ("minX minY ancho alto"). */
+  viewBox?: string;
+  /** Bounds del área visible; se usa si viewBox no es válido. */
+  bounds?: Bounds;
+  /** Ancho del SVG; por defecto el ancho del documento. */
+  width?: number | string;
+  /** Alto del SVG; por defecto el alto del documento. */
+  height?: number | string;
 }
 
 export function sketchToSvg(doc: SketchDocument, options: SvgOptions = {}): string {
   const background = options.background === undefined ? '#FFFFFF' : options.background;
-  const w = formatNumber(doc.width);
-  const h = formatNumber(doc.height);
+  const viewBox = resolveSketchViewBox(doc, { viewBox: options.viewBox, bounds: options.bounds });
+  const view = parseViewBox(viewBox) ?? { minX: 0, minY: 0, maxX: doc.width, maxY: doc.height };
+  const width = svgDimension(options.width, doc.width);
+  const height = svgDimension(options.height, doc.height);
+  const w = formatNumber(view.maxX - view.minX);
+  const h = formatNumber(view.maxY - view.minY);
   const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${width}" height="${height}">`,
   ];
   if (background) {
-    parts.push(`<rect x="0" y="0" width="${w}" height="${h}" fill="${background}"/>`);
+    parts.push(
+      `<rect x="${formatNumber(view.minX)}" y="${formatNumber(view.minY)}" width="${w}" height="${h}" fill="${background}"/>`,
+    );
   }
   parts.push('<g fill="none" stroke-linecap="round" stroke-linejoin="round">');
   const inkOverride = options.strokeColorOverride ?? null;

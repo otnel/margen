@@ -19,10 +19,10 @@ import {
   sourceArrowBase,
   type ArrowBase,
   type Rect,
-  type RoutedConnector,
 } from './layout';
 
 const AnimatedPath = Animated.createAnimatedComponent(SvgPath);
+const AnimatedCircle = Animated.createAnimatedComponent(SvgCircle);
 const AnimatedG = Animated.createAnimatedComponent(G);
 type AnimatedGProps = React.ComponentProps<typeof AnimatedG>;
 
@@ -193,6 +193,40 @@ const AnimatedEdge = memo(function AnimatedEdge({
   );
 });
 
+/** Vista previa de conexión animada en el hilo de UI (sin re-render JS por frame). */
+function AnimatedConnectPreview({
+  sourceRect, previewX, previewY, camZ, color,
+}: {
+  sourceRect: Rect;
+  previewX: SharedValue<number>;
+  previewY: SharedValue<number>;
+  camZ: SharedValue<number>;
+  color: string;
+}) {
+  const pathProps = useAnimatedProps(() => {
+    'worklet';
+    const x = previewX.value;
+    const y = previewY.value;
+    const z = Math.max(0.15, camZ.value);
+    return {
+      d: edgePathD(sourceRect, { x: x - 5, y: y - 5, w: 10, h: 10 }),
+      strokeWidth: 1.5 / z,
+      strokeDasharray: `${5 / z} ${5 / z}`,
+    };
+  });
+  const dotProps = useAnimatedProps(() => {
+    'worklet';
+    const z = Math.max(0.15, camZ.value);
+    return { cx: previewX.value, cy: previewY.value, r: 4 / z };
+  });
+  return (
+    <>
+      <AnimatedPath animatedProps={pathProps} stroke={color} fill="none" strokeLinecap="round" />
+      <AnimatedCircle animatedProps={dotProps} fill={color} />
+    </>
+  );
+}
+
 interface EdgeLabelProps {
   x: number;
   y: number;
@@ -263,6 +297,15 @@ interface EdgesLayerProps {
   focusedEdgeId?: string | null;
   /** Arrastre en curso desde el punto de conexión de una nota (coordenadas de mundo). */
   connectPreview?: { sourceId: string; x: number; y: number } | null;
+  /**
+   * Vista previa UI-thread opcional (coordenadas de mundo). Si se pasan junto con
+   * `previewSourceId` (o `connectPreview.sourceId`), la línea tentativa se anima
+   * con `useAnimatedProps` sin re-renderizar JS en cada movimiento.
+   */
+  previewX?: SharedValue<number>;
+  previewY?: SharedValue<number>;
+  /** Nota origen para la vista previa compartida cuando `connectPreview` es null. */
+  previewSourceId?: string;
 }
 
 /**
@@ -271,88 +314,118 @@ interface EdgesLayerProps {
  * proporcional al tamaño del mundo/zoom, por lo que el uso de memoria es constante.
  *
  * Las conexiones estáticas se agrupan en unos pocos Path (una por color/grosor) sin
- * worklets; solo las conexiones de la nota arrastrada usan AnimatedPath.
+ * worklets; solo las conexiones de la nota arrastrada usan AnimatedPath. Las líneas
+ * del mundo y las puntas dependientes del zoom se serializan por separado para que
+ * el paneo no reconstruya cadenas.
  */
-export function EdgesLayer({
+export const EdgesLayer = memo(function EdgesLayer({
   notes, routes, suggestion, dragId, dragX, dragY, camX, camY, camZ, camera, viewport, theme,
-  level = 'detail', draggingId = null, highlightIds, focusedEdgeId, connectPreview,
+  level = 'detail', draggingId = null, highlightIds, focusedEdgeId, connectPreview, previewX, previewY, previewSourceId,
 }: EdgesLayerProps) {
   const c = theme.colors;
   const z = Math.max(0.15, camera.z);
   const groupProps = useCameraMatrix(camX, camY, camZ);
 
-  const computed = useMemo(() => {
-    const rectMap = new Map<string, Rect>();
-    for (const n of notes) {
-      const r = rectForNote(n, level);
-      rectMap.set(n.id, r);
+  const rectMap = useMemo(() => {
+    const map = new Map<string, Rect>();
+    for (const n of notes) map.set(n.id, rectForNote(n, level));
+    return map;
+  }, [notes, level]);
+
+  const suggestionSourceId = suggestion?.sourceId ?? null;
+  const suggestionTargetId = suggestion?.targetId ?? null;
+  const suggestionRoute = useMemo(() => {
+    if (!suggestionSourceId || !suggestionTargetId) return null;
+    const a = rectMap.get(suggestionSourceId);
+    const b = rectMap.get(suggestionTargetId);
+    if (!a || !b) return null;
+    const obstacles: Rect[] = [];
+    for (const [id, rect] of rectMap) {
+      if (id !== suggestionSourceId && id !== suggestionTargetId) obstacles.push(rect);
     }
-    const obstaclesFor = (sourceId: string, targetId: string) =>
-      [...rectMap].filter(([id]) => id !== sourceId && id !== targetId).map(([, rect]) => rect);
-    let suggestionItem: { route: RoutedConnector } | null = null;
-    if (suggestion) {
-      const a = rectMap.get(suggestion.sourceId);
-      const b = rectMap.get(suggestion.targetId);
-      if (a && b) {
-        suggestionItem = { route: routeEdge(a, b, obstaclesFor(suggestion.sourceId, suggestion.targetId), { clearance: 10, cornerRadius: 10 }) };
-      }
-    }
-    return { suggestionItem, rectMap };
-  }, [notes, suggestion, level]);
+    return routeEdge(a, b, obstacles, { clearance: 10, cornerRadius: 10 });
+  }, [rectMap, suggestionSourceId, suggestionTargetId]);
 
   const preview = useMemo(() => {
     if (!connectPreview) return null;
-    const a = computed.rectMap.get(connectPreview.sourceId);
+    const a = rectMap.get(connectPreview.sourceId);
     if (!a) return null;
     const { x, y } = connectPreview;
     return { d: edgePathD(a, { x: x - 5, y: y - 5, w: 10, h: 10 }), x, y };
-  }, [computed.rectMap, connectPreview]);
+  }, [rectMap, connectPreview]);
+
+  const sharedPreviewSourceId = previewSourceId ?? connectPreview?.sourceId ?? null;
+  const sharedPreviewRect = sharedPreviewSourceId ? rectMap.get(sharedPreviewSourceId) ?? null : null;
+  const useSharedPreview = !!sharedPreviewRect && !!previewX && !!previewY;
+
+  const styledRoutes = useMemo(() => routes.map((item) => {
+    const { edge } = item;
+    const highlighted = edge.id === focusedEdgeId || !!highlightIds?.has(edge.sourceId) || !!highlightIds?.has(edge.targetId);
+    const animated = draggingId != null && (edge.sourceId === draggingId || edge.targetId === draggingId);
+    return { item, animated, color: highlighted ? c.accent : c.connector, width: highlighted ? 1.7 : 1.15 };
+  }), [routes, focusedEdgeId, highlightIds, draggingId, c.accent, c.connector]);
+
+  // Líneas del mundo: independientes del zoom y del paneo; se serializan una sola vez.
+  const lineBatches = useMemo(() => {
+    const batches = new Map<string, { key: string; color: string; width: number; parts: string[] }>();
+    for (const styled of styledRoutes) {
+      if (styled.animated) continue;
+      const key = styled.color + '|' + styled.width;
+      let batch = batches.get(key);
+      if (!batch) {
+        batch = { key, color: styled.color, width: styled.width, parts: [] };
+        batches.set(key, batch);
+      }
+      batch.parts.push(styled.item.route.d);
+    }
+    return [...batches.values()].map(({ key, color, width, parts }) => ({ key, color, width, d: parts.join(' ') }));
+  }, [styledRoutes]);
+
+  // Puntas y barras: dependen del zoom (tamaño constante en pantalla), no del paneo.
+  const markerBatches = useMemo(() => {
+    const batches = new Map<string, { key: string; color: string; width: number; parts: string[] }>();
+    for (const styled of styledRoutes) {
+      if (styled.animated) continue;
+      const { edge, route } = styled.item;
+      if (edge.type !== 'contradiccion' && !edge.directed) continue;
+      const key = styled.color + '|' + styled.width;
+      let batch = batches.get(key);
+      if (!batch) {
+        batch = { key, color: styled.color, width: styled.width, parts: [] };
+        batches.set(key, batch);
+      }
+      if (edge.type === 'contradiccion') {
+        batch.parts.push(contradictionPath(route.labelPoint.x, route.labelPoint.y, route.arrowBase.ux, route.arrowBase.uy, z));
+      }
+      if (edge.directed) {
+        batch.parts.push(arrowPathFromBase(route.arrowBase.x, route.arrowBase.y, route.arrowBase.ux, route.arrowBase.uy, z));
+        if (edge.reference === 'mutual') {
+          const { x, y, ux, uy } = sourceArrowBase(route);
+          batch.parts.push(arrowPathFromBase(x, y, ux, uy, z));
+        }
+      }
+    }
+    return [...batches.values()].map(({ key, color, width, parts }) => ({ key, color, width, d: parts.join(' ') }));
+  }, [styledRoutes, z]);
+
+  const animatedRoutes = useMemo(() => styledRoutes.filter(styled => styled.animated), [styledRoutes]);
+
+  const focusedItem = useMemo(
+    () => (focusedEdgeId ? routes.find((it) => it.edge.id === focusedEdgeId) ?? null : null),
+    [focusedEdgeId, routes],
+  );
+  const focusedLabel = focusedItem ? EDGE_TYPE_INFO[focusedItem.edge.type]?.label ?? '' : '';
 
   if (viewport.width <= 0 || viewport.height <= 0) return null;
 
-  const focusedItem = focusedEdgeId ? routes.find((it) => it.edge.id === focusedEdgeId) ?? null : null;
-  const focusedLabel = focusedItem ? EDGE_TYPE_INFO[focusedItem.edge.type]?.label ?? '' : '';
-
-  const isAnimated = (edge: Edge) => draggingId != null && (edge.sourceId === draggingId || edge.targetId === draggingId);
-  const isHighlighted = (edge: Edge) =>
-    edge.id === focusedEdgeId || !!highlightIds?.has(edge.sourceId) || !!highlightIds?.has(edge.targetId);
-  const edgeColor = (edge: Edge) => (isHighlighted(edge) ? c.accent : c.connector);
-  const edgeWidth = (edge: Edge) => (isHighlighted(edge) ? 1.7 : 1.15);
-
-  // Agrupa líneas, flechas y barras estáticas en un Path por estilo para reducir nodos nativos.
-  const batches = new Map<string, { color: string; width: number; parts: string[] }>();
-  for (const { edge, route } of routes) {
-    if (isAnimated(edge)) continue;
-    const color = edgeColor(edge);
-    const width = edgeWidth(edge);
-    const key = color + '|' + width;
-    let batch = batches.get(key);
-    if (!batch) {
-      batch = { color, width, parts: [] };
-      batches.set(key, batch);
-    }
-    batch.parts.push(route.d);
-    if (edge.type === 'contradiccion') {
-      batch.parts.push(contradictionPath(route.labelPoint.x, route.labelPoint.y, route.arrowBase.ux, route.arrowBase.uy, z));
-    }
-    if (edge.directed) {
-      batch.parts.push(arrowPathFromBase(route.arrowBase.x, route.arrowBase.y, route.arrowBase.ux, route.arrowBase.uy, z));
-      if (edge.reference === 'mutual') {
-        const { x, y, ux, uy } = sourceArrowBase(route);
-        batch.parts.push(arrowPathFromBase(x, y, ux, uy, z));
-      }
-    }
-  }
-  const drawnBatches = [...batches.values()];
-
   return (
     <>
-      <Svg pointerEvents="none" style={styles.svg} width={viewport.width} height={viewport.height}>
+      <Svg pointerEvents="none" style={[styles.svg, { width: viewport.width, height: viewport.height }]} width={viewport.width} height={viewport.height}>
         <AnimatedG animatedProps={groupProps as unknown as AnimatedGProps['animatedProps']}>
-          {drawnBatches.map((batch) => (
+          {lineBatches.map((batch) => (
             <SvgPath
-              key={batch.color + '|' + batch.width}
-              d={batch.parts.join(' ')}
+              key={batch.key}
+              d={batch.d}
               stroke={batch.color}
               strokeWidth={batch.width}
               vectorEffect="non-scaling-stroke"
@@ -361,34 +434,51 @@ export function EdgesLayer({
               strokeLinejoin="round"
             />
           ))}
-          {routes.map(({ edge, route, sourceRect, targetRect }) => {
-            if (!isAnimated(edge)) return null;
-            return (
-              <AnimatedEdge
-                key={edge.id}
-                edge={edge}
-                sourceRect={sourceRect}
-                targetRect={targetRect}
-                dragId={dragId}
-                dragX={dragX}
-                dragY={dragY}
-                camZ={camZ}
-                color={edgeColor(edge)}
-                strokeWidthBase={edgeWidth(edge)}
-                routeD={route.d}
-                markerX={route.labelPoint.x}
-                markerY={route.labelPoint.y}
-                markerUx={route.arrowBase.ux}
-                markerUy={route.arrowBase.uy}
-                arrowX={route.arrowBase.x}
-                arrowY={route.arrowBase.y}
-                arrowUx={route.arrowBase.ux}
-                arrowUy={route.arrowBase.uy}
-                reverseArrow={edge.reference === 'mutual' ? sourceArrowBase(route) : undefined}
-              />
-            );
-          })}
-          {preview ? (
+          {markerBatches.map((batch) => (
+            <SvgPath
+              key={'m-' + batch.key}
+              d={batch.d}
+              stroke={batch.color}
+              strokeWidth={batch.width}
+              vectorEffect="non-scaling-stroke"
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+          {animatedRoutes.map(({ item: { edge, route, sourceRect, targetRect }, color, width }) => (
+            <AnimatedEdge
+              key={edge.id}
+              edge={edge}
+              sourceRect={sourceRect}
+              targetRect={targetRect}
+              dragId={dragId}
+              dragX={dragX}
+              dragY={dragY}
+              camZ={camZ}
+              color={color}
+              strokeWidthBase={width}
+              routeD={route.d}
+              markerX={route.labelPoint.x}
+              markerY={route.labelPoint.y}
+              markerUx={route.arrowBase.ux}
+              markerUy={route.arrowBase.uy}
+              arrowX={route.arrowBase.x}
+              arrowY={route.arrowBase.y}
+              arrowUx={route.arrowBase.ux}
+              arrowUy={route.arrowBase.uy}
+              reverseArrow={edge.reference === 'mutual' ? sourceArrowBase(route) : undefined}
+            />
+          ))}
+          {useSharedPreview && sharedPreviewRect && previewX && previewY ? (
+            <AnimatedConnectPreview
+              sourceRect={sharedPreviewRect}
+              previewX={previewX}
+              previewY={previewY}
+              camZ={camZ}
+              color={c.accent}
+            />
+          ) : preview ? (
             <>
               <SvgPath
                 d={preview.d}
@@ -401,9 +491,9 @@ export function EdgesLayer({
               <SvgCircle cx={preview.x} cy={preview.y} r={4 / z} fill={c.accent} />
             </>
           ) : null}
-          {computed.suggestionItem ? (
+          {suggestionRoute ? (
             <SvgPath
-              d={computed.suggestionItem.route.d}
+              d={suggestionRoute.d}
               stroke={c.accent}
               strokeWidth={1.4 / z}
               strokeDasharray={`${5 / z} ${6 / z}`}
@@ -413,10 +503,10 @@ export function EdgesLayer({
           ) : null}
         </AnimatedG>
       </Svg>
-      {computed.suggestionItem ? (
+      {suggestionRoute ? (
         <EdgeLabel
-          x={computed.suggestionItem.route.labelPoint.x}
-          y={computed.suggestionItem.route.labelPoint.y}
+          x={suggestionRoute.labelPoint.x}
+          y={suggestionRoute.labelPoint.y}
           width={120}
           lift={22}
           camera={camera}
@@ -452,9 +542,9 @@ export function EdgesLayer({
       ) : null}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
-  svg: { position: 'absolute', left: 0, top: 0 },
+  svg: { position: 'absolute', left: 0, top: 0, overflow: 'hidden' },
   overlayLabel: { position: 'absolute', alignItems: 'center' },
 });

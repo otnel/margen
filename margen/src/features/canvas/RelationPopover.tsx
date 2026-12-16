@@ -1,6 +1,7 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
+import { controlPressedOpacity } from '@/design/tokens';
 import { IconButton } from '@/components/buttons';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER } from '@/domain/graph';
 import type { Edge, EdgeType, NoteWithPlacement } from '@/domain/types';
@@ -25,15 +26,18 @@ interface RelationPopoverProps {
   onSwapDirection: () => void;
   onRemove: () => void;
   onClose: () => void;
+  /** Optional custom back handler forwarded to the anchored popover. */
+  onRequestClose?: () => void;
 }
 
 const POPOVER_W = 264;
 const POPOVER_H = 354;
 
 /** Control contextual de una relación: tipo, dirección y quitar. Sustituye formularios y hojas. */
-export function RelationPopover({ state, edges, notes, anchor, onChangeType, onSwapDirection, onRemove, onClose }: RelationPopoverProps) {
+export function RelationPopover({ state, edges, notes, anchor, onChangeType, onSwapDirection, onRemove, onClose, onRequestClose }: RelationPopoverProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const touchMin = Platform.OS === 'android' ? 48 : 44;
   const edge = edges.find((e) => e.id === state.edgeId) ?? null;
   const currentType: EdgeType = edge?.type ?? 'relacionada';
   const info = EDGE_TYPE_INFO[currentType];
@@ -44,10 +48,10 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
   const fromTitle = titleOf(state.fromId);
   const toTitle = titleOf(state.toId);
   return (
-    <AnchoredPopover anchor={anchor} size={{ w: POPOVER_W, h: POPOVER_H }} onClose={onClose} testID="relation-popover">
+    <AnchoredPopover anchor={anchor} size={{ w: POPOVER_W, h: POPOVER_H }} onClose={onClose} onRequestClose={onRequestClose} testID="relation-popover">
       <View style={styles.header}>
         <Text style={[theme.typography.label, { color: c.text, flex: 1, fontWeight: '600' }]}>{state.isNew ? 'Nueva relación' : 'Relación'}</Text>
-        <IconButton icon="close" label="Cerrar relación" onPress={onClose} size={40} iconSize={18} />
+        <IconButton icon="close" label="Cerrar relación" onPress={onClose} size={touchMin} iconSize={18} />
       </View>
       <View style={[styles.direction, { backgroundColor: c.noteSurface, borderColor: c.noteHairline }]}>
         <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]} numberOfLines={2}>
@@ -58,7 +62,16 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
             accessibilityRole="button"
             accessibilityLabel="Invertir dirección de la relación"
             onPress={onSwapDirection}
-            style={({ pressed }) => [styles.swapBtn, { backgroundColor: pressed ? c.subtle : 'transparent', borderColor: c.divider }]}
+            android_ripple={{ color: c.subtle }}
+            style={({ pressed }) => [
+              styles.swapBtn,
+              {
+                minHeight: touchMin,
+                backgroundColor: pressed ? c.subtle : 'transparent',
+                borderColor: c.controlBorder,
+                opacity: pressed ? controlPressedOpacity : 1,
+              },
+            ]}
           >
             <Text style={[theme.typography.caption, { color: c.text, fontWeight: '600' }]}>Invertir</Text>
           </Pressable>
@@ -76,11 +89,14 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
               accessibilityState={{ checked }}
               accessibilityLabel={`${opt.label}. ${opt.description}`}
               onPress={() => onChangeType(type)}
+              android_ripple={{ color: c.subtle }}
               style={({ pressed }) => [
                 styles.typeChip,
                 {
-                  borderColor: checked ? c.accent : c.divider,
+                  minHeight: touchMin,
+                  borderColor: checked ? c.accent : c.controlBorder,
                   backgroundColor: checked ? c.accentSoft : pressed ? c.subtle : c.surface,
+                  opacity: pressed ? controlPressedOpacity : 1,
                 },
               ]}
             >
@@ -96,7 +112,10 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
           accessibilityRole="button"
           accessibilityLabel="Quitar conexión"
           onPress={onRemove}
-          style={({ pressed }) => [styles.removeBtn, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+          style={({ pressed }) => [
+            styles.removeBtn,
+            { minHeight: touchMin, backgroundColor: pressed ? c.subtle : 'transparent', opacity: pressed ? controlPressedOpacity : 1 },
+          ]}
         >
           <Text style={[theme.typography.metadata, { color: c.danger, fontWeight: '500' }]}>Quitar conexión</Text>
         </Pressable>
@@ -104,7 +123,10 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
           accessibilityRole="button"
           accessibilityLabel="Listo"
           onPress={onClose}
-          style={({ pressed }) => [styles.doneBtn, { backgroundColor: pressed ? c.accentSoft : c.accent }]}
+          style={({ pressed }) => [
+            styles.doneBtn,
+            { minHeight: touchMin, backgroundColor: c.accent, opacity: pressed ? controlPressedOpacity : 1 },
+          ]}
         >
           <Text style={[theme.typography.label, { color: c.onAccent }]}>Listo</Text>
         </Pressable>

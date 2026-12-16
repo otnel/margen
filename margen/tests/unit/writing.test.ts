@@ -178,6 +178,23 @@ describe('escritura contextual', () => {
   });
 });
 
+test('el resumen omite código y medios, conserva la puntuación y nunca corta a mitad de frase', () => {
+  expect(summarize('¿Qué pasa?')).toBe('¿Qué pasa?');
+  expect(summarize('Hola. Plan de viaje largo. Viaje.')).toBe('Plan de viaje largo.');
+  const body = 'Viaje uno. Memoria y aprendizaje en el repaso espaciado. Otra frase corta. Repaso de memoria y aprendizaje.';
+  expect(summarize(body)).toBe('Memoria y aprendizaje en el repaso espaciado. Repaso de memoria y aprendizaje.');
+
+  const long = 'La memoria y el aprendizaje mejoran con repaso espaciado porque el cerebro consolida cada recuerdo cuando vuelve a recuperarlo en el momento adecuado';
+  const longSummary = summarize(`${long}.`);
+  expect(longSummary).toBe(`${long}.`);
+  expect(longSummary.endsWith('…')).toBe(false);
+
+  const noisy = '```\nplan viaje viaje\n```\n\n![margen](adjunto://att_1)\n\nHola mundo.';
+  expect(summarize(noisy)).toBe('Hola mundo.');
+  expect(summarize('```\nsolo código\n```')).toBe('');
+  expect(summarize('![margen](adjunto://att_1)')).toBe('');
+});
+
 test('si el puerto frontal queda bloqueado el conector sale por otra cara', () => {
   const a = { x: 0, y: 0, w: 100, h: 80 };
   const b = { ...a, x: 450 };

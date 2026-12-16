@@ -2,7 +2,7 @@ import React, { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { Icon } from '@/components/Icon';
 import type { NoteWithPlacement } from '@/domain/types';
 import { truncate } from '@/domain/text';
@@ -38,11 +38,17 @@ interface NoteNodeProps {
   onDragEnd: (id: string, x: number, y: number) => void;
   onDragCancel: () => void;
   onHeight: (id: string, height: number) => void;
+  /**
+   * Optional live drag callback in world coordinates. The node updates its own
+   * shared values on the UI thread; this callback is only for parents that need
+   * to mirror the drag in JS (it crosses the bridge once per gesture update).
+   */
+  onDragMove?: (id: string, x: number, y: number) => void;
 }
 
 export const NoteNode = memo(function NoteNode({
   note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY, dragPending,
-  level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragStart, onDragEnd, onDragCancel, onHeight,
+  level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragStart, onDragEnd, onDragCancel, onHeight, onDragMove,
 }: NoteNodeProps) {
   const c = theme.colors;
   const { body, attachmentCount, imageUri, hasSketch, sketchAttachmentId } = note;
@@ -57,6 +63,21 @@ export const NoteNode = memo(function NoteNode({
   }
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
+  // Per-node drag state: only this node's worklet reacts to its own drag.
+  const localDragX = useSharedValue(note.placement.x);
+  const localDragY = useSharedValue(note.placement.y);
+  const localDragging = useSharedValue(false);
+
+  // Parent clears the global drag id when it acknowledges or cancels the drop.
+  useAnimatedReaction(
+    () => dragId.value,
+    (activeId) => {
+      'worklet';
+      if (localDragging.value && activeId !== note.id) {
+        localDragging.value = false;
+      }
+    },
+  );
 
   const handleTap = useCallback(() => {
     if (selectionMode) onToggleSelect(note.id);
@@ -92,22 +113,38 @@ export const NoteNode = memo(function NoteNode({
         dragPending.value = false;
         dragX.value = startX.value;
         dragY.value = startY.value;
+        localDragX.value = startX.value;
+        localDragY.value = startY.value;
+        localDragging.value = true;
         dragId.value = note.id;
         runOnJS(beginDrag)();
       })
       .onUpdate((e) => {
         'worklet';
         if (dragId.value !== note.id || e.numberOfPointers > 1) return;
-        dragX.value = startX.value + e.translationX / camZ.value;
-        dragY.value = startY.value + e.translationY / camZ.value;
+        const wx = startX.value + e.translationX / camZ.value;
+        const wy = startY.value + e.translationY / camZ.value;
+        localDragX.value = wx;
+        localDragY.value = wy;
+        dragX.value = wx;
+        dragY.value = wy;
+        if (onDragMove) runOnJS(onDragMove)(note.id, wx, wy);
       })
       .onEnd((e, success) => {
         'worklet';
         if (!success || dragId.value !== note.id) return;
-        if (e.numberOfPointers > 1) { dragId.value = ''; dragPending.value = false; runOnJS(abortDrag)(); return; }
+        if (e.numberOfPointers > 1) {
+          dragId.value = '';
+          dragPending.value = false;
+          localDragging.value = false;
+          runOnJS(abortDrag)();
+          return;
+        }
         const nx = Math.round((startX.value + e.translationX / camZ.value) * 10) / 10;
         const ny = Math.round((startY.value + e.translationY / camZ.value) * 10) / 10;
         // Keep the absolute visual position until the parent acknowledges it.
+        localDragX.value = nx;
+        localDragY.value = ny;
         dragX.value = nx;
         dragY.value = ny;
         dragPending.value = true;
@@ -118,6 +155,7 @@ export const NoteNode = memo(function NoteNode({
         if (!success && dragId.value === note.id) {
           dragId.value = '';
           dragPending.value = false;
+          localDragging.value = false;
           runOnJS(abortDrag)();
         }
       });
@@ -136,12 +174,21 @@ export const NoteNode = memo(function NoteNode({
         if (success) runOnJS(handleTap)();
       });
     return Gesture.Race(pan, longPress, tap);
-  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, dragPending, startX, startY, commitDrag, beginDrag, abortDrag, handleLongPress, handleTap, selectionMode]);
+  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, dragPending, startX, startY, localDragX, localDragY, localDragging, commitDrag, beginDrag, abortDrag, handleLongPress, handleTap, selectionMode, onDragMove]);
 
+  // Reads only this node's local shared values; global dragX/dragY no longer
+  // schedule work on every mounted node. Placement is captured per render so
+  // the acknowledged prop update lands at the same position without a jump.
   const animatedStyle = useAnimatedStyle(() => {
-    const dragging = dragId.value === note.id;
+    'worklet';
+    if (!localDragging.value) {
+      return { transform: [{ translateX: 0 }, { translateY: 0 }] };
+    }
     return {
-      transform: dragging ? [{ translateX: dragX.value - note.placement.x }, { translateY: dragY.value - note.placement.y }] : [{ translateX: 0 }, { translateY: 0 }],
+      transform: [
+        { translateX: localDragX.value - note.placement.x },
+        { translateY: localDragY.value - note.placement.y },
+      ],
     };
   });
 

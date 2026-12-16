@@ -67,6 +67,23 @@ export interface GenerateSuggestionsInput {
   limit?: number;
 }
 
+/** Las sugerencias son simétricas: la clave no depende del orden origen/destino. */
+function suggestionPairKey(a: string, b: string): string {
+  return a < b ? `${a.length}:${a}:${b}` : `${b.length}:${b}:${a}`;
+}
+
+function rejectionIsCurrent(s: Suggestion, source: SuggestionNoteInput, candidate: SuggestionNoteInput): boolean {
+  if (s.workspaceId !== source.workspaceId) return false;
+  if (suggestionPairKey(s.sourceId, s.targetId) !== suggestionPairKey(source.id, candidate.id)) return false;
+  if (s.sourceId === source.id) {
+    return s.sourceRevision === source.revision && s.targetRevision === candidate.revision;
+  }
+  if (s.sourceId === candidate.id) {
+    return s.sourceRevision === candidate.revision && s.targetRevision === source.revision;
+  }
+  return false;
+}
+
 export function buildSuggestionReason(sharedTerms: string[], words: string[]): string {
   const terms = sharedTerms.slice(0, 3).map((term, index) => {
     const original = words.find((w) => normalizeText(w) === term);
@@ -92,16 +109,18 @@ export function generateSuggestions(input: GenerateSuggestionsInput): Suggestion
     if (candidate.workspaceId !== source.workspaceId) continue;
     if (seenTargets.has(candidate.id)) continue;
     if (isConnected(existingEdges, source.id, candidate.id)) continue;
-    if (previousSuggestions.some((s) => s.status === 'pending' && s.sourceId === source.id && s.targetId === candidate.id)) {
+    if (
+      previousSuggestions.some(
+        (s) =>
+          s.status === 'pending' &&
+          s.workspaceId === source.workspaceId &&
+          suggestionPairKey(s.sourceId, s.targetId) === suggestionPairKey(source.id, candidate.id),
+      )
+    ) {
       continue;
     }
     const rejectedVigente = previousSuggestions.some(
-      (s) =>
-        s.status === 'rejected' &&
-        s.sourceId === source.id &&
-        s.targetId === candidate.id &&
-        s.sourceRevision === source.revision &&
-        s.targetRevision === candidate.revision,
+      (s) => s.status === 'rejected' && rejectionIsCurrent(s, source, candidate),
     );
     if (rejectedVigente) continue;
     const candidateTerms = extractTerms(candidate.body);

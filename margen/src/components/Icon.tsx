@@ -6,7 +6,9 @@ export type IconName =
   | 'search' | 'more' | 'plus' | 'minus' | 'close' | 'chevron-down' | 'chevron-right' | 'chevron-left'
   | 'check' | 'trash' | 'link' | 'edit' | 'share' | 'import' | 'doc' | 'image' | 'sketch' | 'ruler'
   | 'compass' | 'eraser' | 'undo' | 'redo' | 'fit' | 'list' | 'check-square' | 'folder' | 'move'
-  | 'arrow-up' | 'arrow-down' | 'arrow-left' | 'arrow-right' | 'eye' | 'sparkle' | 'swap' | 'file' | 'hand' | 'pen' | 'paperclip';
+  | 'arrow-up' | 'arrow-down' | 'arrow-left' | 'arrow-right' | 'eye' | 'sparkle' | 'swap' | 'file' | 'hand' | 'pen' | 'paperclip'
+  | 'tag' | 'stats' | 'copy' | 'duplicate' | 'clock' | 'info' | 'grid' | 'measure' | 'template' | 'filter'
+  | 'bookmark' | 'pin' | 'expand' | 'collapse' | 'warning' | 'protractor' | 'lasso' | 'backlink';
 
 interface IconProps {
   name: IconName;
@@ -131,6 +133,60 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.7 }: IconProps) {
       break;
     case 'paperclip':
       content = <Path d="M20 11.5 12.2 19.3a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.2-2.1l7.2-7.2" {...s} />;
+      break;
+    case 'tag':
+      content = (<><Path d="M3 11.5V4a1 1 0 0 1 1-1h7.5l8.7 8.7a1.6 1.6 0 0 1 0 2.3l-6.2 6.2a1.6 1.6 0 0 1-2.3 0L3 11.5Z" {...s} /><Circle cx={8} cy={8} r={1.4} {...dot} /></>);
+      break;
+    case 'stats':
+      content = <Path d="M4 20h16M7.5 20v-5M12 20V9M16.5 20V4.5" {...s} />;
+      break;
+    case 'copy':
+      content = (<><Rect x={8.5} y={8.5} width={11.5} height={11.5} rx={1.6} {...s} /><Path d="M15.5 8.5V5.6A1.6 1.6 0 0 0 13.9 4H5.6A1.6 1.6 0 0 0 4 5.6v8.3a1.6 1.6 0 0 0 1.6 1.6h2.9" {...s} /></>);
+      break;
+    case 'duplicate':
+      content = (<><Rect x={8.5} y={8.5} width={11.5} height={11.5} rx={2} {...s} /><Path d="M8.5 15.5H6.5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v2M14.25 11.5v5.5M11.5 14.25h5.5" {...s} /></>);
+      break;
+    case 'clock':
+      content = (<><Circle cx={12} cy={12} r={8.5} {...s} /><Path d="M12 7.5V12l3 2" {...s} /></>);
+      break;
+    case 'info':
+      content = (<><Circle cx={12} cy={12} r={8.5} {...s} /><Path d="M12 11v5.5M12 7.6v.1" {...s} /></>);
+      break;
+    case 'grid':
+      content = (<><Rect x={4} y={4} width={6.5} height={6.5} rx={1.2} {...s} /><Rect x={13.5} y={4} width={6.5} height={6.5} rx={1.2} {...s} /><Rect x={4} y={13.5} width={6.5} height={6.5} rx={1.2} {...s} /><Rect x={13.5} y={13.5} width={6.5} height={6.5} rx={1.2} {...s} /></>);
+      break;
+    case 'measure':
+      content = <Path d="M4 7v10M20 7v10M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3" {...s} />;
+      break;
+    case 'template':
+      content = (<><Rect x={3.5} y={4} width={17} height={16} rx={2} {...s} /><Path d="M3.5 9h17M9 9v11" {...s} /></>);
+      break;
+    case 'filter':
+      content = <Path d="M4 5h16l-6.2 7.2V19l-3.6-1.8v-5L4 5Z" {...s} />;
+      break;
+    case 'bookmark':
+      content = <Path d="M6.5 3.5h11a1 1 0 0 1 1 1V20l-6.5-4.3L5.5 20V4.5a1 1 0 0 1 1-1Z" {...s} />;
+      break;
+    case 'pin':
+      content = <Path d="M9 4h6M10 4v5.2L6 13v1.5h12V13l-4-3.8V4M12 14.5V20" {...s} />;
+      break;
+    case 'expand':
+      content = <Path d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5" {...s} />;
+      break;
+    case 'collapse':
+      content = <Path d="M4 4l6.5 6.5M5 10.5h5.5V5M20 20l-6.5-6.5M19 13.5h-5.5V19" {...s} />;
+      break;
+    case 'warning':
+      content = (<><Path d="M10.3 4.8a2 2 0 0 1 3.4 0l7.1 12.7a2 2 0 0 1-1.7 3H5.9a2 2 0 0 1-1.7-3L10.3 4.8Z" {...s} /><Path d="M12 9.5v4.5M12 17.2v.1" {...s} /></>);
+      break;
+    case 'protractor':
+      content = (<><Path d="M3.5 16.5a8.5 8.5 0 0 1 17 0H3.5Z" {...s} /><Path d="M12 8v3M6 10.5l1.8 1.8M18 10.5l-1.8 1.8" {...s} /></>);
+      break;
+    case 'lasso':
+      content = (<><Path d="M8 16.4C5.6 15.3 4 13.1 4 10.6 4 7 7.6 4.2 12 4.2s8 2.8 8 6.4-3.6 6.4-8 6.4c-1.6 0-3-.4-4-1.1" {...s} /><Path d="M8 16.4c-1.4.8-2 2.2-1.2 3.1.7.8 2 .6 2.9-.3" {...s} /></>);
+      break;
+    case 'backlink':
+      content = <Path d="M9 14 5 10l4-4M5 10h9a6 6 0 0 1 6 6v3" {...s} />;
       break;
     default:
       content = <Circle cx={12} cy={12} r={8} {...s} />;

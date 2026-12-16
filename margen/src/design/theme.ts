@@ -1,6 +1,18 @@
 import { useMemo } from 'react';
 import { useColorScheme } from 'react-native';
-import { darkColors, lightColors, motion, radius, spacing, touchTarget, typography, type ColorTokens } from './tokens';
+import {
+  darkColors,
+  iconSizes,
+  iconStroke,
+  layout,
+  lightColors,
+  motion,
+  radius,
+  spacing,
+  touchTarget,
+  typography,
+  type ColorTokens,
+} from './tokens';
 
 export interface Theme {
   scheme: 'light' | 'dark';
@@ -10,6 +22,9 @@ export interface Theme {
   typography: typeof typography;
   touchTarget: number;
   motion: typeof motion;
+  iconSizes: typeof iconSizes;
+  iconStroke: typeof iconStroke;
+  layout: typeof layout;
 }
 
 export function buildTheme(scheme: 'light' | 'dark'): Theme {
@@ -21,6 +36,9 @@ export function buildTheme(scheme: 'light' | 'dark'): Theme {
     typography,
     touchTarget,
     motion,
+    iconSizes,
+    iconStroke,
+    layout,
   };
 }
 
@@ -30,4 +48,15 @@ export function useTheme(): Theme {
   return useMemo(() => buildTheme(scheme === 'dark' ? 'dark' : 'light'), [scheme]);
 }
 
-export { lightColors, darkColors, spacing, radius, typography, touchTarget, motion };
+export {
+  lightColors,
+  darkColors,
+  spacing,
+  radius,
+  typography,
+  touchTarget,
+  motion,
+  iconSizes,
+  iconStroke,
+  layout,
+};
