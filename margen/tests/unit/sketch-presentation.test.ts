@@ -18,3 +18,11 @@ test('all six drawing modes are reachable directly, in deliberate order',()=>{
   expect(sketchToolOrder).toEqual(['pen','eraser','ruler','compass','select','hand']);
   expect(new Set(sketchToolOrder).size).toBe(6);
 });
+
+test('fit remains usable in short landscape viewports and on large imported drawings',()=>{
+  const v=fitSketchViewport(600,180,10000,10000);
+  expect(10000*v.scale).toBeLessThanOrEqual(156);
+  const z=zoomSketchViewport(v,600,180,1.25);
+  expect(z.scale).toBeCloseTo(v.scale*1.25);
+  expect((90-z.ty)/z.scale).toBeCloseTo(5000);
+});

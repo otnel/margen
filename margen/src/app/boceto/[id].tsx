@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, type Theme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
 import { SketchToolStrip } from '@/features/sketch/SketchToolStrip';
-import { fitSketchViewport, zoomSketchViewport, type SketchTool, type SketchViewState } from '@/features/sketch/sketchPresentation';
+import { fitSketchViewport, zoomSketchViewport, MIN_SKETCH_SCALE, MAX_SKETCH_SCALE, type SketchTool, type SketchViewState } from '@/features/sketch/sketchPresentation';
 import { useToast } from '@/components/Toast';
 import { newId } from '@/domain/ids';
 import {
@@ -688,7 +688,7 @@ export default function SketchEditorScreen() {
     if (!st || !a || !b) return;
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-    const nextScale = clamp(st.view.scale * (dist / st.dist), 0.3, 8);
+    const nextScale = clamp(st.view.scale * (dist / st.dist), MIN_SKETCH_SCALE, MAX_SKETCH_SCALE);
     const anchor = { x: (st.mid.x - st.view.tx) / st.view.scale, y: (st.mid.y - st.view.ty) / st.view.scale };
     applyView({ scale: nextScale, tx: mid.x - anchor.x * nextScale, ty: mid.y - anchor.y * nextScale });
   };
@@ -886,14 +886,14 @@ export default function SketchEditorScreen() {
         containerOriginRef.current = { x, y };
       });
     });
-    if (!fittedRef.current && loaded && width > 0) {
+    if (!fittedRef.current && loaded && width > 0 && height > 0) {
       fittedRef.current = true;
       requestAnimationFrame(() => fitView());
     }
   };
 
   useEffect(() => {
-    if (loaded && canvasSizeRef.current.w > 0 && !fittedRef.current) {
+    if (loaded && canvasSizeRef.current.w > 0 && canvasSizeRef.current.h > 0 && !fittedRef.current) {
       fittedRef.current = true;
       fitView();
     }
@@ -1150,6 +1150,7 @@ export default function SketchEditorScreen() {
             </View>
             {selectedElement && elementForm ? <Button label={precisionOpen ? 'Cerrar' : 'Valores'} variant="ghost" onPress={togglePrecision} /> : null}
           </View>
+          {selectedElement && elementError && !precisionOpen ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{elementError}</Text> : null}
           {selectedElement && elementForm && precisionOpen ? (
             <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <View style={styles.fieldsRow}>
