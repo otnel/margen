@@ -616,7 +616,7 @@ export default function CanvasScreen() {
     applyCamera(cam, true, true);
   }, [applyCamera, insets.top, insets.bottom]);
 
-  const centerOnNote = useCallback((note: NoteWithPlacement) => {
+  const centerOnNote = useCallback((note: NoteWithPlacement, animate = false) => {
     const vp = viewportRef.current;
     const cam = cameraCenteredOnNote(note, {
       width: vp.width,
@@ -624,7 +624,7 @@ export default function CanvasScreen() {
       top: insets.top + 64,
       bottom: insets.bottom + 24,
     }, camZ.value);
-    applyCamera(cam, true);
+    applyCamera(cam, true, animate);
   }, [applyCamera, insets.top, insets.bottom, camZ]);
 
   const locateSearchResult = useCallback((result: NoteWithPlacement) => {
@@ -643,7 +643,7 @@ export default function CanvasScreen() {
     setSelectionMode(false);
     setSelectedIds(new Set());
     setSheet(null);
-    centerOnNote(note);
+    centerOnNote(note, true);
     setLocatedNoteId(note.id);
     locateTimer.current = setTimeout(() => {
       locateTimer.current = null;
@@ -656,9 +656,9 @@ export default function CanvasScreen() {
     if (loadingWorkspaceRef.current || result.workspaceId !== workspaceIdRef.current) return;
     const note = notesRef.current.find(n => n.id === result.id);
     if (!note) { showToast('La nota ya no está disponible en este espacio.'); return; }
-    centerOnNote(note);
+    // Opening a document must not silently move the canvas camera.
     openNote(note.id);
-  }, [centerOnNote, openNote, showToast]);
+  }, [openNote, showToast]);
 
   const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
     const candidates = queryNotes(hitContextRef.current.spatialIndex, { x: x - 12, y: y - 12, w: 24, h: 24 });
@@ -1504,7 +1504,6 @@ export default function CanvasScreen() {
         }}
         onOpen={(note) => {
           setSheet(null);
-          centerOnNote(note);
           openNote(note.id);
         }}
         onChanged={refreshGraph}
