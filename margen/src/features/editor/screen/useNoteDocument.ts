@@ -25,11 +25,19 @@ export interface UseNoteDocumentOptions {
   workspaceIdParam: string;
   xParam?: string;
   yParam?: string;
+  /**
+   * Registra el back físico Android dentro del hook. La pantalla lo desactiva
+   * cuando necesita una cadena de prioridades propia (cerrar paletas, medios o
+   * modos antes de salir).
+   */
+  handleHardwareBack?: boolean;
 }
 
 export interface NoteDocumentApi {
   loaded: boolean;
   loadError: string | null;
+  /** Reintenta la carga inicial tras un error recuperable. */
+  retryLoad?: () => void;
   workspaceId: string;
   workspaceIdRef: React.RefObject<string>;
   existingNote: Note | null;
@@ -74,17 +82,25 @@ export interface NoteDocumentApi {
  * Carga, borrador durable, historial y salida segura de una nota.
  * El debounce conserva su calendario; el indicador «Guardando…» se muestra al
  * iniciar la escritura real o tras una pausa breve, nunca en cada pulsación.
+ *
+ * `usePreventRemove` solo se activa cuando hay trabajo pendiente (texto distinto
+ * del guardado, medios sin publicar, escritura en curso o error pendiente). Una
+ * nota limpia deja que el swipe-back interactivo de iOS haga el pop nativo sin
+ * rebotar; con cambios se intercepta para vaciar la cola de guardado y, si
+ * falla, permanecer en la nota con el banner de reintento.
  */
 export function useNoteDocument({
   noteId,
   workspaceIdParam,
   xParam,
   yParam,
+  handleHardwareBack = true,
 }: UseNoteDocumentOptions): NoteDocumentApi {
   const router = useRouter();
 
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [workspaceId, setWorkspaceId] = useState(workspaceIdParam);
   const [existingNote, setExistingNote] = useState<Note | null>(null);
   const [body, setBody] = useState('');
@@ -182,7 +198,13 @@ export function useNoteDocument({
       }
     })();
     return () => { alive = false; };
-  }, [noteId, xParam, yParam, workspaceIdParam]);
+  }, [noteId, xParam, yParam, workspaceIdParam, loadAttempt]);
+
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    setLoaded(false);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, []);
 
   // -------------------------------------------------------------------------
   // Guardado durable con debounce, serialización y reintento
@@ -224,7 +246,7 @@ export function useNoteDocument({
         } catch (e) {
           desiredDirtyRef.current = true;
           if (!unmountedRef.current) {
-            setSaveError(e instanceof Error ? e.message : 'No se pudo guardar la nota. Tu texto sigue aquí.');
+            setSaveError(e instanceof Error ? e.message : 'No se guardó la nota.');
             setSaveState('error');
           }
           return false;
@@ -479,7 +501,7 @@ export function useNoteDocument({
     } catch (e) {
       leavingRef.current = false;
       if (!unmountedRef.current) {
-        setSaveError(e instanceof Error ? e.message : 'No se pudo guardar la nota.');
+        setSaveError(e instanceof Error ? e.message : 'No se guardó la nota.');
         setSaveState('error');
       }
       return false;
@@ -500,7 +522,15 @@ export function useNoteDocument({
     })();
   }, [runLeavePreparation]);
 
-  const preventRemove = loaded && !allowLeave;
+  // Solo se bloquea la salida mientras queda trabajo por persistir. La nota
+  // limpia conserva el gesto nativo de swipe-back de iOS.
+  const hasPendingWork =
+    body !== savedBodyRef.current ||
+    desiredDirtyRef.current ||
+    unpublishedMediaRef.current.size > 0 ||
+    saveState === 'saving' ||
+    saveState === 'error';
+  const preventRemove = loaded && !allowLeave && hasPendingWork;
   const disablePrevention = usePreventRemove(preventRemove, handlePreventedRemove);
   disablePreventionRef.current = disablePrevention;
 
@@ -519,7 +549,7 @@ export function useNoteDocument({
       void handleBack();
       return true;
     }, [handleBack]),
-    loaded && !allowLeave,
+    handleHardwareBack && loaded && !allowLeave,
   );
 
   const deleteCurrentNote = useCallback(async () => {
@@ -568,6 +598,7 @@ export function useNoteDocument({
   return {
     loaded,
     loadError,
+    retryLoad,
     workspaceId,
     workspaceIdRef,
     existingNote,

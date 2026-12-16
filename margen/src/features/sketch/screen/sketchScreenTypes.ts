@@ -45,9 +45,16 @@ export function fmt(value: number): string {
   return Object.is(r, -0) ? '0' : String(r);
 }
 
+const NUMERIC_INPUT_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+/**
+ * Convierte el texto de un campo numérico en un número finito.
+ * Acepta coma decimal y signo, pero rechaza prefijos hex/bin/oct y exponentes
+ * (Number() los interpretaría silenciosamente).
+ */
 export function parseNum(text: string): number | null {
   const normalized = text.trim().replace(',', '.');
-  if (!normalized || normalized === '-' || normalized === '.' || normalized === '-.') return null;
+  if (!NUMERIC_INPUT_RE.test(normalized)) return null;
   const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
 }

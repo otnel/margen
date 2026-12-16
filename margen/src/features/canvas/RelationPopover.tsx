@@ -7,6 +7,7 @@ import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER } from '@/domain/graph';
 import type { Edge, EdgeType, NoteWithPlacement } from '@/domain/types';
 import { deriveSummary, truncate } from '@/domain/text';
+import { useAnnounce } from '@/hooks/useAnnounce';
 import { AnchoredPopover } from './CanvasOverlays';
 
 type FocusPressableProps = Pick<
@@ -54,25 +55,34 @@ interface RelationPopoverProps {
   onRequestClose?: () => void;
 }
 
-const POPOVER_W = 264;
-const POPOVER_H = 354;
+const POPOVER_W = 300;
+const POPOVER_H = 366;
 
 /** Control contextual de una relación: tipo, dirección y quitar. Sustituye formularios y hojas. */
 export function RelationPopover({ state, edges, notes, anchor, onChangeType, onSwapDirection, onRemove, onClose, onRequestClose }: RelationPopoverProps) {
   const theme = useTheme();
   const c = theme.colors;
   const touchMin = Platform.OS === 'android' ? 48 : 44;
+  const announce = useAnnounce();
   const edge = edges.find((e) => e.id === state.edgeId) ?? null;
   const currentType: EdgeType = edge?.type ?? 'relacionada';
   const info = EDGE_TYPE_INFO[currentType];
   const titleOf = (id: string) => {
     const n = notes.find((x) => x.id === id);
-    return n ? truncate(deriveSummary(n.body).title, 26) : 'Nota';
+    return n ? truncate(deriveSummary(n.body).title, 32) : 'Nota';
   };
   const fromTitle = titleOf(state.fromId);
   const toTitle = titleOf(state.toId);
+  const directionText = info.directed ? `De ${fromTitle} a ${toTitle}` : `Entre ${fromTitle} y ${toTitle}`;
   return (
-    <AnchoredPopover anchor={anchor} size={{ w: POPOVER_W, h: POPOVER_H }} onClose={onClose} onRequestClose={onRequestClose} testID="relation-popover">
+    <AnchoredPopover
+      anchor={anchor}
+      size={{ w: POPOVER_W, h: POPOVER_H }}
+      onClose={onClose}
+      onRequestClose={onRequestClose}
+      testID="relation-popover"
+      accessibilityLabel={state.isNew ? 'Nueva relación' : 'Relación'}
+    >
       <View style={styles.header}>
         <Text style={[theme.typography.label, { color: c.text, flex: 1, fontWeight: '600' }]}>{state.isNew ? 'Nueva relación' : 'Relación'}</Text>
         <IconButton icon="close" label="Cerrar relación" onPress={onClose} size={touchMin} iconSize={18} />
@@ -81,16 +91,16 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
         <Text
           style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}
           numberOfLines={2}
-          accessibilityLabel={info.directed ? `De ${fromTitle} a ${toTitle}` : `Entre ${fromTitle} y ${toTitle}`}
+          accessibilityLabel={directionText}
         >
-          {info.directed ? `${fromTitle} → ${toTitle}` : `${fromTitle} — ${toTitle}`}
+          {directionText}
         </Text>
         {info.directed ? (
           <FocusPressable
             focusColor={c.accent}
             accessibilityRole="button"
             accessibilityLabel="Invertir dirección de la relación"
-            onPress={onSwapDirection}
+            onPress={() => { onSwapDirection(); announce(`Dirección invertida: de ${toTitle} a ${fromTitle}`); }}
             android_ripple={{ color: c.subtle }}
             style={(pressed) => [
               styles.swapBtn,
@@ -107,7 +117,7 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
         ) : null}
       </View>
       <Text style={[theme.typography.metadata, { color: c.muted, marginHorizontal: 12, marginBottom: 5 }]}>Tipo de relación</Text>
-      <View style={styles.types} accessibilityRole="radiogroup">
+      <View style={styles.types} accessibilityRole="radiogroup" accessibilityLabel="Tipo de relación">
         {EDGE_TYPE_ORDER.map((type) => {
           const opt = EDGE_TYPE_INFO[type];
           const checked = type === currentType;
@@ -118,7 +128,7 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
               accessibilityRole="radio"
               accessibilityState={{ checked }}
               accessibilityLabel={`${opt.label}. ${opt.description}`}
-              onPress={() => onChangeType(type)}
+              onPress={() => { onChangeType(type); announce(`Tipo de relación: ${opt.label}`); }}
               android_ripple={{ color: c.subtle }}
               style={(pressed) => [
                 styles.typeChip,

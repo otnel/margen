@@ -45,12 +45,75 @@ export function useCanvasGestures({
   const { cancelConnectMode } = connections;
 
   const heightTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const pendingHeights = useRef<Map<string, number>>(new Map());
+  const heightFrame = useRef<number | null>(null);
+
+  const clearHeightFrame = useCallback(() => {
+    if (heightFrame.current == null) return;
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(heightFrame.current);
+    else clearTimeout(heightFrame.current as unknown as ReturnType<typeof setTimeout>);
+    heightFrame.current = null;
+  }, []);
+
+  const persistHeight = useCallback((id: string) => {
+    const wid = workspaceIdRef.current;
+    if (!wid) return;
+    const existing = heightTimers.current.get(id);
+    if (existing) clearTimeout(existing);
+    heightTimers.current.set(id, setTimeout(() => {
+      heightTimers.current.delete(id);
+      if (workspaceIdRef.current !== wid) return;
+      const latest = notesRef.current.find((n) => n.id === id);
+      if (latest) updatePlacement(id, wid, { height: latest.placement.height }).catch(() => {});
+    }, 700));
+  }, [notesRef, workspaceIdRef]);
+
+  const flushPendingHeights = useCallback(() => {
+    clearHeightFrame();
+    const pending = pendingHeights.current;
+    if (!pending.size) return;
+    const updates = new Map(pending);
+    pending.clear();
+    const changed: string[] = [];
+    const next = notesRef.current.map((n) => {
+      const height = updates.get(n.id);
+      if (height == null || Math.abs(n.placement.height - height) < 2.5) return n;
+      changed.push(n.id);
+      return { ...n, placement: { ...n.placement, height } };
+    });
+    if (!changed.length) return;
+    notesRef.current = next;
+    setNotes(next);
+    for (const id of changed) persistHeight(id);
+  }, [clearHeightFrame, notesRef, persistHeight, setNotes]);
+
+  const scheduleHeightFlush = useCallback(() => {
+    if (heightFrame.current != null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      heightFrame.current = requestAnimationFrame(() => {
+        heightFrame.current = null;
+        flushPendingHeights();
+      });
+    } else {
+      heightFrame.current = setTimeout(() => {
+        heightFrame.current = null;
+        flushPendingHeights();
+      }, 0) as unknown as number;
+    }
+  }, [flushPendingHeights]);
 
   useEffect(() => {
     const timers = heightTimers.current;
+    const pending = pendingHeights.current;
     return () => {
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
+      pending.clear();
+      if (heightFrame.current != null) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(heightFrame.current);
+        else clearTimeout(heightFrame.current as unknown as ReturnType<typeof setTimeout>);
+        heightFrame.current = null;
+      }
     };
   }, []);
 
@@ -104,22 +167,17 @@ export function useCanvasGestures({
 
   const handleNodeHeight = useCallback((id: string, height: number) => {
     const rounded = Math.round(height);
+    if (!Number.isFinite(rounded)) return;
     const target = notesRef.current.find((n) => n.id === id);
     if (!target || Math.abs(target.placement.height - rounded) < 2.5) return;
-    const updated = notesRef.current.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, height: rounded } } : n));
-    notesRef.current = updated;
-    setNotes(updated);
-    const wid = workspaceIdRef.current;
-    if (!wid) return;
-    const existing = heightTimers.current.get(id);
-    if (existing) clearTimeout(existing);
-    heightTimers.current.set(id, setTimeout(() => {
-      heightTimers.current.delete(id);
-      if (workspaceIdRef.current !== wid) return;
-      const latest = notesRef.current.find((n) => n.id === id);
-      if (latest) updatePlacement(id, wid, { height: latest.placement.height }).catch(() => {});
-    }, 700));
-  }, [notesRef, setNotes, workspaceIdRef]);
+    pendingHeights.current.set(id, rounded);
+    // Selected or moving notes must resize immediately (handles/anchors depend on it).
+    if (selectedRef.current.has(id) || movingNoteIdRef.current === id) {
+      flushPendingHeights();
+      return;
+    }
+    scheduleHeightFlush();
+  }, [flushPendingHeights, movingNoteIdRef, notesRef, scheduleHeightFlush, selectedRef]);
 
   const handleBlankTap = useCallback((worldX: number, worldY: number) => {
     if (loadingRef.current || movingNoteIdRef.current) return;
@@ -164,7 +222,14 @@ export function useCanvasGestures({
       setFocusedEdgeId(null);
       return;
     }
-    const spot = findFreeSpot(notesRef.current, worldX - DEFAULT_NOTE_WIDTH / 2, worldY - 44);
+    const spot = findFreeSpot(
+      notesRef.current,
+      worldX - DEFAULT_NOTE_WIDTH / 2,
+      worldY - 44,
+      undefined,
+      undefined,
+      hitContextRef.current.spatialIndex,
+    );
     openNewNoteAt(spot.x, spot.y);
   }, [camZ, cancelConnectMode, connectMode, focusedEdgeId, hitContextRef, loadingRef, movingNoteIdRef, noteMenu, notesRef, openNewNoteAt, openNote, selectedRef, selectionModeRef, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSuggestionFlow, suggestionFlowRef]);
 

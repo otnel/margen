@@ -253,7 +253,6 @@ export function useCanvasConnections({
       cancelLabel: 'Cancelar',
       destructive: true,
       onConfirm: async () => {
-        haptics.warning();
         const wid = workspaceIdRef.current;
         if (!wid) return;
         await removeEdge(edge.id, wid);

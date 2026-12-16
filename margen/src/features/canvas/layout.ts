@@ -43,6 +43,22 @@ export function rectForNote(note: NoteWithPlacement, level: NoteRenderLevel = 'd
 
 type SpotNote = Pick<NoteWithPlacement, 'placement'> & Partial<Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch' | 'sketchAttachmentId'>>;
 
+/** Ancho máximo de una nota compuesta; cota superior segura para descartar por X sin componer. */
+export const MAX_NOTE_COMPOSITE_WIDTH = 268;
+
+/** Índice espacial opcional aceptado por `findFreeSpot` (SpatialIndex o solo el mapa de rectángulos). */
+export type FreeSpotSpatial =
+  | ReadonlyMap<string, Rect>
+  | { rects: ReadonlyMap<string, Rect>; all?: readonly (SpotNote & { id: string })[] };
+
+function composeSpotNote(note: SpotNote) {
+  return typeof note.body === 'string' ? composeNote({
+    body: note.body, attachmentCount: note.attachmentCount ?? 0,
+    imageUri: note.imageUri ?? null, hasSketch: note.hasSketch,
+    sketchAttachmentId: note.sketchAttachmentId,
+  }) : null;
+}
+
 /** Busca una posición libre (sin solapar notas) cerca del punto deseado. */
 export function findFreeSpot(
   notes: SpotNote[],
@@ -50,22 +66,57 @@ export function findFreeSpot(
   y: number,
   width = 236,
   estimatedHeight = 96,
+  spatial?: FreeSpotSpatial,
 ): { x: number; y: number } {
   const gap = 24;
   // At the requested x, each existing footprint forbids a vertical interval
   // for the new note's top edge. Merge intervals once, then pick the nearest
   // legal position. No arbitrary retry limit, no rearrangement of other notes.
   const forbidden: {start:number; end:number}[] = [];
-  for (const note of notes) {
-    const comp = typeof note.body === 'string' ? composeNote({
-      body: note.body, attachmentCount: note.attachmentCount ?? 0,
-      imageUri: note.imageUri ?? null, hasSketch: note.hasSketch,
-      sketchAttachmentId: note.sketchAttachmentId,
-    }) : null;
-    const w = comp?.width ?? note.placement.width;
-    const h = Math.max(note.placement.height, comp?.estimatedHeight ?? 0);
-    if (x >= note.placement.x+w+gap || x+width+gap <= note.placement.x) continue;
-    forbidden.push({start:note.placement.y-estimatedHeight-gap,end:note.placement.y+h+gap});
+  const rectMap: ReadonlyMap<string, Rect> | null = spatial
+    ? ('rects' in spatial ? spatial.rects : spatial)
+    : null;
+  if (spatial && rectMap) {
+    const all = 'all' in spatial ? spatial.all : undefined;
+    if (all) {
+      for (const note of all) {
+        const r = rectMap.get(note.id);
+        const w = r ? r.w : Math.max(note.placement.width, MAX_NOTE_COMPOSITE_WIDTH);
+        if (x >= note.placement.x + w + gap || x + width + gap <= note.placement.x) continue;
+        const comp = composeSpotNote(note);
+        const h = Math.max(note.placement.height, comp?.estimatedHeight ?? 0);
+        forbidden.push({ start: note.placement.y - estimatedHeight - gap, end: note.placement.y + h + gap });
+      }
+    } else {
+      const byId = new Map<string, SpotNote & { id?: string }>();
+      for (const note of notes as readonly (SpotNote & { id?: string })[]) {
+        if (note.id) byId.set(note.id, note);
+      }
+      for (const [id, r] of rectMap) {
+        const note = byId.get(id);
+        const w = r.w;
+        const nx = note ? note.placement.x : r.x;
+        if (x >= nx + w + gap || x + width + gap <= nx) continue;
+        if (note) {
+          const comp = composeSpotNote(note);
+          const h = Math.max(note.placement.height, comp?.estimatedHeight ?? 0);
+          forbidden.push({ start: note.placement.y - estimatedHeight - gap, end: note.placement.y + h + gap });
+        } else {
+          forbidden.push({ start: r.y - estimatedHeight - gap, end: r.y + r.h + gap });
+        }
+      }
+    }
+  } else {
+    for (const note of notes) {
+      // Cheap X rejection before composing: no composition width exceeds the bound.
+      const bound = Math.max(note.placement.width, MAX_NOTE_COMPOSITE_WIDTH);
+      if (x >= note.placement.x + bound + gap || x + width + gap <= note.placement.x) continue;
+      const comp = composeSpotNote(note);
+      const w = comp?.width ?? note.placement.width;
+      const h = Math.max(note.placement.height, comp?.estimatedHeight ?? 0);
+      if (x >= note.placement.x + w + gap || x + width + gap <= note.placement.x) continue;
+      forbidden.push({start:note.placement.y-estimatedHeight-gap,end:note.placement.y+h+gap});
+    }
   }
   forbidden.sort((a,b)=>a.start-b.start || a.end-b.end);
   const merged: typeof forbidden = [];
@@ -575,6 +626,7 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
   const samplesOf = () => naturalSamples ?? (naturalSamples = sampleGeometry(g, 24));
   let blocked = false;
   for (const o of obstacles) {
+    if (o === a || o === b) continue;
     if (g.kind === 'straight') {
       if (segmentIntersectsInflated(g.p1x, g.p1y, g.p2x, g.p2y, o, clearance)) {
         blocked = true;
@@ -617,7 +669,7 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     const bandTop = Math.min(a.y, b.y);
     const bandBottom = Math.max(a.y + a.h, b.y + b.h);
     const relevant = obstacles.filter(
-      (o) => o.x - clearance <= spanRight && o.x + o.w + clearance >= spanLeft && o.y - clearance <= bandBottom && o.y + o.h + clearance >= bandTop,
+      (o) => o !== a && o !== b && o.x - clearance <= spanRight && o.x + o.w + clearance >= spanLeft && o.y - clearance <= bandBottom && o.y + o.h + clearance >= bandTop,
     );
     let topLane = bandTop - clearance - cornerRadius - 4;
     let bottomLane = bandBottom + clearance + cornerRadius + 4;
@@ -650,7 +702,7 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     const bandLeft = Math.min(a.x, b.x);
     const bandRight = Math.max(a.x + a.w, b.x + b.w);
     const relevant = obstacles.filter(
-      (o) => o.y - clearance <= spanBottom && o.y + o.h + clearance >= spanTop && o.x - clearance <= bandRight && o.x + o.w + clearance >= bandLeft,
+      (o) => o !== a && o !== b && o.y - clearance <= spanBottom && o.y + o.h + clearance >= spanTop && o.x - clearance <= bandRight && o.x + o.w + clearance >= bandLeft,
     );
     let leftLane = bandLeft - clearance - cornerRadius - 4;
     let rightLane = bandRight + clearance + cornerRadius + 4;
@@ -675,7 +727,7 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
   let fewestHits = Infinity;
   let bestAligned = false;
   for (const candidate of candidates) {
-    const collisions = obstacles.filter(o => pathHitsRect(candidate.samples, o, clearance)).length;
+    const collisions = obstacles.filter(o => o !== a && o !== b && pathHitsRect(candidate.samples, o, clearance)).length;
     // Preserve facing ports unless leaving through another face avoids an obstacle.
     const aligned = horizontal ? !!candidate.arrowBase.ux : !!candidate.arrowBase.uy;
     if (collisions < fewestHits || (collisions === fewestHits &&

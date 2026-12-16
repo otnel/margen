@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { motion, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
@@ -11,6 +12,8 @@ export interface ToastOptions {
   actionLabel?: string;
   onAction?: () => void;
   duration?: number;
+  /** Distancia sobre el borde inferior seguro (por defecto 78). */
+  offset?: number;
 }
 
 interface ToastContextValue {
@@ -22,9 +25,13 @@ interface ToastState {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  offset?: number;
 }
 
 const DEFAULT_DURATION = 3600;
+/** Con acción (p. ej. «Deshacer») el aviso permanece al menos 10 s (WCAG 2.2.1). */
+const ACTION_DURATION = 10000;
+const DEFAULT_OFFSET = 78;
 
 const ToastContext = createContext<ToastContextValue>({ showToast: () => {} });
 
@@ -41,6 +48,7 @@ interface ToastActionProps {
 
 function ToastAction({ label, onPress, onPressIn, onPressOut }: ToastActionProps) {
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const { focused, onFocus, onBlur } = useFocusRing();
   return (
     <Pressable
@@ -56,12 +64,12 @@ function ToastAction({ label, onPress, onPressIn, onPressOut }: ToastActionProps
       style={({ pressed }) => [
         styles.action,
         pressed ? { backgroundColor: withAlpha(theme.colors.canvas, 0.14) } : null,
-        pressed ? { transform: [{ scale: 0.96 }] } : null,
+        pressed && !reduceMotion ? { transform: [{ scale: 0.96 }] } : null,
         focusRingStyle(theme.colors.accent, focused, 0),
       ]}
     >
       <Text
-        numberOfLines={1}
+        numberOfLines={2}
         style={[theme.typography.label, { color: theme.colors.canvas, fontWeight: '700' }]}
       >
         {label}
@@ -72,6 +80,7 @@ function ToastAction({ label, onPress, onPressIn, onPressOut }: ToastActionProps
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const [toast, setToast] = useState<ToastState | null>(null);
   const [opacity] = useState(() => new Animated.Value(0));
@@ -91,12 +100,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const dismiss = useCallback(() => {
     clearTimer();
     const id = activeId.current;
+    if (reduceMotion) {
+      opacity.setValue(0);
+      setToast((current) => (current && current.id === id ? null : current));
+      return;
+    }
     Animated.timing(opacity, { toValue: 0, duration: motion.feedback, useNativeDriver: true }).start(({ finished }) => {
       if (finished && activeId.current === id) {
         setToast((current) => (current && current.id === id ? null : current));
       }
     });
-  }, [clearTimer, opacity]);
+  }, [clearTimer, opacity, reduceMotion]);
 
   const schedule = useCallback((delay: number) => {
     clearTimer();
@@ -112,14 +126,25 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const showToast = useCallback((message: string, options?: ToastOptions) => {
     const id = ++activeId.current;
     clearTimer();
-    setToast({ id, message, actionLabel: options?.actionLabel, onAction: options?.onAction });
+    setToast({
+      id,
+      message,
+      actionLabel: options?.actionLabel,
+      onAction: options?.onAction,
+      offset: options?.offset,
+    });
     AccessibilityInfo.announceForAccessibility(
       options?.actionLabel ? `${message}. ${options.actionLabel}` : message,
     );
     opacity.stopAnimation();
-    Animated.timing(opacity, { toValue: 1, duration: motion.feedback, useNativeDriver: true }).start();
-    schedule(Math.max(800, options?.duration ?? DEFAULT_DURATION));
-  }, [clearTimer, opacity, schedule]);
+    if (reduceMotion) {
+      opacity.setValue(1);
+    } else {
+      Animated.timing(opacity, { toValue: 1, duration: motion.feedback, useNativeDriver: true }).start();
+    }
+    const defaultDuration = options?.actionLabel ? ACTION_DURATION : DEFAULT_DURATION;
+    schedule(Math.max(800, options?.duration ?? defaultDuration));
+  }, [clearTimer, opacity, reduceMotion, schedule]);
 
   const pauseTimer = useCallback(() => {
     if (paused.current) return;
@@ -162,7 +187,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {toast ? (
         <View
           pointerEvents="box-none"
-          style={[styles.wrap, { bottom: Math.max(insets.bottom, spacing.md) + 78 }]}
+          style={[styles.wrap, { bottom: Math.max(insets.bottom, spacing.md) + (toast.offset ?? DEFAULT_OFFSET) }]}
         >
           <Animated.View
             pointerEvents="box-none"

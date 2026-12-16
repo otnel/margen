@@ -42,7 +42,12 @@ export interface SketchDocumentApi {
   kickPersist: () => Promise<boolean>;
   flush: () => Promise<boolean>;
   canSkipPersist: () => boolean;
+  /** Descarta cambios pendientes (salir sin guardar): cancela debounce y evita el vaciado al desmontar. */
+  discardPending: () => void;
 }
+
+/** Ventana de agrupación de escrituras: cubre trazos consecutivos sin acumular latencia. */
+const PERSIST_DEBOUNCE_MS = 350;
 
 /** Carga, historial y persistencia serializada del documento de boceto. */
 export function useSketchDocument({
@@ -72,20 +77,49 @@ export function useSketchDocument({
   const redoStackRef = useRef<SketchDocument[]>([]);
   const persistDesiredRef = useRef<SketchDocument | null>(null);
   const persistWorkerRef = useRef<Promise<boolean> | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const kickPersistRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
   const hadErrorRef = useRef(false);
+  const discardedRef = useRef(false);
   const unmountedRef = useRef(false);
-
-  useEffect(() => {
-    unmountedRef.current = false;
-    return () => {
-      unmountedRef.current = true;
-    };
-  }, []);
 
   const syncDirty = useCallback(() => {
     const next = docRef.current !== persistedDocRef.current;
     if (!unmountedRef.current) setDirty((prev) => (prev === next ? prev : next));
   }, []);
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      clearDebounce();
+      if (discardedRef.current) {
+        persistDesiredRef.current = null;
+        return;
+      }
+      const current = docRef.current;
+      const pending =
+        current !== persistedDocRef.current ||
+        persistDesiredRef.current !== null ||
+        persistWorkerRef.current !== null;
+      if (!pending) return;
+      if (!attachmentRef.current && sketchIsEmpty(current) && !persistWorkerRef.current) {
+        persistedDocRef.current = current;
+        persistDesiredRef.current = null;
+        return;
+      }
+      // Vaciar al desmontar para no perder trazos aún dentro del debounce.
+      persistDesiredRef.current = current;
+      void kickPersistRef.current();
+    };
+  }, [clearDebounce]);
 
   // -------------------------------------------------------------------------
   // Carga inicial
@@ -139,69 +173,99 @@ export function useSketchDocument({
   // Persistencia serializada
   // -------------------------------------------------------------------------
   const kickPersist = useCallback((): Promise<boolean> => {
-    if (persistWorkerRef.current) return persistWorkerRef.current;
-    const run = async (): Promise<boolean> => {
-      while (persistDesiredRef.current) {
-        const target = persistDesiredRef.current;
-        persistDesiredRef.current = null;
-        if (!unmountedRef.current) {
-          setSaveState('saving');
-          setSaveError(null);
-        }
-        try {
-          let att = attachmentRef.current;
-          if (!att) {
-            const wid = workspaceIdRef.current;
-            const nid = noteIdRef.current;
-            if (!wid || !nid) throw new Error('Falta la nota de origen del boceto.');
-            if (!(await noteExists(nid))) {
-              const placement = placementRef.current
-                ? { x: placementRef.current.x, y: placementRef.current.y, width: 208, height: 104 }
-                : undefined;
-              await saveNote({ id: nid, workspaceId: wid, body: '', initialPlacement: placement });
-            }
-            const created = await createSketchForNote(wid, nid, target);
-            att = created.attachment;
-            attachmentRef.current = att;
-          } else {
-            attachmentRef.current = await persistSketch(att, target);
-          }
-          persistedDocRef.current = target;
-          syncDirty();
-          if (!unmountedRef.current && !persistDesiredRef.current) {
-            setSaveError(null);
-            setSaveState('saved');
-            if (hadErrorRef.current) {
-              hadErrorRef.current = false;
-              haptics.success();
-            }
-          }
-        } catch (e) {
-          persistDesiredRef.current = persistDesiredRef.current ?? target;
-          hadErrorRef.current = true;
-          if (!unmountedRef.current) {
-            setSaveError(e instanceof Error && e.message ? e.message : 'No se pudo guardar el boceto.');
-            setSaveState('error');
-          }
-          return false;
-        }
+    /**
+     * Si ya hay un trabajador, se encadena a él. Al terminar, si llegó un
+     * objetivo nuevo justo después de que el bucle saliera, se drena otra vez
+     * para no devolver `true` con cambios aún sin escribir.
+     */
+    const drain = (): Promise<boolean> => {
+      const active = persistWorkerRef.current;
+      if (active) {
+        return active.then((ok) => {
+          if (!ok) return false;
+          return persistDesiredRef.current ? drain() : true;
+        });
       }
-      return true;
+      const run = async (): Promise<boolean> => {
+        while (persistDesiredRef.current) {
+          const target = persistDesiredRef.current;
+          persistDesiredRef.current = null;
+          if (target === persistedDocRef.current) continue;
+          if (!attachmentRef.current && sketchIsEmpty(target)) {
+            persistedDocRef.current = target;
+            syncDirty();
+            if (!unmountedRef.current) {
+              setSaveError(null);
+              setSaveState('saved');
+            }
+            continue;
+          }
+          if (!unmountedRef.current) {
+            setSaveState('saving');
+            setSaveError(null);
+          }
+          try {
+            let att = attachmentRef.current;
+            if (!att) {
+              const wid = workspaceIdRef.current;
+              const nid = noteIdRef.current;
+              if (!wid || !nid) throw new Error('Falta la nota de origen del boceto.');
+              if (!(await noteExists(nid))) {
+                const placement = placementRef.current
+                  ? { x: placementRef.current.x, y: placementRef.current.y, width: 208, height: 104 }
+                  : undefined;
+                await saveNote({ id: nid, workspaceId: wid, body: '', initialPlacement: placement });
+              }
+              const created = await createSketchForNote(wid, nid, target);
+              att = created.attachment;
+              attachmentRef.current = att;
+            } else {
+              attachmentRef.current = await persistSketch(att, target);
+            }
+            persistedDocRef.current = target;
+            syncDirty();
+            if (!unmountedRef.current && !persistDesiredRef.current) {
+              setSaveError(null);
+              setSaveState('saved');
+              if (hadErrorRef.current) {
+                hadErrorRef.current = false;
+                haptics.success();
+              }
+            }
+          } catch (e) {
+            persistDesiredRef.current = persistDesiredRef.current ?? target;
+            hadErrorRef.current = true;
+            if (!unmountedRef.current) {
+              setSaveError(e instanceof Error && e.message ? e.message : 'No se pudo guardar el boceto.');
+              setSaveState('error');
+            }
+            return false;
+          }
+        }
+        return true;
+      };
+      let p: Promise<boolean>;
+      p = run()
+        .catch(() => false)
+        .finally(() => {
+          if (persistWorkerRef.current === p) persistWorkerRef.current = null;
+        });
+      persistWorkerRef.current = p;
+      return p;
     };
-    let p: Promise<boolean>;
-    p = run().finally(() => {
-      if (persistWorkerRef.current === p) persistWorkerRef.current = null;
-    });
-    persistWorkerRef.current = p;
-    return p;
+    return drain();
   }, [syncDirty]);
+  kickPersistRef.current = kickPersist;
 
   const schedulePersist = useCallback((target: SketchDocument) => {
+    discardedRef.current = false;
     persistDesiredRef.current = target;
-    void kickPersist().then((ok) => {
-      if (ok && persistDesiredRef.current && !persistWorkerRef.current) void kickPersist();
-    });
-  }, [kickPersist]);
+    clearDebounce();
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      void kickPersist();
+    }, PERSIST_DEBOUNCE_MS);
+  }, [clearDebounce, kickPersist]);
 
   const updateHistoryFlags = useCallback(() => {
     setCanUndo(undoStackRef.current.length > 0);
@@ -263,22 +327,40 @@ export function useSketchDocument({
   }, [schedulePersist, syncDirty, updateHistoryFlags]);
 
   const retryPersist = useCallback((): Promise<boolean> => {
+    clearDebounce();
+    discardedRef.current = false;
     persistDesiredRef.current = docRef.current;
     return kickPersist();
-  }, [kickPersist]);
+  }, [clearDebounce, kickPersist]);
 
   const flush = useCallback((): Promise<boolean> => {
+    clearDebounce();
+    discardedRef.current = false;
     const current = docRef.current;
-    if (current !== persistedDocRef.current && persistDesiredRef.current !== current) {
-      persistDesiredRef.current = current;
+    if (!attachmentRef.current && sketchIsEmpty(current) && !persistWorkerRef.current) {
+      persistedDocRef.current = current;
+      persistDesiredRef.current = null;
+      syncDirty();
+      return Promise.resolve(true);
     }
-    if (persistDesiredRef.current || persistWorkerRef.current) return kickPersist();
+    if (current !== persistedDocRef.current || persistDesiredRef.current || persistWorkerRef.current) {
+      // El objetivo final es siempre el documento vigente: si hay una
+      // escritura anterior en curso, el bucle la sustituirá después.
+      persistDesiredRef.current = current;
+      return kickPersist();
+    }
     return Promise.resolve(true);
-  }, [kickPersist]);
+  }, [clearDebounce, kickPersist, syncDirty]);
 
   const canSkipPersist = useCallback((): boolean => {
     return !attachmentRef.current && sketchIsEmpty(docRef.current);
   }, []);
+
+  const discardPending = useCallback(() => {
+    clearDebounce();
+    persistDesiredRef.current = null;
+    discardedRef.current = true;
+  }, [clearDebounce]);
 
   return {
     loaded,
@@ -300,5 +382,6 @@ export function useSketchDocument({
     kickPersist,
     flush,
     canSkipPersist,
+    discardPending,
   };
 }

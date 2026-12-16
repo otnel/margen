@@ -25,6 +25,8 @@ export function useCanvasState() {
   const [suggestionFlow, setSuggestionFlow] = useState<SuggestionFlowState>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [sheet, setSheet] = useState<SheetName>(null);
+  const [searchTag, setSearchTag] = useState<string | null>(null);
+  const [statsNoteId, setStatsNoteId] = useState<string | null>(null);
   const [noteMenu, setNoteMenu] = useState<NoteMenuState | null>(null);
   const [locatedNoteId, setLocatedNoteId] = useState<string | null>(null);
   const [connectMode, setConnectMode] = useState<ConnectModeState>(null);
@@ -90,6 +92,8 @@ export function useCanvasState() {
     setSuggestionFlow(null);
     setSuggestBusy(false);
     setSheet(null);
+    setSearchTag(null);
+    setStatsNoteId(null);
     setNoteMenu(null);
     setLocatedNoteId(null);
     setConnectMode(null);
@@ -115,6 +119,8 @@ export function useCanvasState() {
     suggestionFlow, setSuggestionFlow,
     suggestBusy, setSuggestBusy,
     sheet, setSheet,
+    searchTag, setSearchTag,
+    statsNoteId, setStatsNoteId,
     noteMenu, setNoteMenu,
     locatedNoteId, setLocatedNoteId,
     connectMode, setConnectMode,

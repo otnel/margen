@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DialogHostContext, useHasActiveSurface, type DialogHostValue } from './dialogHost';
 
 export { ConfirmDialog } from './ConfirmDialog';
 export type { ConfirmDialogProps } from './ConfirmDialog';
@@ -45,6 +46,7 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
   const busyRef = useRef(false);
+  const hasSurface = useHasActiveSurface();
 
   const confirm = useCallback((options: ConfirmOptions) => {
     requestId.current += 1;
@@ -100,27 +102,33 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(() => ({ confirm, notice }), [confirm, notice]);
 
-  return (
-    <DialogContext.Provider value={value}>
-      {children}
-      {entry?.kind === 'confirm' ? (
+  const renderEntry = useCallback(
+    (embedded: boolean, hostsDialogs = !embedded) => {
+      if (!entry) return null;
+      if (entry.kind === 'confirm') {
+        return (
+          <ConfirmDialog
+            embedded={embedded}
+            hostsDialogs={hostsDialogs}
+            visible={visible}
+            title={entry.options.title}
+            message={entry.options.message}
+            confirmLabel={entry.options.confirmLabel}
+            cancelLabel={entry.options.cancelLabel}
+            destructive={entry.options.destructive}
+            busy={busy}
+            error={error}
+            onConfirm={handleConfirm}
+            onCancel={close}
+            onHidden={clearEntry}
+            testID="app-confirm-dialog"
+          />
+        );
+      }
+      return (
         <ConfirmDialog
-          visible={visible}
-          title={entry.options.title}
-          message={entry.options.message}
-          confirmLabel={entry.options.confirmLabel}
-          cancelLabel={entry.options.cancelLabel}
-          destructive={entry.options.destructive}
-          busy={busy}
-          error={error}
-          onConfirm={handleConfirm}
-          onCancel={close}
-          onHidden={clearEntry}
-          testID="app-confirm-dialog"
-        />
-      ) : null}
-      {entry?.kind === 'notice' ? (
-        <ConfirmDialog
+          embedded={embedded}
+          hostsDialogs={hostsDialogs}
           visible={visible}
           title={entry.options.title}
           message={entry.options.message}
@@ -133,7 +141,27 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
           onHidden={clearEntry}
           testID="app-notice-dialog"
         />
-      ) : null}
+      );
+    },
+    [entry, visible, busy, error, handleConfirm, close, clearEntry],
+  );
+
+  // Con una hoja/ModalSurface activa, el diálogo se pinta dentro de esa
+  // superficie (sin segundo Modal nativo). Sin superficie, cae al Modal raíz.
+  const hostValue = useMemo<DialogHostValue>(
+    () => ({
+      node: hasSurface && entry ? renderEntry(true) : null,
+      onBack: entry ? close : undefined,
+    }),
+    [hasSurface, entry, renderEntry, close],
+  );
+
+  return (
+    <DialogContext.Provider value={value}>
+      <DialogHostContext.Provider value={hostValue}>
+        {children}
+      </DialogHostContext.Provider>
+      {!hasSurface && entry ? renderEntry(false, false) : null}
     </DialogContext.Provider>
   );
 }

@@ -85,6 +85,7 @@ export function IconButton({
       android_ripple={disabled ? undefined : { color: rippleColor, borderless: variant === 'plain' && !color }}
       style={({ pressed }) => {
         const active = pressed && !disabled;
+        const hasCustomColor = !!color;
         const pressedBg = isAccent
           ? bg
           : isFilled
@@ -98,14 +99,22 @@ export function IconButton({
             width: target,
             height: target,
             borderRadius: target / 2,
-            backgroundColor: active && !color ? pressedBg : bg,
+            backgroundColor: bg,
             borderColor: border,
             borderWidth,
           },
-          active && (isAccent || !!color) ? { opacity: controlPressedOpacity } : null,
-          active ? { transform: [{ scale: 0.96 }] } : null,
-          focusRingStyle(c.accent, focused),
           style,
+          // El feedback de pulsado va después de `style` para que un
+          // backgroundColor del llamador no lo anule (p. ej. barra superior).
+          active
+            ? {
+              backgroundColor: hasCustomColor ? bg : pressedBg,
+              transform: [{ scale: 0.96 }],
+            }
+            : null,
+          active && (isAccent || hasCustomColor) ? { opacity: controlPressedOpacity } : null,
+          focused ? styles.focusOverflow : null,
+          focusRingStyle(c.accent, focused),
         ];
       }}
     >
@@ -162,14 +171,21 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
         return [
           styles.button,
           {
-            backgroundColor: active && !isPrimary ? c.subtle : bg,
-            borderColor: active && !isPrimary && !isDanger && !isGhost ? c.text : border,
+            backgroundColor: bg,
+            borderColor: border,
             minHeight: minimumTarget,
           },
-          active ? { transform: [{ scale: 0.98 }] } : null,
-          active && isPrimary ? { opacity: controlPressedOpacity } : null,
-          focusRingStyle(c.accent, focused),
           style,
+          active
+            ? {
+              backgroundColor: active && !isPrimary ? c.subtle : bg,
+              borderColor: active && !isPrimary && !isDanger && !isGhost ? c.text : border,
+              transform: [{ scale: 0.98 }],
+            }
+            : null,
+          active && isPrimary ? { opacity: controlPressedOpacity } : null,
+          focused ? styles.focusOverflow : null,
+          focusRingStyle(c.accent, focused),
         ];
       }}
     >
@@ -245,6 +261,8 @@ export function RowAction({ icon, label, description, onPress, destructive, trai
 
 const styles = StyleSheet.create({
   iconButton: { alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' },
+  // El anillo de foco se dibuja fuera de la caja (outline); deja de recortarse al enfocar.
+  focusOverflow: { overflow: 'visible' },
   button: {
     flexDirection: 'row',
     alignItems: 'center',

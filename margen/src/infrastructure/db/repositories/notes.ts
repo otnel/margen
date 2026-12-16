@@ -70,8 +70,10 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
     if (existing && existing.workspace_id !== input.workspaceId) {
       throw new Error('La nota pertenece a otro espacio.');
     }
-    const workspace = await txn.getFirstAsync<{ id: string }>('SELECT id FROM workspaces WHERE id = ?', [input.workspaceId]);
-    if (!workspace) throw new Error('El espacio ya no existe.');
+    if (!existing) {
+      const workspace = await txn.getFirstAsync<{ id: string }>('SELECT id FROM workspaces WHERE id = ?', [input.workspaceId]);
+      if (!workspace) throw new Error('El espacio ya no existe.');
+    }
 
     if (existing) {
       const changed = existing.body !== input.body;
@@ -82,7 +84,7 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
           'UPDATE notes SET body = ?, preview = ?, revision = ?, updated_at = ?, deleted_at = NULL WHERE id = ? AND workspace_id = ?',
           [input.body, preview, revision, updatedAt, input.id, input.workspaceId],
         );
-        await replaceNoteFts(txn, input.workspaceId, input.id, input.body);
+        await replaceNoteFts(txn, input.workspaceId, input.id, input.body, true);
         await replaceNoteTags(txn, input.workspaceId, input.id, input.body);
       } else if (existing.deleted_at) {
         await txn.runAsync(
@@ -105,7 +107,7 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
         'INSERT INTO notes (id, workspace_id, body_format, body, preview, revision, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
         [input.id, input.workspaceId, 'markdown', input.body, preview, 1, now, now],
       );
-      await replaceNoteFts(txn, input.workspaceId, input.id, input.body);
+      await replaceNoteFts(txn, input.workspaceId, input.id, input.body, false);
       await replaceNoteTags(txn, input.workspaceId, input.id, input.body);
       saved = {
         id: input.id,
@@ -120,30 +122,43 @@ export async function saveNote(input: SaveNoteInput): Promise<Note> {
     }
 
     // Text and attachment visibility are committed together. Retained bytes are not deleted by undo.
-    const currentRefs = referencedAttachmentIds(input.body);
-    const previousRefs = referencedAttachmentIds(existing?.body ?? '');
-    const managed = new Set(input.managedMediaIds ?? []);
-    const media = await txn.getAllAsync<{ id:string; document_state:NonNullable<Attachment['documentState']> }>(
-      'SELECT id, document_state FROM attachments WHERE note_id = ? AND workspace_id = ?', [input.id,input.workspaceId]);
-    for (const item of media) {
-      const state = nextAttachmentDocumentState(item.document_state, currentRefs.has(item.id), previousRefs.has(item.id) || managed.has(item.id));
-      if (state !== item.document_state) await txn.runAsync('UPDATE attachments SET document_state = ? WHERE id = ? AND note_id = ? AND workspace_id = ?', [state,item.id,input.id,input.workspaceId]);
+    // A newly inserted note cannot own attachments yet (FK), so the scan is only needed for updates.
+    if (existing) {
+      const previousRefs = referencedAttachmentIds(existing.body);
+      const currentRefs = existing.body === input.body ? previousRefs : referencedAttachmentIds(input.body);
+      const managed = new Set(input.managedMediaIds ?? []);
+      const media = await txn.getAllAsync<{ id: string; document_state: NonNullable<Attachment['documentState']> }>(
+        'SELECT id, document_state FROM attachments INDEXED BY idx_attachments_note WHERE note_id = ? AND workspace_id = ?',
+        [input.id, input.workspaceId],
+      );
+      for (const item of media) {
+        const state = nextAttachmentDocumentState(item.document_state, currentRefs.has(item.id), previousRefs.has(item.id) || managed.has(item.id));
+        if (state !== item.document_state) {
+          await txn.runAsync(
+            'UPDATE attachments SET document_state = ? WHERE id = ? AND note_id = ? AND workspace_id = ?',
+            [state, item.id, input.id, input.workspaceId],
+          );
+        }
+      }
     }
 
-    const placement = await txn.getFirstAsync<{ note_id: string }>(
-      'SELECT note_id FROM placements WHERE note_id = ? AND workspace_id = ?',
-      [input.id, input.workspaceId],
-    );
-    if (!placement) {
-      const p = input.initialPlacement ?? { x: 0, y: 0, width: 208, height: 104 };
-      await txn.runAsync(
-        'INSERT INTO placements (note_id, workspace_id, x, y, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [input.id, input.workspaceId, p.x, p.y, p.width, p.height, now],
-      );
-    } else if (input.updatedHeight != null && Number.isFinite(input.updatedHeight)) {
-      await txn.runAsync(
+    const p = input.initialPlacement ?? { x: 0, y: 0, width: 208, height: 104 };
+    if (input.updatedHeight != null && Number.isFinite(input.updatedHeight)) {
+      const updated = await txn.runAsync(
         'UPDATE placements SET height = ?, updated_at = ? WHERE note_id = ? AND workspace_id = ?',
         [input.updatedHeight, now, input.id, input.workspaceId],
+      );
+      if (updated.changes === 0) {
+        await txn.runAsync(
+          'INSERT INTO placements (note_id, workspace_id, x, y, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [input.id, input.workspaceId, p.x, p.y, p.width, p.height, now],
+        );
+      }
+    } else {
+      // Crea la colocación solo si aún no existe; evita un SELECT previo en cada guardado.
+      await txn.runAsync(
+        'INSERT OR IGNORE INTO placements (note_id, workspace_id, x, y, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [input.id, input.workspaceId, p.x, p.y, p.width, p.height, now],
       );
     }
   });
@@ -184,29 +199,37 @@ export async function deleteNote(noteId: string, workspaceId: string): Promise<{
     if (!note) return;
     if (note.workspace_id !== workspaceId) throw new Error('La nota pertenece a otro espacio.');
     const atts = await txn.getAllAsync<{ local_uri: string }>(
-      'SELECT local_uri FROM attachments WHERE note_id = ? AND workspace_id = ?',
+      'SELECT local_uri FROM attachments INDEXED BY idx_attachments_note WHERE note_id = ? AND workspace_id = ?',
       [noteId, workspaceId],
     );
     uris.push(...atts.map((a) => a.local_uri));
     const sketches = await txn.getAllAsync<{ source_uri: string; preview_uri: string | null }>(
-      'SELECT s.source_uri, s.preview_uri FROM sketches s JOIN attachments a ON a.id = s.attachment_id WHERE a.note_id = ? AND a.workspace_id = ?',
+      'SELECT s.source_uri, s.preview_uri FROM attachments a INDEXED BY idx_attachments_note JOIN sketches s ON s.attachment_id = a.id WHERE a.note_id = ? AND a.workspace_id = ?',
       [noteId, workspaceId],
     );
     for (const s of sketches) {
       uris.push(s.source_uri);
       if (s.preview_uri) uris.push(s.preview_uri);
     }
-    if (hasFtsTable()) await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [noteId]);
+    if (hasFtsTable()) {
+      const mapped = await txn.getFirstAsync<{ fts_rowid: number }>('SELECT fts_rowid FROM notes_fts_map WHERE note_id = ?', [noteId]);
+      if (mapped) {
+        await txn.runAsync('DELETE FROM notes_fts WHERE rowid = ?', [mapped.fts_rowid]);
+      } else {
+        await txn.runAsync('DELETE FROM notes_fts WHERE note_id = ?', [noteId]);
+      }
+      await txn.runAsync('DELETE FROM notes_fts_map WHERE note_id = ?', [noteId]);
+    }
     await txn.runAsync('DELETE FROM note_tags WHERE note_id = ?', [noteId]);
     await txn.runAsync(
-      'DELETE FROM geometry_elements WHERE sketch_id IN (SELECT id FROM attachments WHERE note_id = ? AND workspace_id = ?)',
+      'DELETE FROM geometry_elements WHERE sketch_id IN (SELECT id FROM attachments INDEXED BY idx_attachments_note WHERE note_id = ? AND workspace_id = ?)',
       [noteId, workspaceId],
     );
     await txn.runAsync(
-      'DELETE FROM sketches WHERE attachment_id IN (SELECT id FROM attachments WHERE note_id = ? AND workspace_id = ?)',
+      'DELETE FROM sketches WHERE attachment_id IN (SELECT id FROM attachments INDEXED BY idx_attachments_note WHERE note_id = ? AND workspace_id = ?)',
       [noteId, workspaceId],
     );
-    await txn.runAsync('DELETE FROM attachments WHERE note_id = ? AND workspace_id = ?', [noteId, workspaceId]);
+    await txn.runAsync('DELETE FROM attachments INDEXED BY idx_attachments_note WHERE note_id = ? AND workspace_id = ?', [noteId, workspaceId]);
     await txn.runAsync('DELETE FROM placements WHERE note_id = ? AND workspace_id = ?', [noteId, workspaceId]);
     await txn.runAsync('DELETE FROM suggestions WHERE workspace_id = ? AND (source_id = ? OR target_id = ?)', [workspaceId, noteId, noteId]);
     await txn.runAsync('DELETE FROM edges WHERE workspace_id = ? AND (source_id = ? OR target_id = ?)', [workspaceId, noteId, noteId]);

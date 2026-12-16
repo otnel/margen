@@ -13,10 +13,12 @@ import {
   MAX_PACK_TOTAL_BYTES,
   PACK_LIMIT_MESSAGES,
   preflightPackSize,
+  shareUtiForMimeType,
   throwIfPackAborted,
   utf8ByteLength,
   validateContextPack,
   type BuiltContextPack,
+  type ManifestAttachmentEntry,
   type PackNoteInput,
   type PackScope,
   type ParsedContextPack,
@@ -89,8 +91,9 @@ export async function gatherPackNotes(
   report(options, 1, 1, 'collect');
   const idSet = new Set(noteIds);
   const notes = graph.notes.filter((n) => idSet.has(n.id));
-  if (notes.length !== idSet.size) {
-    const missing = noteIds.filter((id) => !notes.some((n) => n.id === id));
+  const foundIds = new Set(notes.map((n) => n.id));
+  if (foundIds.size !== idSet.size) {
+    const missing = noteIds.filter((id) => !foundIds.has(id));
     if (missing.length) throw new Error('Algunas notas seleccionadas ya no están disponibles.');
   }
   const allAttachments = await listAllAttachmentsForWorkspace(workspaceId);
@@ -217,7 +220,8 @@ export async function shareBytes(bytes: Uint8Array, filename: string, mimeType: 
   const available = await Sharing.isAvailableAsync();
   if (!available) throw new Error('Compartir no está disponible en este dispositivo.');
   const uri = await writeCacheExportFile(filename, bytes, MAX_PACK_ZIP_BYTES);
-  await Sharing.shareAsync(uri, { mimeType, dialogTitle, UTI: mimeType });
+  const uti = shareUtiForMimeType(mimeType);
+  await Sharing.shareAsync(uri, { mimeType, dialogTitle, ...(uti ? { UTI: uti } : {}) });
 }
 
 export async function shareContextPackZip(result: ExportResult, workspaceName: string): Promise<void> {
@@ -300,11 +304,19 @@ export async function importContextPack(zipBytes: Uint8Array, options: PackOpera
   for (const n of pack.notes) noteIdMap.set(n.id, newId('note'));
 
   const attachmentIdMap = new Map(pack.attachments.map(a => [a.id, newId('att')]));
+  const attachmentsByNote = new Map<string, ManifestAttachmentEntry[]>();
+  const manifestAttachmentById = new Map<string, ManifestAttachmentEntry>();
+  for (const a of pack.manifest.attachments) {
+    const list = attachmentsByNote.get(a.noteId);
+    if (list) list.push(a);
+    else attachmentsByNote.set(a.noteId, [a]);
+    manifestAttachmentById.set(a.id, a);
+  }
   const notes: { note: Note; placement: Placement }[] = [];
   for (const item of pack.notes) {
     throwIfPackAborted(signal);
     const newNoteId = noteIdMap.get(item.id)!;
-    const owned = pack.manifest.attachments.filter(a => a.noteId === item.id);
+    const owned = attachmentsByNote.get(item.id) ?? [];
     const ids = new Map<string, string>(owned.map(a => [a.id, attachmentIdMap.get(a.id)!]));
     const links = new Map<string, string>(owned.map(a => [humanizeMediaTokens(mediaToken(a.id), new Map([[a.id, a]])), mediaToken(attachmentIdMap.get(a.id)!)]));
     const mediaBody = item.sourceBody !== undefined
@@ -392,7 +404,7 @@ export async function importContextPack(zipBytes: Uint8Array, options: PackOpera
           },
         });
       } else {
-        const original = pack.manifest.attachments.find((a) => a.id === item.id);
+        const original = manifestAttachmentById.get(item.id);
         const dot = original?.path.lastIndexOf('.') ?? -1;
         let ext = dot >= 0 ? original!.path.slice(dot + 1).toLowerCase() : 'bin';
         if (!/^[a-z0-9]{1,10}$/.test(ext)) ext = 'bin';

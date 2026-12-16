@@ -5,6 +5,7 @@ import { Button, RowAction } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { TextField } from '@/components/TextField';
+import { useAnnounce, useAnnounceChange } from '@/hooks/useAnnounce';
 import { selection } from '@/design/haptics';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER, isConnected } from '@/domain/graph';
 import type { Edge, EdgeType, NoteWithPlacement } from '@/domain/types';
@@ -64,6 +65,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
   const [busyId, setBusyId] = useState<string | null>(null);
   const busyRef = useRef(false);
   const [error, setError] = useState<ConnectError | null>(null);
+  const announce = useAnnounce();
 
   const source = useMemo(() => notes.find((n) => n.id === sourceId) ?? null, [notes, sourceId]);
   const presetTarget = useMemo(
@@ -127,6 +129,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
 
   const finishConnect = (edge: Edge) => {
     try {
+      announce('Conexión guardada.');
       onConnected(edge);
       onClose();
     } catch (e) {
@@ -203,6 +206,12 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
   const presetIsSelf = !!presetTargetId && presetTargetId === sourceId;
   const presetAlreadyConnected =
     !!presetTargetId && !presetIsSelf && isConnected(edges, sourceId, presetTargetId);
+  const presetNotice = presetIsSelf
+    ? 'Elige otra nota destino: una nota no puede conectarse consigo misma.'
+    : presetAlreadyConnected
+      ? 'Estas notas ya tienen una conexión. Selecciona la línea en el lienzo para editarla.'
+      : null;
+  useAnnounceChange(error?.message ?? presetNotice);
 
   return (
     <Sheet visible title="Conectar nota" onClose={() => { if (!busyRef.current) onClose(); }} testID="connect-sheet">
@@ -232,7 +241,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
                   index === EDGE_TYPE_ORDER.length - 1 ? styles.radioRowLast : null,
                 ]}
               >
-                <View style={[styles.radioOuter, { borderColor: checked ? c.accent : c.controlBorder }]}>
+                <View style={[styles.radioOuter, { borderColor: checked ? c.accent : c.controlBorder, borderWidth: checked ? 2 : 1.5 }]}>
                   {checked ? <View style={[styles.radioDot, { backgroundColor: c.accent }]} /> : null}
                 </View>
                 <View style={{ flex: 1 }}>
@@ -243,6 +252,9 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
                     {optInfo.description} {hint}
                   </Text>
                 </View>
+                {checked ? (
+                  <Icon name="check" size={18} color={busyId ? c.disabledIcon : c.accent} />
+                ) : null}
               </Pressable>
             );
           })}
@@ -252,8 +264,8 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
       {info.directed ? (
         <View style={[styles.directionBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
           <Text style={[theme.typography.metadata, { color: c.muted }]}>Dirección</Text>
-          <Text style={[theme.typography.label, { color: c.text, marginTop: 2 }]} numberOfLines={2}>
-            {originTitle} → {destinationTitle}
+          <Text style={[theme.typography.label, { color: c.text, marginTop: 2 }]} numberOfLines={3}>
+            {`De ${originTitle} a ${destinationTitle}`}
           </Text>
           <Button
             label={presetTargetId ? 'Invertir dirección' : 'Invertir origen y destino'}
@@ -266,13 +278,12 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
         </View>
       ) : null}
 
-      {presetIsSelf ? (
-        <Text style={[theme.typography.metadata, { color: c.danger }]} accessibilityLiveRegion="polite">
-          Elige otra nota destino: una nota no puede conectarse consigo misma.
-        </Text>
-      ) : presetAlreadyConnected ? (
-        <Text style={[theme.typography.metadata, { color: c.muted }]} accessibilityLiveRegion="polite">
-          Estas notas ya tienen una conexión. Selecciona la línea en el lienzo para editarla.
+      {presetNotice ? (
+        <Text
+          style={[theme.typography.metadata, { color: presetIsSelf ? c.danger : c.muted }]}
+          accessibilityLiveRegion="polite"
+        >
+          {presetNotice}
         </Text>
       ) : null}
       {error ? (
@@ -287,7 +298,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
       {presetTargetId ? (
         <View style={{ gap: 8 }}>
           <Text style={[theme.typography.metadata, { color: c.muted }]}>
-            {info.directed ? `${info.label}: ${originTitle} → ${destinationTitle}` : `${info.label} entre las dos notas seleccionadas.`}
+            {info.directed ? `${info.label}: de ${originTitle} a ${destinationTitle}` : `${info.label} entre las dos notas seleccionadas.`}
           </Text>
           <Button
             label="Crear conexión"

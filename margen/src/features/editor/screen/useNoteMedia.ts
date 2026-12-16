@@ -7,7 +7,6 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '@/design/theme';
 import { useToast } from '@/components/Toast';
 import { useDialog } from '@/components/Dialog';
-import * as haptics from '@/design/haptics';
 import { NativeMediaBlock } from '@/features/editor/NativeMediaBlock';
 import type { InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
 import { moveMediaBlock, type MediaMoveDirection } from '@/features/editor/mediaInteraction';
@@ -29,6 +28,7 @@ import {
   removeAttachment,
 } from '@/application/attachments';
 import type { NoteDocumentApi } from './useNoteDocument';
+import { afterSheetClose } from './sheetTransition';
 
 export interface UseNoteMediaOptions {
   noteId: string;
@@ -39,6 +39,8 @@ export interface UseNoteMediaOptions {
   editorRef: RefObject<InlineEditorHandle | null>;
   closeSheets: () => void;
   onCloseFormat: () => void;
+  /** Indica si hay una hoja abierta para esperar su salida antes de abrir UI nativa. */
+  sheetOpen?: boolean;
 }
 
 export interface NoteMediaApi {
@@ -80,8 +82,11 @@ export function useNoteMedia({
   editorRef,
   closeSheets,
   onCloseFormat,
+  sheetOpen = false,
 }: UseNoteMediaOptions): NoteMediaApi {
   const router = useRouter();
+  const sheetOpenRef = useRef(sheetOpen);
+  sheetOpenRef.current = sheetOpen;
   const theme = useTheme();
   const { width: screenWidth } = useWindowDimensions();
   const mediaWidth = Math.max(1, Math.min(720, screenWidth) - 48);
@@ -229,6 +234,7 @@ export function useNoteMedia({
 
   const handleAttachImage = useCallback(async () => {
     if (isMediaMutation()) return;
+    const hadSheet = sheetOpenRef.current;
     markMediaMutation(true);
     closeSheets();
     setActionError(null);
@@ -237,6 +243,8 @@ export function useNoteMedia({
     Keyboard.dismiss();
     setSelectedMediaId(null);
     try {
+      await afterSheetClose(hadSheet);
+      if (unmountedRef.current) return;
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: 1 });
       if (result.canceled || !result.assets?.length) return;
       const asset = result.assets[0];
@@ -269,6 +277,7 @@ export function useNoteMedia({
 
   const handleAttachFile = useCallback(async () => {
     if (isMediaMutation()) return;
+    const hadSheet = sheetOpenRef.current;
     markMediaMutation(true);
     closeSheets();
     setActionError(null);
@@ -277,6 +286,8 @@ export function useNoteMedia({
     Keyboard.dismiss();
     setSelectedMediaId(null);
     try {
+      await afterSheetClose(hadSheet);
+      if (unmountedRef.current) return;
       const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
       if (result.canceled || !result.assets?.length) return;
       const asset = result.assets[0];
@@ -329,38 +340,44 @@ export function useNoteMedia({
   }, [isMediaMutation, bodyRef, applyDocumentEdit, closeSheets, showToast]);
 
   const purgeMedia = useCallback((att: Attachment) => {
-    dialog.confirm({
-      title: 'Eliminar definitivamente',
-      message: 'Se eliminará el archivo y se reiniciará el historial de esta nota. Esta acción no se puede deshacer.',
-      confirmLabel: 'Eliminar',
-      cancelLabel: 'Cancelar',
-      destructive: true,
-      onConfirm: async () => {
-        if (isMediaMutation() || referencedAttachmentIds(bodyRef.current).has(att.id)) return;
-        const wid = workspaceIdRef.current;
-        if (!wid) throw new Error('No se encontró el espacio de la nota.');
-        haptics.warning();
-        markMediaMutation(true);
-        setBusyLabel('Eliminando archivo…');
-        closeSheets();
-        try {
-          if (!await flushSave()) throw new Error('Guarda la nota antes de eliminar el medio.');
-          const expectedBody = bodyRef.current;
-          await removeAttachment(att.id, wid, { noteId, expectedBody });
-          clearHistory();
-          forgetMedia(att.id);
-          setAttachments(current => current.filter(a => a.id !== att.id));
-          setAttachmentsCount(Math.max(0, getAttachmentsCount() - 1));
-          await refreshAttachments();
-          showToast('Archivo eliminado.');
-        } catch (error) {
-          throw new Error(error instanceof Error ? error.message : 'Intenta de nuevo.');
-        } finally {
-          markMediaMutation(false);
-          setBusyLabel(null);
-        }
-      },
-    });
+    const hadSheet = sheetOpenRef.current;
+    closeSheets();
+    const openConfirm = () => {
+      if (unmountedRef.current) return;
+      dialog.confirm({
+        title: 'Eliminar definitivamente',
+        message: 'Se eliminará el archivo y se reiniciará el historial de esta nota. Esta acción no se puede deshacer.',
+        confirmLabel: 'Eliminar',
+        cancelLabel: 'Cancelar',
+        destructive: true,
+        onConfirm: async () => {
+          if (isMediaMutation() || referencedAttachmentIds(bodyRef.current).has(att.id)) return;
+          const wid = workspaceIdRef.current;
+          if (!wid) throw new Error('No se encontró el espacio de la nota.');
+          markMediaMutation(true);
+          setBusyLabel('Eliminando archivo…');
+          closeSheets();
+          try {
+            if (!await flushSave()) throw new Error('Guarda la nota antes de eliminar el medio.');
+            const expectedBody = bodyRef.current;
+            await removeAttachment(att.id, wid, { noteId, expectedBody });
+            clearHistory();
+            forgetMedia(att.id);
+            setAttachments(current => current.filter(a => a.id !== att.id));
+            setAttachmentsCount(Math.max(0, getAttachmentsCount() - 1));
+            await refreshAttachments();
+            showToast('Archivo eliminado.');
+          } catch (error) {
+            throw new Error(error instanceof Error ? error.message : 'Intenta de nuevo.');
+          } finally {
+            markMediaMutation(false);
+            setBusyLabel(null);
+          }
+        },
+      });
+    };
+    if (hadSheet) void afterSheetClose(true).then(openConfirm);
+    else openConfirm();
   }, [
     dialog, isMediaMutation, bodyRef, workspaceIdRef, markMediaMutation, closeSheets, flushSave,
     noteId, clearHistory, forgetMedia, setAttachmentsCount, getAttachmentsCount, refreshAttachments, showToast,
@@ -414,6 +431,7 @@ export function useNoteMedia({
   }, [isMediaMutation, bodyRef, applyDocumentEdit]);
 
   const openNewSketch = useCallback(async () => {
+    const hadSheet = sheetOpenRef.current;
     closeSheets();
     setActionError(null);
     const ok = await flushSave();
@@ -427,6 +445,8 @@ export function useNoteMedia({
     };
     editorRef.current?.finish();
     Keyboard.dismiss();
+    await afterSheetClose(hadSheet);
+    if (unmountedRef.current) return;
     const placement = getPlacement();
     router.push({
       pathname: '/boceto/[id]',

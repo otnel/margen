@@ -4,6 +4,7 @@ import {
   SCHEMA_V1_SQL,
   SCHEMA_V2_SQL,
   SCHEMA_V3_SQL,
+  SCHEMA_V4_SQL,
   SCHEMA_VERSION,
 } from '../../src/infrastructure/db/schema';
 
@@ -15,6 +16,7 @@ export const MIGRATIONS: readonly { version: number; sql: string }[] = [
   { version: 1, sql: SCHEMA_V1_SQL },
   { version: 2, sql: SCHEMA_V2_SQL },
   { version: 3, sql: SCHEMA_V3_SQL },
+  { version: 4, sql: SCHEMA_V4_SQL },
 ];
 
 export interface OpenTestDatabaseOptions {

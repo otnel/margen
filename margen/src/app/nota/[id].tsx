@@ -1,10 +1,12 @@
-import React, { useMemo, useRef } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useMemo, useRef } from 'react';
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
 import { useToast } from '@/components/Toast';
 import { useDialog } from '@/components/Dialog';
+import { BusyOverlay } from '@/components/BusyOverlay';
+import { useHardwareBack } from '@/hooks/useHardwareBack';
 import { outlineFromBody } from '@/domain/knowledge';
 import { SearchSheet } from '@/features/search/SearchSheet';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
@@ -41,6 +43,8 @@ export default function NoteEditorScreen() {
     workspaceIdParam: paramValue(params.workspaceId) ?? '',
     xParam: paramValue(params.x),
     yParam: paramValue(params.y),
+    // La pantalla encadena prioridades propias para el back físico Android.
+    handleHardwareBack: false,
   });
   const editorRef = useRef<InlineEditorHandle>(null);
   const inputRef = useRef<EditorInputHandle>(null);
@@ -48,41 +52,80 @@ export default function NoteEditorScreen() {
   const media = useNoteMedia({
     noteId, doc, loaded: doc.loaded, previewMode: ui.previewMode, sourceMode: ui.sourceMode,
     editorRef, closeSheets: ui.closeSheets, onCloseFormat: ui.closeFormat,
+    sheetOpen: !!ui.sheet,
   });
   const { bottomInset } = useEditorKeyboard(insets.bottom, ui.closeFormat);
   const { trigger, dismiss: dismissTrigger } = useWritingTrigger({
     body: doc.body, cursor: doc.cursor,
     enabled: ui.inputFocused && !ui.previewMode && !ui.sheet && !ui.tag,
   });
-  const actions = useNoteEditorHandlers({ noteId, doc, media, ui, editorRef, inputRef, router, dialog, showToast });
+  const actions = useNoteEditorHandlers({
+    noteId, doc, media, ui, editorRef, inputRef, router, dialog, showToast,
+    sheetOpen: !!ui.sheet || !!ui.tag,
+  });
   const outlineHeadings = useMemo(() => outlineFromBody(doc.body), [doc.body]);
-  if (!doc.loaded) return <EditorLoading loadError={doc.loadError} onBack={doc.leaveScreen} />;
+
+  const {
+    sheet, tag, formatOpen, previewMode, sourceMode,
+    closeSheets, closeFormat, setTag, setPreviewMode, setSourceMode,
+  } = ui;
+  const { previewAttachment, closePreview, selectedMedia, clearSelected } = media;
+  const handleBack = doc.handleBack;
+  const loaded = doc.loaded;
+
+  // Atrás físico Android: primero cierra la UI contextual y solo al final sale.
+  // El hook es solo Android y se registra mientras la pantalla tiene foco.
+  const handleHardwareBack = useCallback((): boolean => {
+    if (!loaded) return false;
+    if (sheet) { closeSheets(); return true; }
+    if (tag) { setTag(null); return true; }
+    if (formatOpen) { closeFormat(); return true; }
+    if (trigger) { dismissTrigger(); return true; }
+    if (previewAttachment) { closePreview(); return true; }
+    if (selectedMedia) { clearSelected(); return true; }
+    if (previewMode) { setPreviewMode(false); return true; }
+    if (sourceMode) { setSourceMode(false); return true; }
+    // Sin UI contextual pendiente: vaciar guardado y volver (el retry queda en pantalla si falla).
+    void handleBack();
+    return true;
+  }, [
+    loaded, sheet, tag, formatOpen, trigger, dismissTrigger, previewAttachment, closePreview,
+    selectedMedia, clearSelected, previewMode, setPreviewMode, sourceMode, setSourceMode,
+    handleBack, closeSheets, closeFormat, setTag,
+  ]);
+  useHardwareBack(handleHardwareBack, loaded);
+
+  if (!loaded) {
+    return <EditorLoading loadError={doc.loadError} onBack={doc.leaveScreen} onRetry={doc.retryLoad} />;
+  }
 
   const isNewDraft = paramValue(params.nuevo) === '1' || !doc.existingNote;
   const backIcon = Platform.OS === 'ios' ? (params.origen ? 'chevron-left' : 'chevron-down') : 'arrow-left';
   const backLabel = params.origen ? 'Volver a la nota' : 'Volver al lienzo';
   return (
     <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <View style={{ paddingTop: insets.top + 4, paddingLeft: insets.left, paddingRight: insets.right, flex: 1 }}>
-        <EditorHeader
-          previewMode={ui.previewMode} backIcon={backIcon} backLabel={backLabel} onBack={() => void doc.handleBack()}
-          saveState={doc.saveState} canUndo={doc.canUndo} canRedo={doc.canRedo}
-          onUndo={doc.performUndo} onRedo={doc.performRedo}
-          onExitPreview={() => ui.setPreviewMode(false)} onOpenMenu={() => ui.setSheet('menu')}
-        />
-        <EditorBanners
-          saveError={doc.saveError} actionError={media.actionError}
-          onRetry={() => void doc.kickSave()} onDismissAction={media.clearActionError}
-        />
-        <NoteEditorBody
-          doc={doc} media={media} ui={ui} actions={actions} theme={theme}
-          editorRef={editorRef} inputRef={inputRef} insetsBottom={insets.bottom} isNewDraft={isNewDraft}
-        />
-        <EditorFooterBar
-          noteId={noteId} doc={doc} media={media} ui={ui} actions={actions} theme={theme}
-          bottomInset={bottomInset} trigger={trigger} onDismissTrigger={dismissTrigger}
-        />
-      </View>
+      <BusyOverlay busyLabel={media.busyLabel}>
+        <View style={{ paddingTop: insets.top + 4, paddingLeft: insets.left, paddingRight: insets.right, flex: 1 }}>
+          <EditorHeader
+            previewMode={ui.previewMode} backIcon={backIcon} backLabel={backLabel} onBack={() => void doc.handleBack()}
+            saveState={doc.saveState} canUndo={doc.canUndo} canRedo={doc.canRedo}
+            onUndo={doc.performUndo} onRedo={doc.performRedo}
+            onExitPreview={() => ui.setPreviewMode(false)} onOpenMenu={() => ui.setSheet('menu')}
+          />
+          <EditorBanners
+            saveError={doc.saveError} actionError={media.actionError}
+            onRetry={() => void doc.kickSave()} onDismissAction={media.clearActionError}
+          />
+          <NoteEditorBody
+            doc={doc} media={media} ui={ui} actions={actions} theme={theme}
+            editorRef={editorRef} inputRef={inputRef} insetsBottom={insets.bottom} isNewDraft={isNewDraft}
+          />
+          <EditorFooterBar
+            noteId={noteId} doc={doc} media={media} ui={ui} actions={actions} theme={theme}
+            bottomInset={bottomInset} trigger={trigger} onDismissTrigger={dismissTrigger}
+          />
+        </View>
+      </BusyOverlay>
       <SearchSheet
         visible={!!ui.tag} initialTag={ui.tag ?? undefined} workspaceId={doc.workspaceId}
         onClose={() => ui.setTag(null)} onPick={note => void actions.openLink('note', note.id)}
@@ -115,20 +158,10 @@ export default function NoteEditorScreen() {
         onConnected={() => showToast('Conexión guardada.')}
       />
       <ImageViewer attachment={media.previewAttachment} onClose={media.closePreview} onShare={(att) => void media.shareAttachment(att)} />
-      {media.busyLabel ? (
-        <View style={[styles.busyOverlay, { backgroundColor: c.backdrop }]}>
-          <View style={[styles.busyCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
-            <ActivityIndicator color={c.muted} />
-            <Text style={[theme.typography.label, { color: c.text, marginTop: 10 }]}>{media.busyLabel}</Text>
-          </View>
-        </View>
-      ) : null}
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
-  busyCard: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 20, alignItems: 'center', minWidth: 200 },
 });

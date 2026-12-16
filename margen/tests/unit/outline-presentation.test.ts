@@ -110,13 +110,14 @@ describe('outline presentation', () => {
       .toBe('La conexión se quitó, pero no se pudo actualizar la lista. Intenta de nuevo.');
   });
 
-  test('OutlineSheet uses the custom dialog and haptics without OS alerts', () => {
+  test('OutlineSheet uses the custom dialog without OS alerts or destructive vibration', () => {
     const source = readFileSync(resolve(import.meta.dir, '../../src/features/outline/OutlineSheet.tsx'), 'utf8');
     expect(source).not.toContain('Alert');
     expect(source).not.toMatch(/Alert\.alert/);
     expect(source).toContain('useDialog');
     expect(source).toContain('destructive: true');
-    expect(source).toContain('haptics.warning()');
+    // Las acciones destructivas no vibran; solo la selección no destructiva.
+    expect(source).not.toContain('haptics.warning()');
     expect(source).toContain('haptics.selection()');
     expect(source).toContain('edgeRemovalConfirmMessage');
     expect(source).toContain('onLocate');

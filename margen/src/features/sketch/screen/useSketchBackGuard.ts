@@ -9,6 +9,19 @@ export interface UseSketchBackGuardOptions {
   flush: () => Promise<boolean>;
   canSkipPersist: () => boolean;
   saveError: string | null;
+  /** Guardado en curso: también impide el pop nativo mientras se escribe. */
+  saving?: boolean;
+  /** Exportación PNG en curso: esperar a que termine antes de salir. */
+  exporting?: boolean;
+  /** Espera opcional a trabajo en curso (p. ej. exportación) antes de vaciar. */
+  waitForIdle?: () => Promise<void>;
+  /**
+   * Prioridades de UI para el atrás físico Android. Devuelve true si consumió
+   * el evento (cerró un panel, salió de una guía, cambió a lápiz, etc.).
+   */
+  onHardwareBack?: () => boolean;
+  /** Se invoca cuando el usuario confirma «Salir sin guardar». */
+  onDiscard?: () => void;
 }
 
 export interface SketchBackGuardApi {
@@ -17,8 +30,12 @@ export interface SketchBackGuardApi {
 }
 
 /**
- * Guarda de salida para el editor de boceto: vacía la cola de guardado en
- * gesto nativo (usePreventRemove), botón físico (useHardwareBack) y cabecera.
+ * Guarda de salida para el editor de boceto:
+ * - Limpio: deja el pop nativo (swipe-back iOS) y el atrás físico sin capturar.
+ * - Con cambios o escritura/exportación en curso: vacía la cola de guardado y
+ *   repite la navegación; si falla, confirma el descarte con `useDialog`.
+ * - Android: primero despacha prioridades de UI y nunca consume el evento si
+ *   no hay nada abierto ni pendiente.
  */
 export function useSketchBackGuard({
   enabled,
@@ -26,6 +43,11 @@ export function useSketchBackGuard({
   flush,
   canSkipPersist,
   saveError,
+  saving = false,
+  exporting = false,
+  waitForIdle,
+  onHardwareBack,
+  onDiscard,
 }: UseSketchBackGuardOptions): SketchBackGuardApi {
   const router = useRouter();
   const { confirm } = useDialog();
@@ -35,9 +57,23 @@ export function useSketchBackGuard({
   const flushRef = useRef(flush);
   const canSkipRef = useRef(canSkipPersist);
   const saveErrorRef = useRef(saveError);
+  const waitForIdleRef = useRef(waitForIdle);
+  const onHardwareBackRef = useRef(onHardwareBack);
+  const onDiscardRef = useRef(onDiscard);
+  const enabledRef = useRef(enabled);
+  const dirtyRef = useRef(dirty);
+  const savingRef = useRef(saving);
+  const exportingRef = useRef(exporting);
   flushRef.current = flush;
   canSkipRef.current = canSkipPersist;
   saveErrorRef.current = saveError;
+  waitForIdleRef.current = waitForIdle;
+  onHardwareBackRef.current = onHardwareBack;
+  onDiscardRef.current = onDiscard;
+  enabledRef.current = enabled;
+  dirtyRef.current = dirty;
+  savingRef.current = saving;
+  exportingRef.current = exporting;
   const [allowLeave, setAllowLeave] = useState(false);
 
   const leaveScreen = useCallback(() => {
@@ -66,6 +102,7 @@ export function useSketchBackGuard({
       destructive: true,
       onConfirm: () => {
         leavingRef.current = true;
+        onDiscardRef.current?.();
         leaveNow(repeat);
       },
     });
@@ -76,6 +113,14 @@ export function useSketchBackGuard({
     leavingRef.current = true;
     void (async () => {
       try {
+        const wait = waitForIdleRef.current;
+        if (wait) {
+          try {
+            await wait();
+          } catch {
+            // La tarea en curso pudo fallar; el vaciado decide si se puede salir.
+          }
+        }
         const ok = canSkipRef.current() ? true : await flushRef.current();
         if (ok) {
           leaveNow(repeat);
@@ -90,7 +135,8 @@ export function useSketchBackGuard({
     })();
   }, [leaveNow, showDiscardDialog]);
 
-  const preventRemove = enabled && dirty && !allowLeave;
+  const pendingWork = enabled && (dirty || saving || exporting || !!saveError);
+  const preventRemove = pendingWork && !allowLeave;
   const disablePrevention = usePreventRemove(preventRemove, ({ repeat }) => {
     if (allowLeaveRef.current) {
       repeat();
@@ -105,9 +151,19 @@ export function useSketchBackGuard({
   }, [attemptLeave]);
 
   useHardwareBack(useCallback(() => {
-    handleBack();
+    if (!enabledRef.current) return false;
+    if (onHardwareBackRef.current?.()) return true;
+    if (allowLeaveRef.current) return false;
+    if (leavingRef.current) return true;
+    const hasPending =
+      dirtyRef.current ||
+      savingRef.current ||
+      exportingRef.current ||
+      !!saveErrorRef.current;
+    if (!hasPending) return false;
+    attemptLeave();
     return true;
-  }, [handleBack]), enabled);
+  }, [attemptLeave]), enabled);
 
   return { handleBack, leavingRef };
 }

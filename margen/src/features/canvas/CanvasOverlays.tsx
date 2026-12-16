@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import { useTheme } from '@/design/theme';
 import { controlPressedOpacity, radius, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Icon, type IconName } from '@/components/Icon';
 import { focusRingStyle, useFocusRing } from '@/components/interaction';
+import { useAnnounce, useAnnounceChange } from '@/hooks/useAnnounce';
 import { type PopoverMargins, type PopoverRect, placePopover } from './popover';
 
 interface AnchoredPopoverProps {
@@ -18,20 +19,38 @@ interface AnchoredPopoverProps {
   children: React.ReactNode;
   nonModal?: boolean;
   testID?: string;
+  /** Nombre accesible del menú; se anuncia al abrir. */
+  accessibilityLabel?: string;
 }
 
 /** Menú flotante junto a un objeto del lienzo. Sin fondo oscuro ni hoja modal. */
-export function AnchoredPopover({ anchor, size, onClose, onRequestClose, children, nonModal = false, testID }: AnchoredPopoverProps) {
+export function AnchoredPopover({ anchor, size, onClose, onRequestClose, children, nonModal = false, testID, accessibilityLabel }: AnchoredPopoverProps) {
   const theme = useTheme();
   const c = theme.colors;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
+  const label = accessibilityLabel ?? 'Menú contextual';
+  const announce = useAnnounce();
+  const popoverRef = useRef<React.ComponentRef<typeof View>>(null);
   const maxHeight = Math.max(1, height - insets.top - insets.bottom - 24);
   const availableWidth = Math.max(1, width - insets.left - insets.right - 24);
   const popoverWidth = Math.min(size.w, availableWidth);
   const [measured, setMeasured] = useState(0);
   const requestCloseRef = useRef(onRequestClose ?? onClose);
   requestCloseRef.current = onRequestClose ?? onClose;
+  useEffect(() => {
+    // Atraer el foco accesible al menú al abrirse y anunciar su propósito
+    // (VoiceOver no respeta accessibilityLiveRegion).
+    announce(label);
+    const timer = setTimeout(() => {
+      const node = popoverRef.current;
+      if (!node) return;
+      const tag = findNodeHandle(node as unknown as React.Component);
+      if (tag == null) return;
+      try { AccessibilityInfo.setAccessibilityFocus(tag); } catch { /* noop */ }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [announce, label]);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -46,8 +65,10 @@ export function AnchoredPopover({ anchor, size, onClose, onRequestClose, childre
     <View style={styles.overlay} pointerEvents="box-none">
       {!nonModal ? <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Cerrar menú contextual" /> : null}
       <View
+        ref={popoverRef}
         testID={testID}
         accessibilityRole="menu"
+        accessibilityLabel={label}
         accessibilityViewIsModal
         onAccessibilityEscape={onClose}
         accessibilityActions={[{ name: 'dismiss', label: 'Cerrar menú' }]}
@@ -96,7 +117,7 @@ export function PopoverRow({ icon, label, onPress, danger, disabled, testID, tra
       android_ripple={disabled ? undefined : { color: c.subtle }}
       style={({ pressed }) => [
         styles.row,
-        { minHeight: rowMinHeight, backgroundColor: pressed && !disabled ? c.subtle : 'transparent' },
+        { minHeight: rowMinHeight, backgroundColor: disabled ? c.subtle : pressed ? c.subtle : 'transparent' },
         pressed && !disabled ? { opacity: controlPressedOpacity } : null,
         focusRingStyle(c.accent, focused, -2),
       ]}
@@ -274,6 +295,7 @@ export function HintChip({ label, actionLabel, onAction, bottomInset, leftInset 
   const theme = useTheme();
   const c = theme.colors;
   const { focused, onFocus, onBlur } = useFocusRing();
+  useAnnounceChange(label);
   return (
     <View
       pointerEvents="box-none"
@@ -295,6 +317,7 @@ export function HintChip({ label, actionLabel, onAction, bottomInset, leftInset 
           onFocus={onFocus}
           onBlur={onBlur}
           hitSlop={6}
+          android_ripple={{ color: c.subtle }}
           style={({ pressed }) => [
             styles.hintAction,
             { backgroundColor: pressed ? c.subtle : 'transparent' },
@@ -339,5 +362,5 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
     maxWidth: 520,
   },
-  hintAction: { minHeight: rowMinHeight, justifyContent: 'center', paddingHorizontal: 10, borderRadius: radius.full },
+  hintAction: { minHeight: rowMinHeight, justifyContent: 'center', paddingHorizontal: 10, borderRadius: radius.full, overflow: 'hidden' },
 });

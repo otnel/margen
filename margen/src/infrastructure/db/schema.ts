@@ -1,7 +1,11 @@
 import { noteLinks } from '../../domain/knowledge';
 import { normalizeText } from '../../domain/text';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+
+/** Versión de los datos derivados de FTS/etiquetas; cambiarla fuerza una reparación en segundo plano. */
+export const FTS_INDEX_VERSION = '4';
+export const NOTE_TAGS_INDEX_VERSION = '3';
 
 /** Pending = legacy/new file awaiting a token. Detached = retained for undo or explicit recovery. */
 export const SCHEMA_V2_SQL = `
@@ -20,6 +24,21 @@ CREATE TABLE IF NOT EXISTS note_tags (
 CREATE INDEX IF NOT EXISTS idx_note_tags_lookup ON note_tags(workspace_id, tag_key, note_id);
 CREATE INDEX IF NOT EXISTS idx_note_tags_note ON note_tags(note_id);
 CREATE INDEX IF NOT EXISTS idx_attachments_note_state_kind ON attachments(note_id, document_state, kind, created_at);
+`;
+
+/**
+ * Mapa `note_id -> rowid` de `notes_fts`. `note_id` es UNINDEXED dentro de FTS5, así que
+ * borrar por `note_id` obliga a recorrer toda la tabla; borrar por `rowid` es O(log n).
+ * La migración no rellena el mapa (la tabla FTS puede no existir todavía); `database.ts`
+ * lo adopta o reconstruye de forma incremental al arrancar.
+ */
+export const SCHEMA_V4_SQL = `
+CREATE TABLE IF NOT EXISTS notes_fts_map (
+  note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  fts_rowid INTEGER NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_notes_fts_map_workspace ON notes_fts_map(workspace_id);
 `;
 
 export const SCHEMA_V1_SQL = `
@@ -149,6 +168,26 @@ export function tagRowsForBody(body: string): { key: string; label: string }[] {
   return [...noteLinks(body).tags].map(([key, label]) => ({ key, label }));
 }
 
+/** Clave normalizada de una etiqueta: `#Árbol` → `#arbol`, igual que `note_tags.tag_key`. */
+export function normalizeTagKey(tag: string): string {
+  return normalizeText(tag.trim());
+}
+
+/** Prefijo normalizado para consultar etiquetas; siempre empieza por `#` (`''` → `'#'`). */
+export function normalizeTagPrefix(prefix: string): string {
+  return `#${normalizeTagKey(prefix).replace(/^#+/, '')}`;
+}
+
+/** Límite superior exclusivo para un rango de prefijo con intercalación binaria de SQLite. */
+export function tagPrefixUpperBound(normalizedPrefix: string): string {
+  return `${normalizedPrefix}\u{10FFFF}`;
+}
+
+/** Comprueba de forma barata que `notes`, `notes_fts` y su mapa tienen el mismo número de filas. */
+export function ftsIndexCountsMatch(notesCount: number, ftsCount: number, mapCount: number): boolean {
+  return notesCount === ftsCount && ftsCount === mapCount;
+}
+
 /** Consulta FTS5 segura: cada token se entrecomilla y solo se añade el prefijo fuera de comillas. */
 export function buildFtsMatchQuery(query: string): string | null {
   const tokens = normalizeText(query).match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -179,52 +218,48 @@ export function buildLikePattern(query: string): string {
   return `%${query.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
 }
 
-/** Tres parámetros `workspaceId` para los agregados de adjuntos (uno por subconsulta). */
-export function graphScopeParams(workspaceId: string): string[] {
-  return [workspaceId, workspaceId, workspaceId];
+/** La consulta del grafo ya no necesita parámetros propios; se conserva por compatibilidad. */
+export function graphScopeParams(_workspaceId: string): string[] {
+  return [];
 }
 
+/**
+ * Resumen de adjuntos por nota mediante subconsultas escalares que usan
+ * `idx_attachments_note_state_kind(note_id, document_state, kind, created_at)`.
+ * Evita escanear/grupar todos los adjuntos del espacio (y los `ROW_NUMBER()`) en cada consulta.
+ */
 export const GRAPH_NOTE_COLUMNS = `
   n.id, n.workspace_id, n.body_format, n.body, n.preview, n.revision, n.created_at, n.updated_at, n.deleted_at,
   p.x, p.y, p.width, p.height,
-  COALESCE(st.attachment_count, 0) AS attachment_count,
-  img.image_uri AS image_uri,
-  COALESCE(st.sketch_count, 0) AS sketch_count,
-  sk.sketch_attachment_id AS sketch_attachment_id,
-  sk.sketch_updated_at AS sketch_updated_at
+  COALESCE((
+    SELECT COUNT(*) FROM attachments a INDEXED BY idx_attachments_note_state_kind
+    WHERE a.note_id = n.id AND a.workspace_id = n.workspace_id AND a.document_state <> 'detached'
+  ), 0) AS attachment_count,
+  (
+    SELECT a.local_uri FROM attachments a INDEXED BY idx_attachments_note_state_kind
+    WHERE a.note_id = n.id AND a.workspace_id = n.workspace_id AND a.document_state <> 'detached' AND a.kind = 'image'
+    ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+  ) AS image_uri,
+  COALESCE((
+    SELECT COUNT(*) FROM attachments a INDEXED BY idx_attachments_note_state_kind
+    WHERE a.note_id = n.id AND a.workspace_id = n.workspace_id AND a.document_state <> 'detached' AND a.kind = 'sketch'
+  ), 0) AS sketch_count,
+  (
+    SELECT a.id FROM attachments a INDEXED BY idx_attachments_note_state_kind
+    JOIN sketches s ON s.attachment_id = a.id
+    WHERE a.note_id = n.id AND a.workspace_id = n.workspace_id AND a.document_state <> 'detached' AND a.kind = 'sketch'
+    ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+  ) AS sketch_attachment_id,
+  (
+    SELECT s.updated_at FROM attachments a INDEXED BY idx_attachments_note_state_kind
+    JOIN sketches s ON s.attachment_id = a.id
+    WHERE a.note_id = n.id AND a.workspace_id = n.workspace_id AND a.document_state <> 'detached' AND a.kind = 'sketch'
+    ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+  ) AS sketch_updated_at
 `;
 
-export const GRAPH_NOTE_JOINS = `
-  LEFT JOIN (
-    SELECT workspace_id, note_id,
-           COUNT(*) AS attachment_count,
-           SUM(CASE WHEN kind = 'sketch' THEN 1 ELSE 0 END) AS sketch_count
-    FROM attachments
-    WHERE document_state <> 'detached' AND workspace_id = ?
-    GROUP BY workspace_id, note_id
-  ) st ON st.workspace_id = n.workspace_id AND st.note_id = n.id
-  LEFT JOIN (
-    SELECT workspace_id, note_id, local_uri AS image_uri
-    FROM (
-      SELECT workspace_id, note_id, local_uri,
-             ROW_NUMBER() OVER (PARTITION BY workspace_id, note_id ORDER BY created_at ASC, id ASC) AS rn
-      FROM attachments
-      WHERE document_state <> 'detached' AND kind = 'image' AND workspace_id = ?
-    ) AS ranked_image
-    WHERE rn = 1
-  ) img ON img.workspace_id = n.workspace_id AND img.note_id = n.id
-  LEFT JOIN (
-    SELECT workspace_id, note_id, attachment_id AS sketch_attachment_id, sketch_updated_at
-    FROM (
-      SELECT a.workspace_id, a.note_id, a.id AS attachment_id, s.updated_at AS sketch_updated_at,
-             ROW_NUMBER() OVER (PARTITION BY a.workspace_id, a.note_id ORDER BY a.created_at ASC, a.id ASC) AS rn
-      FROM attachments a
-      JOIN sketches s ON s.attachment_id = a.id
-      WHERE a.document_state <> 'detached' AND a.kind = 'sketch' AND a.workspace_id = ?
-    ) AS ranked_sketch
-    WHERE rn = 1
-  ) sk ON sk.workspace_id = n.workspace_id AND sk.note_id = n.id
-`;
+/** Se conserva vacío por compatibilidad: los adjuntos se resuelven por nota en `GRAPH_NOTE_COLUMNS`. */
+export const GRAPH_NOTE_JOINS = '';
 
 export const GRAPH_NOTE_SELECT = `
   SELECT ${GRAPH_NOTE_COLUMNS}
@@ -236,10 +271,9 @@ export const GRAPH_NOTE_SELECT = `
 export function tagGraphSearchQuery(): string {
   return `
     SELECT ${GRAPH_NOTE_COLUMNS}
-    FROM notes n
-    JOIN note_tags t ON t.workspace_id = n.workspace_id AND t.note_id = n.id
+    FROM note_tags t INDEXED BY idx_note_tags_lookup
+    JOIN notes n ON n.id = t.note_id AND n.workspace_id = t.workspace_id
     JOIN placements p ON p.note_id = n.id
-    ${GRAPH_NOTE_JOINS}
     WHERE t.workspace_id = ? AND t.tag_key = ? AND n.workspace_id = ? AND n.deleted_at IS NULL
     ORDER BY n.updated_at DESC, n.id
     LIMIT ? OFFSET ?
@@ -252,7 +286,6 @@ export function ftsGraphSearchQuery(): string {
     FROM notes_fts
     JOIN notes n ON n.id = notes_fts.note_id AND n.workspace_id = notes_fts.workspace_id
     JOIN placements p ON p.note_id = n.id
-    ${GRAPH_NOTE_JOINS}
     WHERE notes_fts MATCH ? AND notes_fts.workspace_id = ? AND n.workspace_id = ? AND n.deleted_at IS NULL
     ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
     LIMIT ? OFFSET ?
@@ -265,5 +298,18 @@ export function likeGraphSearchQuery(): string {
     WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND lower(n.body) LIKE ? ESCAPE '!'
     ORDER BY n.updated_at DESC, n.id
     LIMIT ? OFFSET ?
+  `;
+}
+
+/** Candidatas de etiqueta por prefijo normalizado; `count` = notas activas con esa etiqueta. */
+export function tagCandidatesQuery(): string {
+  return `
+    SELECT MAX(t.tag_label) AS tag, COUNT(*) AS count
+    FROM note_tags t INDEXED BY idx_note_tags_lookup
+    JOIN notes n ON n.id = t.note_id AND n.workspace_id = t.workspace_id
+    WHERE t.workspace_id = ? AND t.tag_key >= ? AND t.tag_key < ? AND n.deleted_at IS NULL
+    GROUP BY t.tag_key
+    ORDER BY count DESC, t.tag_key ASC
+    LIMIT ?
   `;
 }

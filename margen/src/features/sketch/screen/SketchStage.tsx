@@ -5,6 +5,7 @@ import { useTheme } from '@/design/theme';
 import {
   compassHandles,
   DEG_TO_RAD,
+  elementLabel,
   elementPath,
   type CompassGuide,
   type Point,
@@ -16,7 +17,7 @@ import {
   strokeRenderWidth,
 } from '@/domain/sketch';
 import type { GeometryElement, SketchDocument } from '@/domain/types';
-import type { SketchViewState } from '../sketchPresentation';
+import { sketchElementName, type SketchViewState } from '../sketchPresentation';
 import { gridLines, type Measurement } from '../sketchTools';
 import type { LiveInkSnapshot, LiveInkStore } from './liveInk';
 import type { ProtractorState, RulerPreview, SketchEditorTool } from './sketchScreenTypes';
@@ -74,6 +75,8 @@ interface SketchStageProps {
   measurePreview: RulerPreview | null;
   protractor: ProtractorState;
   onLayout: (e: LayoutChangeEvent) => void;
+  /** Quita la selección actual desde una acción accesible del lienzo. */
+  onClearSelection?: () => void;
   respondents: Pick<
     SketchGesturesApi,
     'handleResponderGrant' | 'handleResponderStart' | 'handleResponderMove' | 'handleResponderRelease' | 'handleResponderTerminate'
@@ -97,10 +100,25 @@ export const SketchStage = memo(function SketchStage({
   measurePreview,
   protractor,
   onLayout,
+  onClearSelection,
   respondents,
 }: SketchStageProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const selectedIndex = selectedElementId
+    ? doc.elements.findIndex((element) => element.id === selectedElementId)
+    : -1;
+  const selectedElement = selectedIndex >= 0 ? doc.elements[selectedIndex] : null;
+  const strokesLabel = `${doc.strokes.length} ${doc.strokes.length === 1 ? 'trazo' : 'trazos'}`;
+  const elementsLabel = `${doc.elements.length} ${doc.elements.length === 1 ? 'elemento' : 'elementos'}`;
+  const canvasLabel = `Lienzo del boceto, ${strokesLabel}, ${elementsLabel}${
+    selectedElement
+      ? `. Seleccionado: ${sketchElementName(selectedElement, selectedIndex)}, ${elementLabel(selectedElement)}`
+      : ''
+  }`;
+  const accessibilityActions = onClearSelection && selectedElement
+    ? [{ name: 'clearSelection', label: 'Quitar selección' }]
+    : undefined;
 
   const committedInk = useMemo(
     () => doc.strokes.map((stroke) => ({
@@ -231,6 +249,14 @@ export const SketchStage = memo(function SketchStage({
   return (
     <View
       ref={canvasRef}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={canvasLabel}
+      accessibilityHint="Toca o arrastra para dibujar. En la herramienta Seleccionar, elige objetos en la lista Elementos."
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === 'clearSelection') onClearSelection?.();
+      }}
       style={[styles.canvasArea, { backgroundColor: c.canvas }]}
       onLayout={onLayout}
       onStartShouldSetResponder={() => true}

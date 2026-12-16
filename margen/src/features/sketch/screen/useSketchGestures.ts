@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 import {
   addElement,
@@ -155,6 +155,17 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
   const twoFingerRef = useRef<{ dist: number; mid: Point; view: SketchViewState } | null>(null);
   const ignoreTouchesRef = useRef(false);
   const snapCacheRef = useRef<{ doc: SketchDocument | null; targets: Point[] }>({ doc: null, targets: [] });
+  /** Cola del borrador: agrupa varios movimientos por frame en un solo cambio de documento. */
+  const eraserQueueRef = useRef<Point[]>([]);
+  const eraserRafRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (eraserRafRef.current !== null) {
+      cancelAnimationFrame(eraserRafRef.current);
+      eraserRafRef.current = null;
+    }
+    eraserQueueRef.current = [];
+  }, []);
 
   const setMeasurement = useCallback((next: Measurement | null) => {
     measurementRef.current = next;
@@ -193,19 +204,62 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     return distance(snapped, projectOnRuler(snapped, guide)) <= 0.01 ? snapped : point;
   }, [snapPoint]);
 
-  const eraseAtPoint = useCallback((docPoint: Point, scale: number) => {
+  const clearEraserQueue = useCallback(() => {
+    if (eraserRafRef.current !== null) {
+      cancelAnimationFrame(eraserRafRef.current);
+      eraserRafRef.current = null;
+    }
+    eraserQueueRef.current = [];
+  }, []);
+
+  /** Procesa en una sola pasada todos los puntos de borrado acumulados. */
+  const flushEraserQueue = useCallback((): boolean => {
+    if (eraserRafRef.current !== null) {
+      cancelAnimationFrame(eraserRafRef.current);
+      eraserRafRef.current = null;
+    }
+    const points = eraserQueueRef.current;
+    if (!points.length) return false;
+    eraserQueueRef.current = [];
     const opts = optionsRef.current;
-    const next = eraseAt(opts.docRef.current, docPoint, 12 / scale + 3);
-    if (next) {
-      opts.applyLiveDoc(next);
+    const scale = Math.max(opts.viewRef.current.scale, 0.001);
+    const tolerance = 12 / scale + 3;
+    let doc = opts.docRef.current;
+    let changed = false;
+    for (const pt of points) {
+      const next = eraseAt(doc, pt, tolerance);
+      if (next) {
+        doc = next;
+        changed = true;
+      }
+    }
+    if (changed) {
+      opts.applyLiveDoc(doc);
       const g = gestureRef.current;
       if (g && g.kind === 'eraser') g.changed = true;
     }
+    return changed;
   }, []);
+
+  const queueErase = useCallback((docPoint: Point) => {
+    const g = gestureRef.current;
+    if (!g || g.kind !== 'eraser') return;
+    eraserQueueRef.current.push({ x: docPoint.x, y: docPoint.y });
+    if (eraserRafRef.current !== null) return;
+    eraserRafRef.current = requestAnimationFrame(() => {
+      eraserRafRef.current = null;
+      if (gestureRef.current?.kind !== 'eraser') {
+        eraserQueueRef.current = [];
+        return;
+      }
+      flushEraserQueue();
+    });
+  }, [flushEraserQueue]);
 
   const cancelGesture = useCallback(() => {
     const g = gestureRef.current;
     gestureRef.current = null;
+    clearEraserQueue();
     const opts = optionsRef.current;
     liveInkStore.reset();
     setRulerPreview(null);
@@ -227,7 +281,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     } else if (g.kind === 'protractor') {
       setProtractor(g.before);
     }
-  }, [liveInkStore, setMeasurement, setProtractor]);
+  }, [clearEraserQueue, liveInkStore, setMeasurement, setProtractor]);
 
   const beginTwoFinger = useCallback((touches: TouchInfo[]) => {
     cancelGesture();
@@ -272,7 +326,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       gestureRef.current = { kind: 'pen', strokeId };
     } else if (currentTool === 'eraser') {
       gestureRef.current = { kind: 'eraser', before: doc, changed: false };
-      eraseAtPoint(docPoint, v.scale);
+      queueErase(docPoint);
     } else if (currentTool === 'ruler') {
       const guide = opts.rulerRef.current;
       if (!guide) return;
@@ -361,7 +415,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       gestureRef.current = { kind: 'protractor', start: snapped, end: snapped, before: current, baseCount };
       setProtractor({ points: [...base, snapped], measurement: null });
     }
-  }, [eraseAtPoint, liveInkStore, setMeasurement, setProtractor, snapAlongGuide, snapPoint]);
+  }, [liveInkStore, queueErase, setMeasurement, setProtractor, snapAlongGuide, snapPoint]);
 
   const handleResponderGrant = useCallback((e: GestureResponderEvent) => {
     const opts = optionsRef.current;
@@ -372,9 +426,10 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     }
     ignoreTouchesRef.current = false;
     twoFingerRef.current = null;
+    clearEraserQueue();
     gestureRef.current = null;
     if (touches[0]) beginSingleTouch(touches[0]);
-  }, [beginSingleTouch, beginTwoFinger]);
+  }, [beginSingleTouch, beginTwoFinger, clearEraserQueue]);
 
   const handleResponderStart = useCallback((e: GestureResponderEvent) => {
     const opts = optionsRef.current;
@@ -405,7 +460,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       if (last && Math.hypot(target.x - last.x, target.y - last.y) < 0.8) return;
       liveInkStore.append({ x: target.x, y: target.y, p: touch.p });
     } else if (g.kind === 'eraser') {
-      eraseAtPoint(docPoint, v.scale);
+      queueErase(docPoint);
     } else if (g.kind === 'ruler-move') {
       opts.updateRulerGuide(translateRuler(g.before, docPoint.x - g.start.x, docPoint.y - g.start.y));
     } else if (g.kind === 'ruler-handle') {
@@ -483,7 +538,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         setProtractor({ points: [...base, end], measurement: null });
       }
     }
-  }, [beginTwoFinger, eraseAtPoint, liveInkStore, setProtractor, snapAlongGuide, snapPoint, updateTwoFinger]);
+  }, [beginTwoFinger, liveInkStore, queueErase, setProtractor, snapAlongGuide, snapPoint, updateTwoFinger]);
 
   const finishGesture = useCallback(() => {
     const g = gestureRef.current;
@@ -509,7 +564,8 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         }
       }
     } else if (g.kind === 'eraser') {
-      if (g.changed) {
+      const flushed = flushEraserQueue();
+      if (g.changed || flushed) {
         opts.commitLiveEdit(g.before);
         haptics.impactLight();
       }
@@ -565,7 +621,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         haptics.selection();
       }
     }
-  }, [liveInkStore, setMeasurement, setProtractor]);
+  }, [flushEraserQueue, liveInkStore, setMeasurement, setProtractor]);
 
   const cancelActiveGesture = useCallback(() => {
     cancelGesture();
@@ -596,12 +652,13 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     twoFingerRef.current = null;
     ignoreTouchesRef.current = false;
     measureAnchorRef.current = null;
+    clearEraserQueue();
     liveInkStore.reset();
     setRulerPreview(null);
     setMeasurePreview(null);
     setMeasurement(null);
     setProtractor(EMPTY_PROTRACTOR);
-  }, [liveInkStore, setMeasurement, setProtractor]);
+  }, [clearEraserQueue, liveInkStore, setMeasurement, setProtractor]);
 
   const isGestureActive = useCallback(() => gestureRef.current !== null || twoFingerRef.current !== null, []);
 

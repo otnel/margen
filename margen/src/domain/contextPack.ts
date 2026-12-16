@@ -3,8 +3,8 @@ import type { Attachment, Edge, EdgeType, Note, Placement, SketchDocument, Works
 import { sha256Hex } from './sha256';
 import { createEmptySketch, sketchToSvg, validateSketchDocument, SKETCH_FORMAT_VERSION } from './sketch';
 import { canonicalEdgeEndpoints, edgeDedupKey, isEdgeType, EDGE_TYPE_INFO } from './graph';
-import { deriveSummary, estimateTokens } from './text';
-import { findMediaRanges } from './mediaTokens';
+import { deriveSummary } from './text';
+import { findMediaRanges, type DocumentMediaRange } from './mediaTokens';
 
 export const CONTEXT_PACK_SCHEMA = 'margen.context-pack/1';
 export const CONTEXT_PACK_VERSION = 1;
@@ -15,6 +15,17 @@ export const PACK_LIMIT_MESSAGES = {
   tooManyFiles: `El paquete contiene demasiados archivos (máximo ${MAX_PACK_FILES}).`,
   tooLarge: `El paquete excede el tamaño máximo permitido (${Math.max(1, Math.round(MAX_PACK_TOTAL_BYTES / (1024 * 1024)))} MB).`,
 } as const;
+
+/** UTIs reales para compartir en iOS; `undefined` deja que expo-sharing resuelva desde el MIME. */
+const SHARE_UTI_BY_MIME: Record<string, string> = {
+  'application/zip': 'public.zip-archive',
+  'text/markdown': 'net.daringfireball.markdown',
+};
+
+export function shareUtiForMimeType(mimeType: string): string | undefined {
+  const base = mimeType.split(';', 1)[0].trim().toLowerCase();
+  return SHARE_UTI_BY_MIME[base];
+}
 
 export type ContextPackBuildErrorCode = 'too_many_files' | 'too_large' | 'unsafe_path' | 'duplicate_path' | 'invalid_input';
 
@@ -314,21 +325,22 @@ export function preflightContextPack(input: BuildContextPackInput): PackPrefligh
   return preflightPackSize({ notes, binaryAttachments, sketches, sourceBodies, knownBytes, sourceBytes });
 }
 
+const MIME_EXTENSION: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/heic': 'heic',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'application/json': 'json',
+};
+
 export function safeExtension(name: string, mime: string): string {
   const fromName = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
   if (SAFE_EXT_RE.test(fromName)) return fromName;
-  const map: Record<string, string> = {
-    'image/png': 'png',
-    'image/jpeg': 'jpg',
-    'image/webp': 'webp',
-    'image/gif': 'gif',
-    'image/heic': 'heic',
-    'application/pdf': 'pdf',
-    'text/plain': 'txt',
-    'text/markdown': 'md',
-    'application/json': 'json',
-  };
-  return map[mime.toLowerCase()] ?? 'bin';
+  return MIME_EXTENSION[mime.toLowerCase()] ?? 'bin';
 }
 
 function displayTitle(note: Note): string {
@@ -343,9 +355,10 @@ function escapeMarkdownLabel(label: string): string {
 export function humanizeMediaTokens(
   body: string,
   refs: Map<string, { kind: 'image' | 'file' | 'sketch'; name: string; path: string; svgPath?: string }>,
+  ranges?: readonly DocumentMediaRange[],
 ): string {
   let result = '', cursor = 0;
-  for (const token of findMediaRanges(body)) {
+  for (const token of ranges ?? findMediaRanges(body)) {
     const ref = refs.get(token.attachmentId);
     const original = body.slice(token.start, token.end);
     const newline = /(?:\r\n|\n|\r)$/.exec(original)?.[0] ?? '';
@@ -448,6 +461,8 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
   const graphNodes: GraphFileNode[] = [];
   const relations: ManifestRelationEntry[] = [];
   const bodyById = new Map<string, string>();
+  let totalChars = 0;
+  let sketchCount = 0;
 
   for (const item of input.notes) {
     throwIfPackAborted(signal);
@@ -469,6 +484,7 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
         const svgPath = `sketches/${a.id}.svg`;
         collector.add(jsonPath, jsonBytes);
         collector.add(svgPath, svgBytes);
+        sketchCount += 1;
         refs.set(a.id, { kind: 'sketch', name: a.name, path: jsonPath, svgPath });
         manifestAttachments.push({
           id: a.id,
@@ -501,10 +517,12 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
         });
       }
     }
-    for (const token of findMediaRanges(note.body)) {
+    const ranges = findMediaRanges(note.body);
+    for (const token of ranges) {
       if (!refs.has(token.attachmentId)) throw new Error('La nota contiene un medio no disponible; corrige la referencia antes de exportar.');
     }
-    const exportedBody = humanizeMediaTokens(note.body, refs);
+    const exportedBody = ranges.length ? humanizeMediaTokens(note.body, refs, ranges) : note.body;
+    totalChars += exportedBody.length;
     bodyById.set(note.id, exportedBody);
     const bytes = strToU8(exportedBody);
     collector.add(path, bytes);
@@ -548,9 +566,8 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     notes: manifestNotes.length,
     relations: relations.length,
     attachments: manifestAttachments.length,
-    sketches: manifestAttachments.filter((a) => a.kind === 'sketch').length,
+    sketches: sketchCount,
   };
-  const totalChars = input.notes.reduce((sum, item) => sum + (bodyById.get(item.note.id) ?? item.note.body).length, 0);
   const manifest: PackManifest = {
     schema: CONTEXT_PACK_SCHEMA,
     formatVersion: CONTEXT_PACK_VERSION,
@@ -563,7 +580,8 @@ export function buildContextPack(input: BuildContextPackInput): BuiltContextPack
     relations,
     excluded: input.excluded ?? [],
     counts,
-    estimatedTokens: estimateTokens('x'.repeat(totalChars)),
+    // Equivale a estimateTokens(contenido concatenado) sin asignar una cadena del tamaño total.
+    estimatedTokens: Math.ceil(totalChars / 4),
   };
 
   const graph: GraphFile = {

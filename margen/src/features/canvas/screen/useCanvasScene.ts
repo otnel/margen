@@ -121,6 +121,8 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
 
   const routeCache = useMemo(() => new RouteCache(2048), []);
   const routeRevision = useMemo(() => {
+    // Overview routes use their own marker-level cache; skip hashing every rect.
+    if (detail === 'overview') return `${spatialIndex.rects.size}:${edges.length}:overview`;
     // Hash the indexed rectangles (x, y, measured width/height) instead of only
     // placement: note moves, height measurements and composition width changes
     // all invalidate cached routes, while pan/zoom reuse the same revision.
@@ -132,7 +134,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
       hash = (hash * 31 + Math.round(r.h * 10)) | 0;
     }
     return `${spatialIndex.rects.size}:${edges.length}:${hash}`;
-  }, [spatialIndex, edges.length]);
+  }, [spatialIndex, edges.length, detail]);
 
   const routes = useMemo(
     () => detail === 'overview' ? [] : buildCanvasRoutes(
@@ -195,14 +197,18 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     const w = 96 / z;
     const h = 56 / z;
     const markers = new Map<string, Rect>();
-    for (const g of visibleGroups) markers.set(g.id, { x: g.x - w / 2, y: g.y - h / 2, w, h });
+    // Build the obstacle set once; routeEdge skips the two endpoint rects by identity.
+    const obstacles: Rect[] = [];
+    for (const g of visibleGroups) {
+      const rect = { x: g.x - w / 2, y: g.y - h / 2, w, h };
+      markers.set(g.id, rect);
+      obstacles.push(rect);
+    }
     const out: { key: string; d: string; width: number }[] = [];
     for (const edge of overviewEdges) {
       const a = markers.get(edge.source);
       const b = markers.get(edge.target);
       if (!a || !b) continue;
-      const obstacles: Rect[] = [];
-      for (const [id, r] of markers) if (id !== edge.source && id !== edge.target) obstacles.push(r);
       const route = routeEdge(a, b, obstacles, { clearance: 8 / z, cornerRadius: 8 / z });
       const weight = Math.min(0.55, Math.log2(edge.count) * 0.14);
       out.push({ key: edge.source + '|' + edge.target, d: route.d, width: 1.05 + weight });

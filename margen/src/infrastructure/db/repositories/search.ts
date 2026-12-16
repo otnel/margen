@@ -6,10 +6,13 @@ import {
   ftsGraphSearchQuery,
   graphScopeParams,
   likeGraphSearchQuery,
+  normalizeTagKey,
+  normalizeTagPrefix,
+  tagCandidatesQuery,
   tagGraphSearchQuery,
+  tagPrefixUpperBound,
 } from '../schema';
 import { noteLinks } from '@/domain/knowledge';
-import { normalizeText } from '@/domain/text';
 import type { Note, NoteWithPlacement } from '@/domain/types';
 import { mapGraphNote, type GraphNoteRow } from './internal';
 
@@ -18,14 +21,44 @@ export interface SearchPage {
   hasMore: boolean;
 }
 
-export function listWritingCandidates(workspaceId: string, excludeId: string): AsyncIterable<Pick<Note, 'id' | 'body'>> {
+export interface TagCandidate {
+  /** Etiqueta visible (incluye `#` y conserva mayúsculas/acentos del texto original). */
+  tag: string;
+  /** Número de notas activas del espacio que usan la etiqueta. */
+  count: number;
+}
+
+/**
+ * Candidatas de etiqueta ya indexadas en `note_tags`, ordenadas por frecuencia.
+ * El prefijo se compara normalizado (sin mayúsculas ni diacríticos) y acepta con o sin `#`.
+ */
+export async function listTagCandidates(workspaceId: string, prefix: string, limit = 10): Promise<TagCandidate[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.min(50, Math.max(0, Math.floor(limit))) : 10;
+  if (safeLimit === 0) return [];
+  const normalizedPrefix = normalizeTagPrefix(prefix);
+  const rows = await getDb().getAllAsync<TagCandidate>(
+    tagCandidatesQuery(),
+    [workspaceId, normalizedPrefix, tagPrefixUpperBound(normalizedPrefix), safeLimit],
+  );
+  return rows.map((row) => ({ tag: row.tag, count: row.count }));
+}
+
+export function listWritingCandidates(
+  workspaceId: string,
+  excludeId: string,
+  limit?: number,
+): AsyncIterable<Pick<Note, 'id' | 'body'>> {
   return (async function* () {
+    const safeLimit = typeof limit === 'number' && Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : null;
+    if (safeLimit === 0) return;
     const db = getDb();
-    const statement = await db.prepareAsync(
-      'SELECT id, body FROM notes WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY updated_at DESC, id',
-    );
+    const sql = safeLimit === null
+      ? 'SELECT id, body FROM notes WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY updated_at DESC, id'
+      : 'SELECT id, body FROM notes WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY updated_at DESC, id LIMIT ?';
+    const params = safeLimit === null ? [workspaceId, excludeId] : [workspaceId, excludeId, safeLimit];
+    const statement = await db.prepareAsync(sql);
     try {
-      const result = await statement.executeAsync<Pick<Note, 'id' | 'body'>>([workspaceId, excludeId]);
+      const result = await statement.executeAsync<Pick<Note, 'id' | 'body'>>(params);
       for await (const row of result) yield { id: row.id, body: row.body };
     } finally {
       await statement.finalizeAsync();
@@ -61,7 +94,7 @@ export async function searchNotes(workspaceId: string, query: string, limit = 20
   const safeOffset = Math.max(0, offset);
   // Las etiquetas se buscan en note_tags (código y URLs ya quedaron fuera al indexar).
   if (/^#[\p{L}\p{N}_][\p{L}\p{M}\p{N}_-]*$/u.test(trimmed)) {
-    const key = normalizeText(trimmed);
+    const key = normalizeTagKey(trimmed);
     if (!isNoteTagsReady()) return legacyTagSearch(db, workspaceId, key, safeLimit, safeOffset);
     const rows = await db.getAllAsync<GraphNoteRow>(
       tagGraphSearchQuery(),

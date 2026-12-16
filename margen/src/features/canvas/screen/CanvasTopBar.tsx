@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { Theme } from '@/design/theme';
 import { radius } from '@/design/tokens';
@@ -32,6 +32,9 @@ export function CanvasTopBar({
 }: CanvasTopBarProps) {
   const c = theme.colors;
   const { focused, onFocus, onBlur } = useFocusRing();
+  const { width: windowWidth } = useWindowDimensions();
+  // Reserve room for the two icon actions and safe areas; grow with large text.
+  const workspaceMaxWidth = Math.max(96, Math.min(240, windowWidth - insets.left - insets.right - 112));
   return (
     <View style={[styles.topBar, { paddingTop: insets.top + 4, left: insets.left, right: insets.right }]} pointerEvents="box-none">
       {workspaces.length > 1 ? (
@@ -43,13 +46,14 @@ export function CanvasTopBar({
           onBlur={onBlur}
           disabled={loading}
           accessibilityState={{ disabled: loading }}
+          android_ripple={loading ? undefined : { color: c.subtle }}
           style={({ pressed }) => [
             styles.workspaceButton,
-            { backgroundColor: pressed ? c.subtle : c.canvas },
+            { maxWidth: workspaceMaxWidth, backgroundColor: pressed && !loading ? c.subtle : c.canvas },
             focusRingStyle(c.accent, focused, -2),
           ]}
         >
-          <Text style={[theme.typography.label, { color: loading ? c.disabledText : c.text, fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>
+          <Text style={[theme.typography.label, { color: loading ? c.disabledText : c.text, fontWeight: '600', flexShrink: 1 }]} numberOfLines={2}>
             {workspace?.name ?? ''}
           </Text>
           <Icon name="chevron-down" size={16} color={loading ? c.disabledIcon : c.muted} />
@@ -69,7 +73,6 @@ export function CanvasTopBar({
         label="Acciones del lienzo"
         variant="canvas"
         onPress={onOpenMenu}
-        color={c.text}
         disabled={loading || hasError}
         testID="open-canvas-menu"
       />
@@ -83,6 +86,6 @@ const styles = StyleSheet.create({
     paddingLeft: 12, paddingRight: 8, gap: 2,
   },
   workspaceButton: {
-    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: radius.control, flexShrink: 1, maxWidth: 240,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: radius.control, flexShrink: 1, maxWidth: 240, overflow: 'hidden',
   },
 });

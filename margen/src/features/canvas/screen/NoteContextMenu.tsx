@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import type { NoteWithPlacement } from '@/domain/types';
 import { AnchoredPopover, PopoverRow } from '@/features/canvas/CanvasOverlays';
 
@@ -28,7 +29,10 @@ export function NoteContextMenu({
   onConnectSearch, onConnections, onMove, onExport, onSuggest, onDelete,
   onCopyReference, onCreateLinked, onShowStats,
 }: NoteContextMenuProps) {
-  const size = mode === 'main' ? { w: 204, h: 156 } : { w: 264, h: 500 };
+  const rowHeight = Platform.OS === 'android' ? 48 : 44;
+  const size = mode === 'main'
+    ? { w: 204, h: rowHeight * 3 + 12 }
+    : { w: 264, h: rowHeight * 10 + 12 };
   return (
     <AnchoredPopover
       anchor={anchor}

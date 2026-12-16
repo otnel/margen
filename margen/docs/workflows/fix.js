@@ -141,7 +141,7 @@ Deliver:
    - onLocateNote(id): close Sheet, center camera on note (like locateFromOutline/locateSearchResult), set located highlight + toast with "Volver" undo if simple (reuse existing locate camera logic).
 2. Replace showNoteStats dialog paragraph with a clean Sheet (in CanvasSheets or new file under canvas/screen/NoteStatsSheet.tsx — allowed new file) showing noteStats metrics as labeled rows/tiles (palabras, caracteres, lectura, tokens, conexiones, etiquetas) + title, accessible, tokens; opened via state (statsNoteId) instead of dialog.
 3. CanvasMenuSheet cleanup: reduce duplicate zoom descriptions (show zoom % once), keep rows calm; ensure "Herramientas" near top after Buscar; keep existing testIDs.
-4. Ensure CanvasSheets renders all sheets without nested Modal conflict: DialogProvider now fixes confirm-inside-modal; sheet switching uses single `sheet` state as before (only one sheet visible at a time).
+4. Ensure CanvasSheets renders all sheets without nested Modal conflict: DialogProvider now fixes confirm-inside-modal; sheet switching uses single sheet state as before (only one sheet visible at a time).
 5. Remove any remaining haptic warning on destructive confirms in owned files (audit #9) — use haptics only on non-destructive/selection/impact feedback.
 6. Fix NoteContextMenu sizes for new More items (height fit; popover measures content already but keep reasonable).
 7. Typecheck + tests. Report new props/state/sheet names.`,

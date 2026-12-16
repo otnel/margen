@@ -3,15 +3,36 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { IconButton } from '@/components/buttons';
 import { useTheme, type Theme } from '@/design/theme';
 import { layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { normalizeText } from '@/domain/text';
 import type { FormatResult } from '@/domain/markdown';
 import { listWritingCandidates } from '@/infrastructure/db/repository';
 import { commands, filterChoices, replaceTrigger, runCommand, writingChoices, type Choice, type Command, type Trigger } from './commands';
 
 const emojis = ['💡', '✅', '📌', '📝', '✨', '🎯', '❤️', '😊', '🔥', '🌱', '🚀', '⭐', '🔍', '👀', '🧠', '📚'] as const;
+const emojiNames: Record<string, string> = {
+  '💡': 'Bombilla',
+  '✅': 'Marca de verificación',
+  '📌': 'Pin',
+  '📝': 'Nota',
+  '✨': 'Destellos',
+  '🎯': 'Diana',
+  '❤️': 'Corazón',
+  '😊': 'Sonrisa',
+  '🔥': 'Fuego',
+  '🌱': 'Brote',
+  '🚀': 'Cohete',
+  '⭐': 'Estrella',
+  '🔍': 'Lupa',
+  '👀': 'Ojos',
+  '🧠': 'Cerebro',
+  '📚': 'Libros',
+};
 const ios = Platform.OS === 'ios';
 const target = ios ? touchTarget : touchTargetAndroid;
 const notesError = 'No se pudieron leer las notas. Vuelve a intentarlo.';
+/** Espera antes de escanear las candidatas del espacio para no hacerlo por cada letra. */
+const SCAN_DEBOUNCE_MS = 180;
 
 interface Props {
   body: string;
@@ -32,36 +53,47 @@ interface OptionRowProps {
   hint?: string;
   emojiMode: boolean;
   theme: Theme;
+  /** Nombre legible para lector de pantalla cuando la etiqueta visible es un símbolo. */
+  spokenLabel?: string;
   onPick: (kind: PickKind, value: string) => void;
 }
 
-const OptionRow = React.memo(function OptionRow({ label, value, kind, hint, emojiMode, theme, onPick }: OptionRowProps) {
+const OptionRow = React.memo(function OptionRow({ label, value, kind, hint, emojiMode, theme, spokenLabel, onPick }: OptionRowProps) {
   const c = theme.colors;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={hint ? label + ', coincide en ' + hint : label}
+      accessibilityLabel={hint ? label + ', coincide en ' + hint : spokenLabel ?? label}
       onPress={() => onPick(kind, value)}
       android_ripple={{ color: c.accentSoft }}
       style={({ pressed }) => [styles.option, { backgroundColor: ios && pressed ? c.accentSoft : 'transparent' }]}
     >
-      <Text numberOfLines={1} style={[theme.typography.label, { color: c.text, fontSize: emojiMode ? 23 : 16 }]}>{label}</Text>
-      {hint ? <Text numberOfLines={1} style={[theme.typography.caption, { color: c.muted }]}>{hint}</Text> : null}
+      <Text numberOfLines={2} style={[theme.typography.label, { color: c.text, fontSize: emojiMode ? 23 : 16 }]}>{label}</Text>
+      {hint ? <Text numberOfLines={2} style={[theme.typography.caption, { color: c.muted }]}>{hint}</Text> : null}
     </Pressable>
   );
 });
+
+function resultSummary(count: number): string {
+  if (count === 0) return 'Sin coincidencias';
+  return count === 1 ? '1 sugerencia' : `${count} sugerencias`;
+}
 
 export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, onApply, onDismiss }: Props) {
   const theme = useTheme(), c = theme.colors;
   const [submenu, setSubmenu] = useState<'Emoji' | 'Sugerir' | null>(null);
   const [message, setMessage] = useState('');
-  const [candidates, setCandidates] = useState<Choice[] | null>(null);
+  const [scan, setScan] = useState<{ key: string; choices: Choice[] } | null>(null);
+  const requestRef = useRef(0);
   const suggest = submenu === 'Sugerir';
   const triggerKind = trigger.kind;
   const triggerQuery = trigger.query;
   const triggerStart = trigger.start;
   const triggerEnd = trigger.end;
   const needsNotes = suggest || triggerKind !== '/';
+  const scanKey = `${workspaceId}|${noteId}|${triggerKind}|${triggerStart}`;
+  // Un disparador nuevo no reutiliza las candidatas del anterior.
+  const candidates = scan && scan.key === scanKey ? scan.choices : null;
   const context = useMemo(
     () => needsNotes ? body.slice(0, triggerStart) + body.slice(triggerEnd) : '',
     [needsNotes, body, triggerStart, triggerEnd],
@@ -69,16 +101,22 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
   useEffect(() => {
     if (!needsNotes) return;
     let active = true;
-    writingChoices(triggerKind, context, listWritingCandidates(workspaceId, noteId), () => active).then(
-      notes => {
-        if (!active) return;
-        setCandidates(notes);
-        setMessage(current => current === notesError ? '' : current);
-      },
-      () => { if (active) setMessage(notesError); },
-    );
-    return () => { active = false; };
-  }, [needsNotes, noteId, workspaceId, context, triggerKind]);
+    const request = ++requestRef.current;
+    const timer = setTimeout(() => {
+      writingChoices(triggerKind, context, listWritingCandidates(workspaceId, noteId), () => active).then(
+        notes => {
+          if (!active || request !== requestRef.current) return;
+          setScan({ key: scanKey, choices: notes });
+          setMessage(current => current === notesError ? '' : current);
+        },
+        () => { if (active && request === requestRef.current) setMessage(notesError); },
+      );
+    }, SCAN_DEBOUNCE_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [needsNotes, noteId, workspaceId, context, triggerKind, triggerStart, scanKey]);
 
   const filterTrigger = useMemo<Trigger>(
     () => ({ start: 0, end: 0, kind: triggerKind, query: triggerQuery }),
@@ -120,6 +158,10 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
   const empty = !candidates ? 'Buscando…' : suggest ? 'Sin coincidencias en otras notas.'
     : triggerKind === '#' ? 'Escribe la etiqueta y deja un espacio.' : 'No hay otras notas que coincidan.';
   const info = message || (needsNotes && !choices.length ? empty : !needsNotes && !emojiMode && !matches.length ? 'Sin comandos' : '');
+  const resultCount = emojiMode ? emojis.length : needsNotes ? choices.length : matches.length;
+  const searching = needsNotes && !candidates;
+  const announcement = message || (searching ? '' : resultSummary(resultCount));
+  useAnnounceChange(announcement);
 
   const items = useMemo(() => {
     if (info) {
@@ -127,7 +169,8 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
     }
     if (emojiMode) {
       return emojis.map(symbol => (
-        <OptionRow key={symbol} label={symbol} value={symbol} kind="emoji" emojiMode theme={theme} onPick={pick} />
+        <OptionRow key={symbol} label={symbol} value={symbol} kind="emoji" emojiMode theme={theme} onPick={pick}
+          spokenLabel={emojiNames[symbol] ? `Emoji ${emojiNames[symbol]}` : symbol} />
       ));
     }
     if (needsNotes) {
@@ -142,7 +185,7 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
 
   return <View style={[styles.bar, { backgroundColor: c.canvas, borderColor: c.divider, paddingBottom: bottomInset }]}>
     <ScrollView key={submenu ?? triggerKind} horizontal keyboardShouldPersistTaps="always" style={{ flex: 1 }}
-      contentContainerStyle={styles.items} accessibilityLabel="Opciones de escritura">
+      contentContainerStyle={styles.items} accessibilityRole="list" accessibilityLabel="Opciones de escritura">
       {items}
     </ScrollView>
     <IconButton icon={submenu ? 'chevron-left' : 'close'} label={submenu ? 'Volver a comandos' : 'Cerrar sugerencias'}
@@ -154,7 +197,7 @@ const styles = StyleSheet.create({
   bar: { width: '100%', maxWidth: layout.maxReadingColumn, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
     paddingTop: spacing.xs, paddingHorizontal: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
   items: { alignItems: 'center' },
-  option: { minHeight: target, minWidth: target, maxWidth: 240, alignItems: 'center', justifyContent: 'center',
+  option: { minHeight: target, minWidth: target, maxWidth: 300, alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: ios ? radius.control : radius.lg,
     borderCurve: 'continuous', overflow: 'hidden' },
 });

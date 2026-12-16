@@ -1,4 +1,4 @@
-import { unzipSync, zipSync } from 'fflate';
+import { unzipSync, zipSync, type Zippable } from 'fflate';
 import {
   ContextPackBuildError,
   isSafePackEntryPath,
@@ -16,6 +16,20 @@ const RATIO_CHECK_MIN_BYTES = 1024 * 1024;
 const ZIP_TOO_LARGE = 'El paquete comprimido excede el tamaño máximo permitido.';
 const ZIP_CORRUPT = 'No se pudo leer el archivo ZIP. ¿Está dañado o incompleto?';
 
+/** Formatos ya comprimidos: se almacenan sin volver a deflate para ahorrar CPU y no expandirlos. */
+const STORED_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif', 'avif', 'ico',
+  'mp3', 'm4a', 'aac', 'ogg', 'opus', 'mp4', 'mov', 'webm',
+  'zip', 'gz', 'br', 'xz', '7z',
+]);
+
+/** Nivel de compresión por entrada; `0` (almacenar) para medios ya comprimidos. */
+export function zipEntryCompressionLevel(path: string): 0 | 6 {
+  const dot = path.lastIndexOf('.');
+  const ext = dot >= 0 ? path.slice(dot + 1).toLowerCase() : '';
+  return STORED_EXTENSIONS.has(ext) ? 0 : 6;
+}
+
 /** Comprime el mapa de archivos del Context Pack aplicando los mismos límites que la importación. */
 export function zipPackFiles(files: Record<string, Uint8Array>): Uint8Array {
   const names = Object.keys(files);
@@ -23,6 +37,7 @@ export function zipPackFiles(files: Record<string, Uint8Array>): Uint8Array {
     throw new ContextPackBuildError('too_many_files', PACK_LIMIT_MESSAGES.tooManyFiles);
   }
   let total = 0;
+  const zippable: Zippable = {};
   for (const name of names) {
     if (!isSafePackEntryPath(name)) {
       throw new ContextPackBuildError('unsafe_path', `Ruta no permitida en el paquete: ${name}`);
@@ -35,8 +50,9 @@ export function zipPackFiles(files: Record<string, Uint8Array>): Uint8Array {
       throw new ContextPackBuildError('too_large', PACK_LIMIT_MESSAGES.tooLarge);
     }
     total += bytes.length;
+    zippable[name] = zipEntryCompressionLevel(name) === 0 ? [bytes, { level: 0 }] : bytes;
   }
-  const zipped = zipSync(files, { level: 6 });
+  const zipped = zipSync(zippable, { level: 6 });
   if (zipped.length > MAX_PACK_ZIP_BYTES) {
     throw new ContextPackBuildError('too_large', PACK_LIMIT_MESSAGES.tooLarge);
   }

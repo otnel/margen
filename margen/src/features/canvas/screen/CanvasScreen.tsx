@@ -187,6 +187,8 @@ export default function CanvasScreen() {
       <CanvasSheets
         sheet={state.sheet}
         onCloseSheet={actions.closeCanvasMenu}
+        searchTag={state.searchTag}
+        statsNoteId={state.statsNoteId}
         workspace={session.workspace}
         workspaces={session.workspaces}
         notes={session.notes}
@@ -201,6 +203,10 @@ export default function CanvasScreen() {
         onSwitchWorkspace={session.switchWorkspace}
         onPickSearch={actions.openSearchResult}
         onLocateSearch={actions.locateSearchResult}
+        onOpenTag={actions.openTagSearch}
+        onNewNoteWithTemplate={(templateId) => { void actions.createNoteFromTemplate(templateId); }}
+        onLocateNote={actions.locateNoteById}
+        onCloseNoteStats={actions.closeNoteStats}
         onToggleOutlineSelect={actions.toggleSelectFromOutline}
         onOpenOutlineNote={actions.openOutlineNote}
         onChangedGraph={session.refreshGraph}
@@ -224,6 +230,7 @@ export default function CanvasScreen() {
         onCreateSketch={actions.createSketch}
         onOpenWorkspace={() => actions.gotoSheet('workspace')}
         onOpenSearch={() => actions.gotoSheet('search')}
+        onOpenTools={() => actions.gotoSheet('tools')}
         onOpenOutline={() => actions.gotoSheet('outline')}
         onBeginSelection={actions.beginSelectionMode}
         onExportWorkspace={actions.exportWorkspace}

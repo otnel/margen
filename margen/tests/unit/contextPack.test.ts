@@ -15,10 +15,15 @@ import {
   PackAbortError,
   isPackAbortError,
   throwIfPackAborted,
+  humanizeMediaTokens,
+  shareUtiForMimeType,
+  safeExtension,
   utf8ByteLength,
   type BuildContextPackInput,
 } from '../../src/domain/contextPack';
-import { zipPackFiles, unzipPackBytes } from '../../src/infrastructure/export/zipService';
+import { estimateTokens } from '../../src/domain/text';
+import { findMediaRanges } from '../../src/domain/mediaTokens';
+import { zipPackFiles, unzipPackBytes, zipEntryCompressionLevel } from '../../src/infrastructure/export/zipService';
 import { createEdge } from '../../src/domain/graph';
 import { createEmptySketch, addStroke, createStroke, addElement } from '../../src/domain/sketch';
 import { createSegment, createCircle } from '../../src/domain/geometry';
@@ -284,5 +289,74 @@ describe('context pack', () => {
 
     const badZip = unzipPackBytes(new Uint8Array([1, 2, 3]));
     expect(badZip.ok).toBe(false);
+  });
+
+  test('zipService almacena medios ya comprimidos y mantiene límites y ida y vuelta', () => {
+    expect(zipEntryCompressionLevel('adjuntos/foto.png')).toBe(0);
+    expect(zipEntryCompressionLevel('adjuntos/FOTO.PNG')).toBe(0);
+    expect(zipEntryCompressionLevel('notas/nota.md')).toBe(6);
+    expect(zipEntryCompressionLevel('sketches/att_sk.svg')).toBe(6);
+    expect(zipEntryCompressionLevel('adjuntos/sin-extension')).toBe(6);
+
+    const repetitive = new Uint8Array(4096).fill(65);
+    const zipped = zipPackFiles({
+      'adjuntos/foto.png': repetitive,
+      'notas/nota.md': repetitive,
+    });
+    const sizes: Record<string, { compressed: number; original: number }> = {};
+    unzipSync(zipped, {
+      filter: (info) => {
+        sizes[info.name] = { compressed: info.size, original: info.originalSize };
+        return true;
+      },
+    });
+    expect(sizes['adjuntos/foto.png'].compressed).toBe(sizes['adjuntos/foto.png'].original);
+    expect(sizes['notas/nota.md'].compressed).toBeLessThan(sizes['notas/nota.md'].original);
+    const round = unzipPackBytes(zipped);
+    expect(round.ok).toBe(true);
+    if (round.ok) expect(round.files['adjuntos/foto.png'].length).toBe(4096);
+
+    expect(() => zipPackFiles({ '../evil.md': new Uint8Array([1]) })).toThrow(ContextPackBuildError);
+    const many: Record<string, Uint8Array> = {};
+    for (let i = 0; i < MAX_PACK_FILES + 1; i += 1) many[`notas/n${i}.md`] = new Uint8Array(0);
+    try {
+      zipPackFiles(many);
+      throw new Error('debía fallar');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContextPackBuildError);
+      expect((error as ContextPackBuildError).code).toBe('too_many_files');
+    }
+  });
+
+  test('UTI reales al compartir y estimación de tokens sin asignar cadena completa', () => {
+    expect(shareUtiForMimeType('application/zip')).toBe('public.zip-archive');
+    expect(shareUtiForMimeType('text/markdown')).toBe('net.daringfireball.markdown');
+    expect(shareUtiForMimeType('text/markdown; charset=utf-8')).toBe('net.daringfireball.markdown');
+    expect(shareUtiForMimeType(' APPLICATION/ZIP ')).toBe('public.zip-archive');
+    expect(shareUtiForMimeType('image/png')).toBeUndefined();
+
+    const built = buildSample();
+    const totalChars = built.manifest.notes.reduce(
+      (sum, entry) => sum + strFromU8(built.files[entry.path]).length,
+      0,
+    );
+    expect(built.manifest.estimatedTokens).toBe(estimateTokens('x'.repeat(totalChars)));
+    expect(built.manifest.estimatedTokens).toBe(Math.ceil(totalChars / 4));
+    expect(built.manifest.counts.sketches).toBe(1);
+  });
+
+  test('humaniza tokens de medio usando rangos precalculados con el mismo resultado', () => {
+    const body = 'Inicio\n\n![margen](adjunto://att_img)\n\nFin';
+    const refs = new Map([
+      ['att_img', { kind: 'image' as const, name: 'foto.png', path: 'adjuntos/att_img.png' }],
+    ]);
+    const expected = humanizeMediaTokens(body, refs);
+    expect(expected).toContain('![Imagen: foto.png](adjuntos/att_img.png)');
+    expect(humanizeMediaTokens(body, refs, findMediaRanges(body))).toBe(expected);
+    expect(humanizeMediaTokens('Sin medios', refs, [])).toBe('Sin medios');
+    expect(safeExtension('nota', 'text/markdown')).toBe('md');
+    expect(safeExtension('foto.unknown', 'image/png')).toBe('unknown');
+    expect(safeExtension('foto.PNG', 'image/png')).toBe('png');
+    expect(safeExtension('foto', 'application/x-desconocido')).toBe('bin');
   });
 });

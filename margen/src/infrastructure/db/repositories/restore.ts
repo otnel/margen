@@ -37,7 +37,7 @@ export async function restorePackData(input: RestorePackInput): Promise<void> {
         'INSERT INTO placements (note_id, workspace_id, x, y, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [placement.noteId, input.workspace.id, placement.x, placement.y, placement.width, placement.height, input.workspace.createdAt],
       );
-      await replaceNoteFts(txn, input.workspace.id, note.id, note.body);
+      await replaceNoteFts(txn, input.workspace.id, note.id, note.body, false);
       await replaceNoteTags(txn, input.workspace.id, note.id, note.body);
     }
     for (const edge of input.edges) {

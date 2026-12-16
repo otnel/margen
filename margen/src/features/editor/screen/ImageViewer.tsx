@@ -14,8 +14,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { IconButton } from '@/components/buttons';
 import { useTheme } from '@/design/theme';
 import { motion } from '@/design/tokens';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import type { Attachment } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
+
+const SUPPORTED_ORIENTATIONS: (
+  'portrait' | 'portrait-upside-down' | 'landscape' | 'landscape-left' | 'landscape-right'
+)[] = ['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right'];
+
+function viewerLabel(att: Attachment): string {
+  return (att.altText ?? '').trim() || (att.name ?? '').trim() || 'Imagen';
+}
 
 export interface ImageViewerProps {
   attachment: Attachment | null;
@@ -32,6 +41,7 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
   const [mounted, setMounted] = useState(!!attachment);
   const [shown, setShown] = useState<Attachment | null>(attachment);
   const progress = useSharedValue(0);
+  useAnnounceChange(attachment ? `Vista previa: ${viewerLabel(attachment)}` : null);
 
   useEffect(() => {
     if (attachment) {
@@ -63,6 +73,8 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
   const requestClose = useCallback(() => {
     if (attachment) onClose();
   }, [attachment, onClose]);
+  const titleLabel = shown ? viewerLabel(shown) : 'Imagen';
+  const imageLabel = shown ? (shown.altText ?? '').trim() || 'Imagen' : 'Imagen';
 
   return (
     <Modal
@@ -71,10 +83,14 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
       animationType="none"
       onRequestClose={requestClose}
       statusBarTranslucent
+      navigationBarTranslucent
+      supportedOrientations={SUPPORTED_ORIENTATIONS}
     >
       {mounted ? <StatusBar style="light" /> : null}
       <View
         style={styles.root}
+        accessibilityRole="dialog"
+        accessibilityLabel={titleLabel}
         accessibilityViewIsModal
         onAccessibilityEscape={requestClose}
       >
@@ -85,8 +101,8 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={requestClose}
-          accessible={false}
-          importantForAccessibility="no"
+          accessibilityRole="button"
+          accessibilityLabel="Cerrar imagen"
         />
         <Animated.View
           pointerEvents="box-none"
@@ -97,7 +113,11 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
           ]}
         >
           <View style={styles.header}>
-            <Text style={[theme.typography.label, { color: c.onMedia, flex: 1 }]} numberOfLines={1}>
+            <Text
+              accessibilityRole="header"
+              style={[theme.typography.label, { color: c.onMedia, flex: 1 }]}
+              numberOfLines={2}
+            >
               {shown?.name ?? ''}
             </Text>
             {shown && shown.kind === 'image' ? (
@@ -117,7 +137,8 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
                 style={{ flex: 1 }}
                 contentFit="contain"
                 accessible
-                accessibilityLabel={shown.name}
+                accessibilityRole="image"
+                accessibilityLabel={imageLabel}
               />
             ) : null}
           </View>

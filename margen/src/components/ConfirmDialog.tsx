@@ -19,6 +19,10 @@ export interface ConfirmDialogProps {
   onCancel: () => void;
   onHidden?: () => void;
   testID?: string;
+  /** Pinta el diálogo dentro de la superficie modal activa en lugar de un Modal nativo. */
+  embedded?: boolean;
+  /** Registra esta superficie como anfitriona de otros diálogos (falso para el diálogo raíz). */
+  hostsDialogs?: boolean;
 }
 
 /** Diálogo de confirmación/aviso controlado, con estado de carga y error en línea. */
@@ -35,6 +39,8 @@ export function ConfirmDialog({
   onCancel,
   onHidden,
   testID,
+  embedded = false,
+  hostsDialogs = true,
 }: ConfirmDialogProps) {
   const theme = useTheme();
   const c = theme.colors;
@@ -50,6 +56,9 @@ export function ConfirmDialog({
       testID={testID}
       contentStyle={styles.content}
       onHidden={onHidden}
+      accessibilityLabel={title}
+      embedded={embedded}
+      hostsDialogs={hostsDialogs}
     >
       <Text
         accessibilityRole="header"

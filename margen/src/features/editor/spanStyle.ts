@@ -1,6 +1,6 @@
 import { Platform, type TextStyle } from 'react-native';
 import type { Theme } from '@/design/theme';
-import { headingMetrics } from './documentPresentation';
+import { headingMetrics, monoFontFamily } from './documentPresentation';
 import type { LiveSpan } from './liveMarkdown';
 
 export function spanStyle(span: LiveSpan, theme: Theme): TextStyle {
@@ -12,7 +12,7 @@ export function spanStyle(span: LiveSpan, theme: Theme): TextStyle {
   if (span.quote) Object.assign(style, { color: c.muted, fontStyle: 'italic' });
   if (span.bold) style.fontWeight = '700';
   if (span.italic) style.fontStyle = 'italic';
-  if (span.code) Object.assign(style, { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 15, backgroundColor: c.subtle });
+  if (span.code) Object.assign(style, { fontFamily: monoFontFamily(Platform.OS), fontSize: 15, backgroundColor: c.subtle });
   if (span.link || span.noteId) Object.assign(style, { color: c.accent, textDecorationLine: 'underline' });
   if (span.tag || span.marker) Object.assign(style, { color: c.accent, fontWeight: '600' });
   if (span.highlight) style.backgroundColor = c.highlight;

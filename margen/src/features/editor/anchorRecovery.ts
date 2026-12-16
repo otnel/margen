@@ -27,9 +27,25 @@ export function anchorsForRange(source: string, range: SourceRange): EditorAncho
 /** Bloques de texto editables delimitados por líneas en blanco, sin tokens de medio. */
 export function editableTextRanges(source: string): SourceRange[] {
   const media = findMediaRanges(source);
-  return markdownRanges(source).filter(
-    range => !media.some(item => range.start >= item.start && range.end <= item.end),
-  );
+  if (!media.length) return markdownRanges(source);
+  // Los medios son bloques propios aunque no haya línea en blanco alrededor:
+  // el texto anterior y el posterior se recortan como párrafos independientes.
+  const ranges: SourceRange[] = [];
+  let cursor = 0;
+  const addText = (start: number, end: number) => {
+    if (end <= start) return;
+    const chunk = source.slice(start, end);
+    if (!chunk.trim()) return;
+    for (const range of markdownRanges(chunk)) {
+      if (range.end > range.start) ranges.push({ start: start + range.start, end: start + range.end });
+    }
+  };
+  for (const item of media) {
+    addText(cursor, item.start);
+    cursor = item.end;
+  }
+  addText(cursor, source.length);
+  return ranges;
 }
 
 /** Bloque editable que contiene la selección (o el más cercano si cae en un separador). */
@@ -63,7 +79,14 @@ export function resolveAnchorBlock(
 ): AnchorResolution | null {
   if (!anchors) return null;
   const direct = rangeFromAnchors(source, anchors.prefix, anchors.suffix);
-  if (direct) return { range: direct, anchors, recovered: false };
+  if (direct && direct.start === direct.end) return { range: direct, anchors, recovered: false };
+  if (direct) {
+    // Los anclajes solo verifican prefijo y sufijo: si se insertó contenido en un
+    // borde del bloque, el rango directo puede abarcar varios párrafos o un medio.
+    const ranges = editableTextRanges(source);
+    const contains = ranges.some(range => direct.start >= range.start && direct.end <= range.end);
+    if (contains) return { range: direct, anchors, recovered: false };
+  }
   if (!selection) return null;
   const block = blockRangeAt(source, selection);
   if (!block) return null;

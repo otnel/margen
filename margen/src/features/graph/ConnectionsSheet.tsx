@@ -6,7 +6,7 @@ import { Button, IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { useDialog } from '@/components/Dialog';
-import { selection, warning } from '@/design/haptics';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER } from '@/domain/graph';
 import type { EdgeType, NoteWithPlacement } from '@/domain/types';
 import type { CanvasEdge } from '@/domain/knowledge';
@@ -126,8 +126,8 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
       const label = info?.label ?? edge.type;
       const description = edge.directed
         ? outgoing
-          ? `Esta nota → ${truncate(otherTitle, 40)}`
-          : `${truncate(otherTitle, 40)} → esta nota`
+          ? `De esta nota a ${truncate(otherTitle, 40)}`
+          : `De ${truncate(otherTitle, 40)} a esta nota`
         : `${label} · ${truncate(otherTitle, 48)}`;
       relations.push({ edge, otherId, otherTitle, label, description });
     }
@@ -142,6 +142,13 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
       .filter((group) => group.rows.length > 0);
     return { relations, referenceGroups, count: mine.length };
   }, [edges, noteId, focusedEdgeId, titles]);
+
+  const countText =
+    derived.count === 0
+      ? 'Esta nota no tiene conexiones todavía.'
+      : `${derived.count} ${derived.count === 1 ? 'conexión' : 'conexiones'}`;
+  useAnnounceChange(countText);
+  useAnnounceChange(error?.message);
 
   const edit = (edge: CanvasEdge) => {
     if (busyRef.current || handoff) return;
@@ -179,7 +186,6 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
     const otherId = edge.sourceId === noteId ? edge.targetId : edge.sourceId;
     const info = EDGE_TYPE_INFO[edge.type as EdgeType];
     const title = titles.get(otherId) ?? 'Nota';
-    warning();
     let removed = false;
     dialog.confirm({
       title: 'Quitar conexión',
@@ -192,7 +198,6 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
           removed = true;
         }
         await onChanged();
-        selection();
       },
     });
   };
@@ -226,15 +231,13 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
         />
       }
     >
-      <Text style={[theme.typography.metadata, { color: c.muted }]}>
-        {derived.count === 0
-          ? 'Esta nota no tiene conexiones todavía.'
-          : `${derived.count} ${derived.count === 1 ? 'conexión' : 'conexiones'}`}
+      <Text accessibilityLiveRegion="polite" style={[theme.typography.metadata, { color: c.muted }]}>
+        {countText}
       </Text>
 
       {derived.relations.length > 0 ? (
         <View style={styles.section}>
-          <Text accessibilityRole="header" style={[theme.typography.label, { color: c.text, fontSize: 16 }]}>
+          <Text accessibilityRole="header" style={[theme.typography.rowLabel, { color: c.text }]}>
             Relaciones
           </Text>
           {derived.relations.map((row) => {
@@ -274,6 +277,9 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
                             },
                           ]}
                         >
+                          {checked ? (
+                            <Icon name="check" size={16} color={busy ? c.disabledIcon : c.accent} />
+                          ) : null}
                           <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.text }]}>
                             {optInfo.label}
                           </Text>
@@ -283,8 +289,8 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
                   </View>
                   {EDGE_TYPE_INFO[editType].directed ? (
                     <>
-                      <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>
-                        {titleOf(from)} → {titleOf(to)}
+                      <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={3}>
+                        {`De ${titleOf(from)} a ${titleOf(to)}`}
                       </Text>
                       <Button
                         label="Invertir dirección"
@@ -412,8 +418,10 @@ const styles = StyleSheet.create({
   },
   editBox: { padding: 12, gap: 8, borderWidth: 1, borderRadius: 8 },
   typeChip: {
-    minHeight: 48, paddingHorizontal: 12, paddingVertical: 8,
-    borderRadius: 8, borderWidth: 1, justifyContent: 'center',
+    minHeight: Math.max(48, MIN_TARGET), minWidth: MIN_TARGET,
+    paddingHorizontal: 12, paddingVertical: 8,
+    borderRadius: 8, borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
   },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   retryButton: { paddingHorizontal: 10 },

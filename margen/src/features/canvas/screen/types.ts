@@ -1,7 +1,7 @@
 import type { PackScope } from '@/domain/contextPack';
 import type { Suggestion } from '@/domain/types';
 
-export type SheetName = 'workspace' | 'search' | 'outline' | 'menu' | 'export' | 'connect' | 'connections' | null;
+export type SheetName = 'workspace' | 'search' | 'outline' | 'menu' | 'export' | 'connect' | 'connections' | 'tools' | null;
 
 export interface NoteMenuState {
   noteId: string;

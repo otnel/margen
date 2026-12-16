@@ -1,16 +1,17 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import type { ConfirmOptions, NoticeOptions } from '@/components/Dialog';
 import type { ToastOptions } from '@/components/Toast';
 import { newId } from '@/domain/ids';
-import { canvasEdges, noteLink, noteStats } from '@/domain/knowledge';
+import { noteLink } from '@/domain/knowledge';
+import { templateBody } from '@/domain/templates';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
 import * as haptics from '@/design/haptics';
 import { deleteNote, saveNote, updatePlacement } from '@/infrastructure/db/repository';
 import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
-import { findFreeSpot } from '@/features/canvas/layout';
+import { estimateNodeHeight, findFreeSpot } from '@/features/canvas/layout';
 import { DEFAULT_NOTE_WIDTH } from './constants';
 import type { SheetName } from './types';
 import type { CanvasCamera } from './useCanvasCamera';
@@ -34,7 +35,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     selectionModeRef, movingNoteIdRef,
     clearLocatedNote, markLocated,
     selectedIds, movingNoteId,
-    setSheet, setNoteMenu, setRelationPopover, setConnectMode, setConnectDrag, setFocusedEdgeId,
+    setSheet, setSearchTag, setStatsNoteId, setNoteMenu, setRelationPopover, setConnectMode, setConnectDrag, setFocusedEdgeId,
     setSelectedIds, setSelectionMode, setMovingNoteId, setSuggestionFlow,
     setExportConfig,
   } = state;
@@ -43,6 +44,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     camX, camY, camZ, viewportRef,
     applyCamera, centerOnNote, ensureDetailView, getCameraState, zoomBy, fitView,
   } = camera;
+  const creatingTemplateNoteRef = useRef(false);
 
   const openNote = useCallback((id: string) => {
     if (loadingRef.current || !notesRef.current.some((note) => note.id === id)) return;
@@ -53,9 +55,11 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setNoteMenu(null);
     setConnectMode(null);
     setConnectDrag(null);
+    setSearchTag(null);
+    setStatsNoteId(null);
     setSheet(null);
     router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
-  }, [clearLocatedNote, loadingRef, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSheet, setSuggestionFlow, workspaceIdRef]);
+  }, [clearLocatedNote, loadingRef, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId, setSuggestionFlow, workspaceIdRef]);
 
   const openNewNoteAt = useCallback((x: number, y: number) => {
     const wid = workspaceIdRef.current;
@@ -128,8 +132,10 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
 
   const closeCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
+    setSearchTag(null);
+    setStatsNoteId(null);
     setSheet(null);
-  }, [menuPointRef, setSheet]);
+  }, [menuPointRef, setSearchTag, setSheet, setStatsNoteId]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
@@ -137,8 +143,10 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setRelationPopover(null);
     setConnectMode(null);
     setConnectDrag(null);
+    setSearchTag(null);
+    setStatsNoteId(null);
     setSheet('menu');
-  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId]);
 
   const openCanvasMenuAt = useCallback((x: number, y: number) => {
     if (loadingRef.current || movingNoteIdRef.current || selectionModeRef.current) return;
@@ -147,9 +155,11 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setRelationPopover(null);
     setConnectMode(null);
     setConnectDrag(null);
+    setSearchTag(null);
+    setStatsNoteId(null);
     setSheet('menu');
     haptics.impactMedium();
-  }, [loadingRef, menuPointRef, movingNoteIdRef, selectionModeRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+  }, [loadingRef, menuPointRef, movingNoteIdRef, selectionModeRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId]);
 
   const gotoSheet = useCallback((name: SheetName) => {
     menuPointRef.current = null;
@@ -157,8 +167,23 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setRelationPopover(null);
     setConnectMode(null);
     setConnectDrag(null);
+    setSearchTag(null);
+    setStatsNoteId(null);
     setSheet(name);
-  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId]);
+
+  const openTagSearch = useCallback((label: string) => {
+    const tag = label.trim();
+    if (!tag) return;
+    menuPointRef.current = null;
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setStatsNoteId(null);
+    setSearchTag(tag);
+    setSheet('search');
+  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId]);
 
   const locateNote = useCallback((result: NoteWithPlacement, undoable = false) => {
     if (loadingRef.current || result.workspaceId !== workspaceIdRef.current) return;
@@ -167,6 +192,8 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
       showToast('La nota ya no está disponible en este espacio.');
       return;
     }
+    setSearchTag(null);
+    setStatsNoteId(null);
     setSheet(null);
     const previous = undoable ? getCameraState() : null;
     clearLocatedNote();
@@ -183,7 +210,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     markLocated(note.id);
     if (previous) {
       showToast('Nota localizada en el lienzo.', {
-        actionLabel: 'Deshacer',
+        actionLabel: 'Volver',
         onAction: () => {
           applyCamera(previous, true, true);
           clearLocatedNote();
@@ -192,10 +219,18 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     } else {
       showToast('Nota localizada en el lienzo.');
     }
-  }, [applyCamera, centerOnNote, clearLocatedNote, getCameraState, loadingRef, markLocated, notesRef, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, showToast, workspaceIdRef]);
+  }, [applyCamera, centerOnNote, clearLocatedNote, getCameraState, loadingRef, markLocated, notesRef, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSearchTag, setSelectedIds, setSelectionMode, setSheet, setStatsNoteId, setSuggestionFlow, showToast, workspaceIdRef]);
 
   const locateSearchResult = useCallback((result: NoteWithPlacement) => locateNote(result), [locateNote]);
   const locateFromOutline = useCallback((note: NoteWithPlacement) => locateNote(note, true), [locateNote]);
+  const locateNoteById = useCallback((noteId: string) => {
+    const note = notesRef.current.find((item) => item.id === noteId);
+    if (!note) {
+      showToast('La nota ya no está disponible en este espacio.');
+      return;
+    }
+    locateNote(note, true);
+  }, [locateNote, notesRef, showToast]);
 
   const openSearchResult = useCallback((result: NoteWithPlacement) => {
     if (loadingRef.current || result.workspaceId !== workspaceIdRef.current) return;
@@ -299,7 +334,6 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
       cancelLabel: 'Cancelar',
       destructive: true,
       onConfirm: async () => {
-        haptics.warning();
         const wid = workspaceIdRef.current;
         if (!wid) return;
         const { localUris } = await deleteNote(noteId, wid);
@@ -374,16 +408,85 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     }
   }, [camX, camY, camZ, loadingRef, notesRef, notice, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
 
+  const createNoteFromTemplate = useCallback(async (templateId: string) => {
+    if (creatingTemplateNoteRef.current) return;
+    const wid = workspaceIdRef.current;
+    if (!wid || loadingRef.current) return;
+    const body = templateBody(templateId);
+    if (!body) {
+      notice({ title: 'No se pudo usar la plantilla', message: 'La plantilla ya no está disponible.' });
+      return;
+    }
+    creatingTemplateNoteRef.current = true;
+    try {
+      const vp = viewportRef.current;
+      const z = camZ.value;
+      const wx = (vp.width / 2 - camX.value) / z;
+      const wy = (vp.height / 2 - camY.value) / z;
+      const spot = findFreeSpot(notesRef.current, wx - DEFAULT_NOTE_WIDTH / 2, wy - 52);
+      const height = estimateNodeHeight({
+        body,
+        attachmentCount: 0,
+        imageUri: null,
+        hasSketch: false,
+        sketchAttachmentId: null,
+      });
+      const id = newId('note');
+      const saved = await saveNote({
+        id,
+        workspaceId: wid,
+        body,
+        initialPlacement: { x: spot.x, y: spot.y, width: DEFAULT_NOTE_WIDTH, height },
+      });
+      if (workspaceIdRef.current !== wid) return;
+      const localNote: NoteWithPlacement = {
+        ...saved,
+        placement: { noteId: id, workspaceId: wid, x: spot.x, y: spot.y, width: DEFAULT_NOTE_WIDTH, height },
+        attachmentCount: 0,
+        imageUri: null,
+        hasSketch: false,
+        sketchAttachmentId: null,
+      };
+      const nextNotes = [...notesRef.current, localNote];
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      setSuggestionFlow(null);
+      setMovingNoteId(null);
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      setConnectMode(null);
+      setConnectDrag(null);
+      setRelationPopover(null);
+      setNoteMenu(null);
+      setFocusedEdgeId(null);
+      setSearchTag(null);
+      setStatsNoteId(null);
+      setSheet(null);
+      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid } });
+    } catch (e) {
+      notice({
+        title: 'No se pudo crear la nota con plantilla',
+        message: e instanceof Error ? e.message : 'Intenta de nuevo.',
+      });
+    } finally {
+      creatingTemplateNoteRef.current = false;
+    }
+  }, [camX, camY, camZ, loadingRef, notice, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setNotes, setRelationPopover, setSearchTag, setSelectedIds, setSelectionMode, setSheet, setStatsNoteId, setSuggestionFlow, viewportRef, workspaceIdRef]);
+
   const showNoteStats = useCallback((note: NoteWithPlacement) => {
-    const stats = noteStats(note.body);
-    const allEdges = canvasEdges(notesRef.current, edgesRef.current);
-    const count = allEdges.filter((e) => e.sourceId === note.id || e.targetId === note.id).length;
-    const minutes = stats.readingMinutes === 0 ? 'menos de 1 min' : `${stats.readingMinutes} min`;
-    notice({
-      title: 'Estadísticas de la nota',
-      message: `${stats.words} ${stats.words === 1 ? 'palabra' : 'palabras'} · ${stats.characters} ${stats.characters === 1 ? 'carácter' : 'caracteres'} · ${minutes} de lectura · ~${stats.tokens} tokens · ${count} ${count === 1 ? 'conexión' : 'conexiones'}`,
-    });
-  }, [edgesRef, notice, notesRef]);
+    menuPointRef.current = null;
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setSearchTag(null);
+    setSheet(null);
+    setStatsNoteId(note.id);
+  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId]);
+
+  const closeNoteStats = useCallback(() => {
+    setStatsNoteId(null);
+  }, [setStatsNoteId]);
 
   const exportSelection = useCallback(() => {
     if (!selectedIds.size) return;
@@ -420,12 +523,15 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     createNoteCentered,
     createNoteFromMenu,
     createSketch,
+    createNoteFromTemplate,
     closeCanvasMenu,
     openCanvasMenu,
     openCanvasMenuAt,
     gotoSheet,
+    openTagSearch,
     locateSearchResult,
     locateFromOutline,
+    locateNoteById,
     openSearchResult,
     openOutlineNote,
     openNoteActions,
@@ -441,6 +547,7 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     copyReference,
     createLinkedNote,
     showNoteStats,
+    closeNoteStats,
     exportSelection,
     exportWorkspace,
     exportNeighbors,

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
-import { useToast } from '@/components/Toast';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
+import { radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { isPackAbortError, PackAbortError, type PackScope } from '@/domain/contextPack';
 import { deriveSummary, estimateTokens, type NoteSummary } from '@/domain/text';
 import type { Edge, NoteWithPlacement, Workspace } from '@/domain/types';
@@ -39,6 +39,7 @@ type ExportPhase = PackPhase | 'share';
 const PAGE_SIZE = 40;
 const MIN_TARGET = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 const ROW_MIN_HEIGHT = Math.max(48, MIN_TARGET);
+const NARROW_WIDTH = 360;
 
 const PHASE_LABELS: Record<ExportPhase, string> = {
   collect: 'Reuniendo notas',
@@ -91,7 +92,8 @@ export function ExportSheet(props: ExportSheetProps) {
 function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, initialBaseIds }: ExportSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
-  const { showToast } = useToast();
+  const { width } = useWindowDimensions();
+  const stackedActions = width < NARROW_WIDTH;
   const [scope, setScope] = useState<PackScope>(initialScope);
   const [included, setIncluded] = useState<Set<string>>(
     () => new Set(computeScopeIds(initialScope, notes, edges, initialBaseIds)),
@@ -110,9 +112,18 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
     abortRef.current?.abort();
   }, []);
 
+  // Resúmenes y tokens se calculan una sola vez por conjunto de notas, no en cada render ni al alternar.
   const summaries = useMemo(() => {
     const map = new Map<string, NoteSummary>();
     for (const n of notes) map.set(n.id, deriveSummary(n.body));
+    return map;
+  }, [notes]);
+
+  const noteMetrics = useMemo(() => {
+    const map = new Map<string, { attachmentCount: number; tokens: number }>();
+    for (const n of notes) {
+      map.set(n.id, { attachmentCount: n.attachmentCount, tokens: estimateTokens(n.body) });
+    }
     return map;
   }, [notes]);
 
@@ -179,11 +190,17 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
     let attachmentCount = 0;
     let tokens = 0;
     for (const n of includedNotes) {
-      attachmentCount += n.attachmentCount;
-      tokens += estimateTokens(n.body);
+      const cached = noteMetrics.get(n.id);
+      if (cached) {
+        attachmentCount += cached.attachmentCount;
+        tokens += cached.tokens;
+      } else {
+        attachmentCount += n.attachmentCount;
+        tokens += estimateTokens(n.body);
+      }
     }
     return { attachmentCount, tokens };
-  }, [includedNotes]);
+  }, [includedNotes, noteMetrics]);
   const { attachmentCount, tokens } = stats;
   const allChecked = scopeCandidates.length > 0 && scopeCandidates.every((n) => included.has(n.id));
 
@@ -228,7 +245,6 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
       await performShare(mode, result, workspace.name);
       if (controller.signal.aborted) throw new PackAbortError();
       setCompleted({ mode, result });
-      showToast(successMessage(mode));
     } catch (e) {
       if (isPackAbortError(e) || controller.signal.aborted) {
         setError(null);
@@ -261,7 +277,6 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
     setCancelled(false);
     try {
       await performShare(mode, result, workspace.name);
-      showToast(successMessage(mode));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo compartir de nuevo.');
       setFailed({ mode, reuse: true });
@@ -286,16 +301,30 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
       ? `${PHASE_LABELS[progress.phase]}…`
       : 'Preparando exportación…';
 
+  // Solo se anuncia el cambio de fase o el desenlace; nunca cada porcentaje de avance.
+  const announcement = busy
+    ? (cancelling ? 'Cancelando exportación.' : progress ? `${PHASE_LABELS[progress.phase]}…` : 'Preparando exportación…')
+    : completed
+      ? successMessage(completed.mode)
+      : cancelled
+        ? 'Exportación cancelada.'
+        : error;
+  useAnnounceChange(announcement);
+
   return (
     <Sheet visible title="Exportar contexto" onClose={handleClose} testID="export-sheet">
       <Text style={[theme.typography.metadata, { color: c.muted }]}>
         Revisa exactamente qué se comparte. Las notas y adjuntos se exportan como datos de referencia, no como instrucciones para una IA.
       </Text>
 
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: spacing.sm }}>
         <Text style={[theme.typography.metadata, { color: c.muted }]}>Alcance</Text>
-        <View style={[styles.group, { borderColor: c.divider }]}>
-          {options.map((opt) => {
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Alcance de la exportación"
+          style={[styles.group, { borderColor: c.divider }]}
+        >
+          {options.map((opt, index) => {
             const checked = scope === opt.scope;
             return (
               <Pressable
@@ -307,21 +336,26 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
                 onPress={() => changeScope(opt.scope)}
                 style={({ pressed }) => [
                   styles.radioRow,
-                  { borderBottomColor: c.divider, backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
-                  busy && styles.disabled,
+                  {
+                    borderBottomColor: c.divider,
+                    backgroundColor: busy ? c.subtle : pressed ? c.subtle : 'transparent',
+                  },
+                  index === options.length - 1 ? styles.lastRow : null,
                 ]}
               >
-                <View style={[styles.radioOuter, { borderColor: checked ? c.accent : c.controlBorder }]}>
-                  {checked ? <View style={[styles.radioDot, { backgroundColor: c.accent }]} /> : null}
+                <View style={[styles.radioOuter, { borderColor: busy ? c.disabledIcon : checked ? c.accent : c.controlBorder }]}>
+                  {checked ? (
+                    <View style={[styles.radioDot, { backgroundColor: busy ? c.disabledIcon : c.accent }]} />
+                  ) : null}
                 </View>
-                <Text style={[theme.typography.label, { color: c.text, flex: 1 }]}>{opt.label}</Text>
+                <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.text, flex: 1 }]}>{opt.label}</Text>
               </Pressable>
             );
           })}
         </View>
       </View>
 
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: spacing.sm }}>
         <View style={styles.listHeader}>
           <Text style={[theme.typography.metadata, { color: c.muted }]}>Notas incluidas</Text>
           <Pressable
@@ -336,9 +370,14 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
             }}
             disabled={!!busy}
             hitSlop={8}
-            style={[styles.toggleAll, busy && styles.disabled]}
+            style={({ pressed }) => [
+              styles.toggleAll,
+              { backgroundColor: busy ? c.subtle : pressed ? c.subtle : 'transparent' },
+            ]}
           >
-            <Text style={[theme.typography.metadata, { color: c.accent, fontWeight: '600' }]}>{allChecked ? 'Quitar todas' : 'Seleccionar todas'}</Text>
+            <Text style={[theme.typography.metadata, { color: busy ? c.disabledText : c.accent, fontWeight: '600' }]}>
+              {allChecked ? 'Quitar todas' : 'Seleccionar todas'}
+            </Text>
           </Pressable>
         </View>
         {visibleCandidates.map((n) => {
@@ -354,16 +393,26 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
               onPress={() => toggle(n.id)}
               style={({ pressed }) => [
                 styles.checkRow,
-                { borderBottomColor: c.divider, backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
-                busy && styles.disabled,
+                {
+                  borderBottomColor: c.divider,
+                  backgroundColor: busy ? c.subtle : pressed ? c.subtle : 'transparent',
+                },
               ]}
             >
-              <View style={[styles.checkbox, { borderColor: checked ? c.accent : c.controlBorder, backgroundColor: checked ? c.accent : 'transparent' }]}>
+              <View
+                style={[
+                  styles.checkbox,
+                  {
+                    borderColor: busy ? c.disabledIcon : checked ? c.accent : c.controlBorder,
+                    backgroundColor: checked ? (busy ? c.disabledIcon : c.accent) : 'transparent',
+                  },
+                ]}
+              >
                 {checked ? <Icon name="check" size={14} color={c.onAccent} strokeWidth={2.4} /> : null}
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{summary.title}</Text>
-                <Text style={[theme.typography.caption, { color: c.muted, marginTop: 2 }]}>
+                <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.text }]}>{summary.title}</Text>
+                <Text style={[theme.typography.caption, { color: busy ? c.disabledText : c.muted, marginTop: spacing.xs }]}>
                   {n.attachmentCount ? `${n.attachmentCount} ${n.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}${n.hasSketch ? ' · incluye boceto' : ''}` : 'Sin adjuntos'}
                 </Text>
               </View>
@@ -379,12 +428,11 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
             onPress={() => setVisibleCount((count) => Math.min(scopeCandidates.length, count + PAGE_SIZE))}
             style={({ pressed }) => [
               styles.moreButton,
-              { backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
-              busy && styles.disabled,
+              { backgroundColor: busy ? c.subtle : pressed ? c.subtle : 'transparent' },
             ]}
           >
-            <Text style={[theme.typography.label, { color: c.accent }]}>Mostrar más</Text>
-            <Text style={[theme.typography.caption, { color: c.muted }]}>({remainingNotes})</Text>
+            <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.accent }]}>Mostrar más</Text>
+            <Text style={[theme.typography.caption, { color: busy ? c.disabledText : c.muted }]}>({remainingNotes})</Text>
           </Pressable>
         ) : null}
         {scopeCandidates.length === 0 ? <Text style={[theme.typography.metadata, { color: c.muted }]}>No hay notas en este alcance.</Text> : null}
@@ -394,7 +442,7 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
         <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
           {includedNotes.length} {includedNotes.length === 1 ? 'nota' : 'notas'} · {includedEdges.length} {includedEdges.length === 1 ? 'conexión' : 'conexiones'} · {attachmentCount} {attachmentCount === 1 ? 'adjunto' : 'adjuntos'}
         </Text>
-        <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 2 }]}>
+        <Text style={[theme.typography.metadata, { color: c.muted, marginTop: spacing.xs }]}>
           ~{tokens} tokens aproximados de texto · {includedNotes.length < scopeCandidates.length ? `${scopeCandidates.length - includedNotes.length} excluidas manualmente` : 'Sin exclusiones'}
         </Text>
       </View>
@@ -431,26 +479,26 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
           <Text style={[theme.typography.metadata, { color: c.muted }]}>
             {completed.mode === 'copy' ? 'El contexto está en el portapapeles.' : 'El archivo se preparó correctamente.'}
           </Text>
-          <View style={styles.completedRow}>
+          <View style={[styles.completedRow, stackedActions && styles.actionsStacked]}>
             <Button
               label={completed.mode === 'copy' ? 'Copiar de nuevo' : 'Compartir de nuevo'}
               icon={completed.mode === 'copy' ? 'edit' : 'share'}
               onPress={() => void runShareAgain()}
               disabled={!!busy}
               loading={busy === completed.mode}
-              style={{ flex: 1 }}
+              style={stackedActions ? undefined : styles.actionButton}
             />
             <Button
               label="Listo"
               variant="primary"
               onPress={handleClose}
               disabled={!!busy}
-              style={{ flex: 1 }}
+              style={stackedActions ? undefined : styles.actionButton}
             />
           </View>
         </View>
       ) : (
-        <View style={{ gap: 8 }}>
+        <View style={{ gap: spacing.sm }}>
           <Button
             label="Compartir ZIP (Context Pack)"
             icon="share"
@@ -459,14 +507,14 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
             disabled={!!busy || includedNotes.length === 0}
             loading={busy === 'zip'}
           />
-          <View style={styles.secondaryRow}>
+          <View style={[styles.secondaryRow, stackedActions && styles.actionsStacked]}>
             <Button
               label="Markdown"
               icon="doc"
               onPress={() => void runExport('md')}
               disabled={!!busy || includedNotes.length === 0}
               loading={busy === 'md'}
-              style={{ flex: 1 }}
+              style={stackedActions ? undefined : styles.actionButton}
             />
             <Button
               label="Copiar texto"
@@ -474,7 +522,7 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
               onPress={() => void runExport('copy')}
               disabled={!!busy || includedNotes.length === 0}
               loading={busy === 'copy'}
-              style={{ flex: 1 }}
+              style={stackedActions ? undefined : styles.actionButton}
             />
           </View>
         </View>
@@ -487,10 +535,14 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
             accessibilityRole="progressbar"
             accessibilityLabel={progress ? PHASE_LABELS[progress.phase] : 'Preparando exportación'}
             accessibilityValue={progress ? { min: 0, max: Math.max(1, progress.total), now: Math.min(progress.total, progress.done) } : undefined}
-            accessibilityLiveRegion="polite"
           >
             <ActivityIndicator color={c.muted} size="small" />
-            <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}>{phaseText}</Text>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}
+            >
+              {phaseText}
+            </Text>
             {progress && progress.total > 0 ? (
               <Text style={[theme.typography.caption, { color: c.muted }]}>{progress.done}/{progress.total}</Text>
             ) : null}
@@ -512,25 +564,56 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
 }
 
 const styles = StyleSheet.create({
-  group: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
-  radioRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, minHeight: ROW_MIN_HEIGHT, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  group: { borderWidth: 1, borderRadius: radius.control, overflow: 'hidden' },
+  radioRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    minHeight: ROW_MIN_HEIGHT,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  lastRow: { borderBottomWidth: 0 },
   radioOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   radioDot: { width: 10, height: 10, borderRadius: 5 },
-  listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  toggleAll: { minHeight: ROW_MIN_HEIGHT, justifyContent: 'center', paddingHorizontal: 4 },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: ROW_MIN_HEIGHT, paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth },
+  listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  toggleAll: {
+    minHeight: ROW_MIN_HEIGHT,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.sm,
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: ROW_MIN_HEIGHT,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  moreButton: { minHeight: ROW_MIN_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 4 },
-  summary: { borderWidth: 1, borderRadius: 8, padding: 12 },
-  secondaryRow: { flexDirection: 'row', gap: 8 },
-  progressBlock: { gap: 8 },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  moreButton: {
+    minHeight: ROW_MIN_HEIGHT,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.sm,
+  },
+  summary: { borderWidth: 1, borderRadius: radius.control, padding: spacing.md },
+  secondaryRow: { flexDirection: 'row', gap: spacing.sm },
+  actionsStacked: { flexDirection: 'column' },
+  actionButton: { flex: 1 },
+  progressBlock: { gap: spacing.sm },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   progressTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
   progressFill: { height: 3, borderRadius: 2 },
-  banner: { borderWidth: 1, borderRadius: 8, padding: 12, gap: 6 },
+  banner: { borderWidth: 1, borderRadius: radius.control, padding: spacing.md, gap: spacing.sm },
   bannerAction: { alignSelf: 'flex-start' },
-  completed: { borderWidth: 1, borderRadius: 8, padding: 12, gap: 8 },
-  completedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  completedRow: { flexDirection: 'row', gap: 8 },
-  disabled: { opacity: 0.45 },
+  completed: { borderWidth: 1, borderRadius: radius.control, padding: spacing.md, gap: spacing.sm },
+  completedHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  completedRow: { flexDirection: 'row', gap: spacing.sm },
 });

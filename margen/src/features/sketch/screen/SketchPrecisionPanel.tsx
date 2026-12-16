@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -9,7 +9,10 @@ import {
 } from 'react-native';
 import { useTheme, type Theme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
+import { focusRingStyle, useFocusRing } from '@/components/interaction';
+import { layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { rulerParams, type CompassGuide, type RulerGuide } from '@/domain/geometry';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import {
   measureAngle,
   measureBetween,
@@ -23,6 +26,25 @@ import {
   type RulerPreview,
 } from './sketchScreenTypes';
 
+const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+
+/** Retrasa lecturas que cambian con el arrastre para no encolar anuncios por frame. */
+function useSettledText(value: string | null, delayMs = 450): string | null {
+  const [settled, setSettled] = useState<string | null>(value);
+
+  useEffect(() => {
+    if (value === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- limpia la lectura pendiente al desaparecer
+      setSettled(null);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+
+  return settled;
+}
+
 export function NumField({
   label,
   value,
@@ -35,30 +57,40 @@ export function NumField({
   theme: Theme;
 }) {
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   return (
     <View style={styles.field}>
-      <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 3 }]}>{label}</Text>
+      <Text style={[theme.typography.caption, { color: c.muted, marginBottom: spacing.xs }]}>{label}</Text>
       <TextInput
         value={value}
         onChangeText={onChange}
         accessibilityLabel={label}
-        keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'default'}
+        keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'decimal-pad'}
         autoCapitalize="none"
         autoCorrect={false}
         selectTextOnFocus
         placeholder="0"
         placeholderTextColor={c.muted}
+        onFocus={onFocus}
+        onBlur={onBlur}
         style={[
-          theme.typography.label,
+          theme.typography.inputBody,
           styles.fieldInput,
-          { color: c.text, borderColor: c.controlBorder, backgroundColor: c.surface },
+          {
+            color: c.text,
+            borderColor: focused ? c.accent : c.controlBorder,
+            backgroundColor: c.surface,
+            minHeight: minimumTarget,
+          },
+          focusRingStyle(c.accent, focused),
         ]}
       />
     </View>
   );
 }
 
-function PanelShell({
+/** Superficie común de los paneles del boceto: borde superior y columna legible centrada. */
+export function SketchPanelShell({
   children,
   leftInset,
   rightInset,
@@ -76,17 +108,18 @@ function PanelShell({
         {
           borderTopColor: c.divider,
           backgroundColor: c.canvas,
-          paddingLeft: Math.max(leftInset, 12),
-          paddingRight: Math.max(rightInset, 12),
+          paddingLeft: Math.max(leftInset, spacing.md),
+          paddingRight: Math.max(rightInset, spacing.md),
         },
       ]}
     >
-      {children}
+      <View style={styles.panelColumn}>{children}</View>
     </View>
   );
 }
 
-function PanelScroll({ children }: { children: React.ReactNode }) {
+/** Desplazamiento compartido de los campos numéricos; mantiene el teclado al pulsar. */
+export function SketchPanelScroll({ children }: { children: React.ReactNode }) {
   return (
     <ScrollView
       style={styles.scroll}
@@ -126,8 +159,12 @@ export function RulerPanel({
   const theme = useTheme();
   const c = theme.colors;
   const params = rulerParams(guide);
+  const summary = `${fmt(params.length)} u · ${fmt(params.angleDeg)}°`;
+  const readout = useSettledText(`Regla: longitud ${fmt(params.length)} unidades, ángulo ${fmt(params.angleDeg)} grados`);
+  useAnnounceChange(readout);
+  useAnnounceChange(error);
   return (
-    <PanelShell leftInset={leftInset} rightInset={rightInset}>
+    <SketchPanelShell leftInset={leftInset} rightInset={rightInset}>
       <View style={styles.panelTitleRow}>
         <View style={styles.panelSummary}>
           <Text accessibilityRole="header" style={[theme.typography.label, { color: c.text }]}>Regla</Text>
@@ -135,7 +172,7 @@ export function RulerPanel({
             accessibilityLiveRegion="polite"
             style={[theme.typography.metadata, { color: c.muted, fontVariant: ['tabular-nums'] }]}
           >
-            {fmt(params.length)} u · {fmt(params.angleDeg)}°
+            {summary}
           </Text>
         </View>
         <Button label={precisionOpen ? 'Cerrar' : 'Valores'} variant="ghost" onPress={onTogglePrecision} />
@@ -149,17 +186,17 @@ export function RulerPanel({
         />
       </View>
       {precisionOpen ? (
-        <PanelScroll>
-          <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 8 }]}>
+        <SketchPanelScroll>
+          <Text style={[theme.typography.caption, { color: c.muted, marginBottom: spacing.sm }]}>
             Medidas en unidades del documento. Mueve el centro o los extremos para ajustar la guía.
           </Text>
           <View style={styles.fieldsRow}>
-            <NumField label="X" value={form.x} onChange={(v) => onFieldChange('x', v)} theme={theme} />
-            <NumField label="Y" value={form.y} onChange={(v) => onFieldChange('y', v)} theme={theme} />
+            <NumField label="Posición X" value={form.x} onChange={(v) => onFieldChange('x', v)} theme={theme} />
+            <NumField label="Posición Y" value={form.y} onChange={(v) => onFieldChange('y', v)} theme={theme} />
             <NumField label="Longitud" value={form.length} onChange={(v) => onFieldChange('length', v)} theme={theme} />
             <NumField label="Ángulo (°)" value={form.angle} onChange={(v) => onFieldChange('angle', v)} theme={theme} />
           </View>
-        </PanelScroll>
+        </SketchPanelScroll>
       ) : null}
       {error ? (
         <Text
@@ -169,7 +206,7 @@ export function RulerPanel({
           {error}
         </Text>
       ) : null}
-    </PanelShell>
+    </SketchPanelShell>
   );
 }
 
@@ -202,8 +239,16 @@ export function CompassPanel({
 }: CompassPanelProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const summary = `r ${fmt(guide.r)} u${guide.arc ? ` · ${fmt(guide.sweepDeg)}°` : ''}`;
+  const readout = useSettledText(
+    `${guide.arc ? 'Arco' : 'Círculo'}: radio ${fmt(guide.r)} unidades${
+      guide.arc ? `, apertura ${fmt(guide.sweepDeg)} grados` : ''
+    }`,
+  );
+  useAnnounceChange(readout);
+  useAnnounceChange(error);
   return (
-    <PanelShell leftInset={leftInset} rightInset={rightInset}>
+    <SketchPanelShell leftInset={leftInset} rightInset={rightInset}>
       <View style={styles.panelTitleRow}>
         <View style={styles.panelSummary}>
           <Text accessibilityRole="header" style={[theme.typography.label, { color: c.text }]}>
@@ -213,7 +258,7 @@ export function CompassPanel({
             accessibilityLiveRegion="polite"
             style={[theme.typography.metadata, { color: c.muted, fontVariant: ['tabular-nums'] }]}
           >
-            r {fmt(guide.r)} u{guide.arc ? ` · ${fmt(guide.sweepDeg)}°` : ''}
+            {summary}
           </Text>
         </View>
         <Button label={guide.arc ? 'Círculo' : 'Arco'} variant="ghost" onPress={onArcModeToggle} />
@@ -228,7 +273,7 @@ export function CompassPanel({
         />
       </View>
       {precisionOpen ? (
-        <PanelScroll>
+        <SketchPanelScroll>
           <View style={styles.fieldsRow}>
             <NumField label="Centro X" value={form.x} onChange={(v) => onFieldChange('x', v)} theme={theme} />
             <NumField label="Centro Y" value={form.y} onChange={(v) => onFieldChange('y', v)} theme={theme} />
@@ -243,7 +288,7 @@ export function CompassPanel({
           <View style={styles.panelActions}>
             <Button label="Restablecer guía" variant="ghost" onPress={onReset} />
           </View>
-        </PanelScroll>
+        </SketchPanelScroll>
       ) : null}
       {error ? (
         <Text
@@ -253,7 +298,7 @@ export function CompassPanel({
           {error}
         </Text>
       ) : null}
-    </PanelShell>
+    </SketchPanelShell>
   );
 }
 
@@ -280,8 +325,15 @@ export function MeasurePanel({
   const liveSpan = live ? live.distance : 0;
   const hasSpan = liveSpan > 0.5;
   const pendingAnchor = !measurement && preview !== null && !hasSpan;
+  const statusText = hasSpan
+    ? `${live!.label} · ${live!.angleLabel}`
+    : pendingAnchor
+      ? 'Toca el segundo punto o arrastra para medir.'
+      : 'Arrastra entre dos puntos o toca un objeto para medir.';
+  const readout = useSettledText(hasSpan && live ? `Medida: ${live.label}, ${live.angleLabel}` : statusText);
+  useAnnounceChange(readout);
   return (
-    <PanelShell leftInset={leftInset} rightInset={rightInset}>
+    <SketchPanelShell leftInset={leftInset} rightInset={rightInset}>
       <View style={styles.panelTitleRow}>
         <View style={styles.panelSummary}>
           <Text accessibilityRole="header" style={[theme.typography.label, { color: c.text }]}>Medir</Text>
@@ -289,11 +341,7 @@ export function MeasurePanel({
             accessibilityLiveRegion="polite"
             style={[theme.typography.metadata, { color: c.muted, fontVariant: ['tabular-nums'] }]}
           >
-            {hasSpan
-              ? `${live!.label} · ${live!.angleLabel}`
-              : pendingAnchor
-                ? 'Toca el segundo punto o arrastra para medir.'
-                : 'Arrastra entre dos puntos o toca un objeto para medir.'}
+            {statusText}
           </Text>
         </View>
         {live ? <Button label="Quitar medida" variant="ghost" onPress={onClear} /> : null}
@@ -301,7 +349,7 @@ export function MeasurePanel({
       <Text style={[theme.typography.caption, { color: c.muted }]}>
         {gridEnabled ? 'Ajuste a cuadrícula activo.' : 'Toca o arrastra los extremos; la medida es orientativa.'}
       </Text>
-    </PanelShell>
+    </SketchPanelShell>
   );
 }
 
@@ -335,9 +383,12 @@ export function ProtractorPanel({
   else if (points.length === 1) summary = 'Toca o arrastra el primer rayo.';
   else if (points.length === 2) summary = 'Toca o arrastra el segundo rayo.';
   else summary = 'Suelta para medir el ángulo.';
+  const readout = useSettledText(summary);
+  useAnnounceChange(readout);
+  useAnnounceChange(error);
   const canAddArc = measurement !== null;
   return (
-    <PanelShell leftInset={leftInset} rightInset={rightInset}>
+    <SketchPanelShell leftInset={leftInset} rightInset={rightInset}>
       <View style={styles.panelTitleRow}>
         <View style={styles.panelSummary}>
           <Text accessibilityRole="header" style={[theme.typography.label, { color: c.text }]}>Transportador</Text>
@@ -371,26 +422,24 @@ export function ProtractorPanel({
           {error}
         </Text>
       ) : null}
-    </PanelShell>
+    </SketchPanelShell>
   );
 }
 
 const styles = StyleSheet.create({
-  panelWrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4 },
+  panelWrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.xs },
+  panelColumn: { width: '100%', maxWidth: layout.maxReadingColumn, alignSelf: 'center' },
   panelTitleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 2 },
-  panelSummary: { flex: 1, minWidth: 72, paddingVertical: 4 },
+  panelSummary: { flex: 1, minWidth: 72, paddingVertical: spacing.xs },
   scroll: { maxHeight: 230 },
-  scrollContent: { paddingBottom: 4 },
-  fieldsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  scrollContent: { paddingBottom: spacing.xs },
+  fieldsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   field: { minWidth: 88, flexGrow: 1, flexBasis: '28%' },
   fieldInput: {
-    minHeight: 48,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 16,
-    lineHeight: 22,
+    borderRadius: radius.control,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
   },
-  panelActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 10 },
+  panelActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.md },
 });

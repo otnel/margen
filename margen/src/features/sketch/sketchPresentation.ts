@@ -1,5 +1,6 @@
 import type { IconName } from '../../components/Icon';
 import { clamp } from '../../domain/geometry';
+import type { GeometryElement } from '../../domain/types';
 
 export type SketchTool = 'pen' | 'eraser' | 'ruler' | 'compass' | 'select' | 'hand';
 export const sketchToolOrder: readonly SketchTool[] = ['pen', 'eraser', 'ruler', 'compass', 'select', 'hand'];
@@ -50,6 +51,17 @@ export const sketchInstrumentMeta: Readonly<Record<SketchInstrument, SketchInstr
   protractor: sketchAuxToolMeta.protractor,
   grid: sketchAuxToolMeta.grid,
 };
+
+/** Nombre breve y accesible de un elemento geométrico según su posición 1-based. */
+export function sketchElementName(element: GeometryElement, index: number): string {
+  const type = element.type === 'segment' ? 'Segmento' : element.type === 'circle' ? 'Círculo' : 'Arco';
+  return `${type} ${index + 1}`;
+}
+
+/** Lista de nombres accesibles en el orden de los elementos del documento. */
+export function sketchElementNames(elements: readonly GeometryElement[]): string[] {
+  return elements.map((element, index) => sketchElementName(element, index));
+}
 
 /** Porcentaje visible de zoom (p. ej. "100%"). Un valor inválido se muestra como 100%. */
 export function sketchScaleLabel(scale: number): string {

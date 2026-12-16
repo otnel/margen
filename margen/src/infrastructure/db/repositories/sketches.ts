@@ -1,4 +1,4 @@
-import { runWrite, withWriteTransaction } from '../database';
+import { getDb, withWriteTransaction } from '../database';
 import { sanitizeElement } from '@/domain/geometry';
 import type { Attachment, GeometryElement, SketchMeta } from '@/domain/types';
 import {
@@ -7,7 +7,6 @@ import {
   sketchGeometryParams,
   type AttachmentRow,
   type ElementRow,
-  type SketchRow,
 } from './internal';
 
 export interface StoredSketch {
@@ -56,33 +55,52 @@ function elementFromRow(row: ElementRow): GeometryElement | null {
   }
 }
 
+interface SketchRecordRow extends AttachmentRow {
+  format_version: number;
+  source_uri: string;
+  preview_uri: string | null;
+  width: number;
+  height: number;
+  sketch_updated_at: string;
+}
+
+/**
+ * Lectura en la conexión de solo lectura (WAL): no compite con la cola de escritura.
+ * Une adjunto y metadatos del boceto en una sola consulta.
+ */
 export async function getSketchRecord(attachmentId: string): Promise<StoredSketch | null> {
-  return runWrite(async (conn) => {
-    const attRow = await conn.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
-    if (!attRow) return null;
-    const sketchRow = await conn.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
-    if (!sketchRow) return null;
-    const elementRows = await conn.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
-    const elements: GeometryElement[] = [];
-    for (const row of elementRows) {
-      const el = elementFromRow(row);
-      if (!el) throw new Error('El boceto contiene geometría dañada.');
-      elements.push(el);
-    }
-    return {
-      attachment: mapAttachment(attRow),
-      meta: {
-        attachmentId: sketchRow.attachment_id,
-        formatVersion: sketchRow.format_version,
-        sourceUri: sketchRow.source_uri,
-        previewUri: sketchRow.preview_uri,
-        width: sketchRow.width,
-        height: sketchRow.height,
-        updatedAt: sketchRow.updated_at,
-      },
-      elements,
-    };
-  });
+  const conn = getDb();
+  const row = await conn.getFirstAsync<SketchRecordRow>(
+    `SELECT a.*, s.format_version, s.source_uri, s.preview_uri, s.width, s.height, s.updated_at AS sketch_updated_at
+     FROM attachments a
+     JOIN sketches s ON s.attachment_id = a.id
+     WHERE a.id = ?`,
+    [attachmentId],
+  );
+  if (!row) return null;
+  const elementRows = await conn.getAllAsync<ElementRow>(
+    'SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC',
+    [attachmentId],
+  );
+  const elements: GeometryElement[] = [];
+  for (const elementRow of elementRows) {
+    const el = elementFromRow(elementRow);
+    if (!el) throw new Error('El boceto contiene geometría dañada.');
+    elements.push(el);
+  }
+  return {
+    attachment: mapAttachment(row),
+    meta: {
+      attachmentId,
+      formatVersion: row.format_version,
+      sourceUri: row.source_uri,
+      previewUri: row.preview_uri,
+      width: row.width,
+      height: row.height,
+      updatedAt: row.sketch_updated_at,
+    },
+    elements,
+  };
 }
 
 /**

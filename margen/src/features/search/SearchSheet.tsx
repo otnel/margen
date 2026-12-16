@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { radius, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { deriveSummary } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
 import { searchNotes } from '@/infrastructure/db/repository';
@@ -47,14 +48,14 @@ const ResultRow=React.memo(function ResultRow({note,title,excerpt,stale,onPick,o
     <Pressable accessibilityRole="button" accessibilityState={{disabled:stale}} accessibilityLabel={label} disabled={stale}
       onPress={()=>onPick(note)} android_ripple={stale?undefined:{color:c.subtle}}
       style={({pressed})=>[styles.resultMain,{backgroundColor:pressed&&!stale?c.subtle:'transparent'}]}>
-      <Text numberOfLines={2} style={[theme.typography.searchTitle,{color:stale?c.muted:c.text}]}>{title}</Text>
-      {showExcerpt?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted,lineHeight:20}]}>{excerpt}</Text>:null}
+      <Text numberOfLines={3} style={[theme.typography.searchTitle,{color:stale?c.muted:c.text}]}>{title}</Text>
+      {showExcerpt?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted}]}>{excerpt}</Text>:null}
     </Pressable>
     {onLocate?<Pressable accessibilityRole="button" accessibilityState={{disabled:stale}}
       accessibilityLabel={`Localizar ${title} en el lienzo`} disabled={stale} onPress={()=>onLocate(note)}
       android_ripple={stale?undefined:{color:c.subtle}}
       style={({pressed})=>[styles.locate,{backgroundColor:pressed&&!stale?c.subtle:'transparent'}]}>
-      <Text style={[theme.typography.label,{color:stale?c.disabledText:c.accent}]}>Localizar</Text>
+      <Text numberOfLines={2} style={[theme.typography.label,styles.locateLabel,{color:stale?c.disabledText:c.accent}]}>Localizar</Text>
     </Pressable>:null}
   </View>;
 });
@@ -144,6 +145,15 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
     return { note, title:summary.title, excerpt:searchExcerpt(note.body,results.itemsQuery) };
   }),[results.items,results.itemsQuery]);
   const countLabel=stale?'Buscando…':formatSearchResultCount(results.items.length,results.hasMore);
+  const showEmpty=!results.loading&&!results.error&&results.searched&&!results.items.length&&results.itemsQuery===trimmedQuery;
+  const announcement=results.error
+    ? results.error
+    : !results.loading&&rows.length>0
+      ? countLabel
+      : showEmpty
+        ? 'No se encontraron notas'
+        : null;
+  useAnnounceChange(announcement);
 
   return <Sheet visible title="Buscar notas" onClose={onClose} testID="search-sheet">
     <View style={[styles.field,{backgroundColor:c.subtle,borderColor:c.controlBorder}]}>
@@ -165,7 +175,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
     {results.loading&&!results.items.length?<View style={styles.message} accessibilityLiveRegion="polite">
       <ActivityIndicator color={c.muted}/><Text style={[theme.typography.metadata,{color:c.muted}]}>Buscando…</Text>
     </View>:null}
-    {!results.loading&&!results.error&&results.searched&&!results.items.length&&results.itemsQuery===trimmedQuery?<View style={styles.message} accessibilityLiveRegion="polite">
+    {showEmpty?<View style={styles.message} accessibilityLiveRegion="polite">
       <Text style={[theme.typography.label,{color:c.text}]}>No se encontraron notas</Text>
       <Text style={[theme.typography.metadata,{color:c.muted}]}>Prueba con otra palabra o una consulta más corta.</Text>
     </View>:null}
@@ -177,11 +187,12 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:Searc
   </Sheet>;
 }
 const styles=StyleSheet.create({
-  field:{flexDirection:'row',alignItems:'center',borderWidth:1,borderRadius:8,paddingLeft:12,paddingRight:4,minHeight:48,gap:8},
+  field:{flexDirection:'row',alignItems:'center',borderWidth:1,borderRadius:radius.control,paddingLeft:12,paddingRight:4,minHeight:48,gap:8},
   leadingIcon:{width:20,height:20,alignItems:'center',justifyContent:'center'},
   input:{flex:1,minWidth:0,minHeight:48,paddingVertical:10,paddingHorizontal:0},
   message:{alignItems:'center',gap:8,paddingVertical:20},
   result:{flexDirection:'row',alignItems:'center',borderBottomWidth:StyleSheet.hairlineWidth,gap:8},
-  resultMain:{flex:1,minWidth:0,minHeight:Math.max(52,minimumTarget),paddingVertical:12,gap:4,borderRadius:6},
-  locate:{minHeight:minimumTarget,minWidth:minimumTarget,paddingHorizontal:12,alignItems:'center',justifyContent:'center',borderRadius:8},
+  resultMain:{flex:1,minWidth:0,minHeight:Math.max(52,minimumTarget),paddingVertical:12,gap:4,borderRadius:radius.sm},
+  locate:{minHeight:minimumTarget,minWidth:minimumTarget,paddingHorizontal:12,alignItems:'center',justifyContent:'center',borderRadius:radius.control},
+  locateLabel:{textAlign:'center'},
 });

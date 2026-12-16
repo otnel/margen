@@ -6,6 +6,7 @@ import { useTheme } from '@/design/theme';
 import { spacing } from '@/design/tokens';
 import { extractBacklinks, noteLinks, noteStats, type Backlink } from '@/domain/knowledge';
 import { loadWorkspaceGraph } from '@/infrastructure/db/repository';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { formatStatCount } from './noteTools';
 
 export interface NoteInfoSheetProps {
@@ -71,6 +72,7 @@ export function NoteInfoSheet({
   }, [visible, workspaceId, noteId, activeKey, retryToken]);
 
   const effective = backlinkState?.key === activeKey ? backlinkState : null;
+  useAnnounceChange(effective?.status === 'error' ? 'No se pudieron cargar los enlaces entrantes.' : null);
 
   return (
     <Sheet visible={visible} title="Estadísticas de la nota" onClose={onClose} testID="note-info-sheet">

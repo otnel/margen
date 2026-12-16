@@ -1,9 +1,7 @@
 import { useCallback, useState } from 'react';
-import { Platform, type ViewStyle } from 'react-native';
+import type { ViewStyle } from 'react-native';
 
-const isWeb = Platform.OS === 'web';
-
-/** Estado de foco para anillos visibles con teclado o web. */
+/** Estado de foco para anillos visibles con teclado externo, Switch Control o web. */
 export function useFocusRing() {
   const [focused, setFocused] = useState(false);
   const onFocus = useCallback(() => setFocused(true), []);
@@ -11,9 +9,14 @@ export function useFocusRing() {
   return { focused, onFocus, onBlur };
 }
 
-/** Anillo de foco de 2 px; en nativo no altera el estilo. */
+/**
+ * Indicador de foco visible de 2 px, fuera de la caja y sin alterar el layout.
+ * Usa `outline` (soportado por React Native en web, iOS y Android): el
+ * desplazamiento deja un hueco que mantiene el contraste también sobre
+ * controles rellenos con el color de acento.
+ */
 export function focusRingStyle(color: string, focused: boolean, offset = 2): ViewStyle | null {
-  if (!focused || !isWeb) return null;
+  if (!focused) return null;
   return { outlineStyle: 'solid', outlineWidth: 2, outlineColor: color, outlineOffset: offset };
 }
 

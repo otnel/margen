@@ -369,8 +369,8 @@ describe('note_tags y restricciones del esquema', () => {
 
 describe('esquema, índices y migraciones', () => {
   test('las migraciones listadas cubren SCHEMA_VERSION y crean tablas/índices esperados', () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3]);
+    expect(SCHEMA_VERSION).toBe(4);
+    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4]);
 
     const db = openTestDatabase();
     try {

@@ -38,6 +38,8 @@ export function SketchEditorScreen() {
     noteId?: string;
     x?: string;
     y?: string;
+    from?: string;
+    origen?: string;
   }>();
   const routeId = paramValue(params.id) ?? 'nuevo';
   const isNew = routeId === 'nuevo';
@@ -66,6 +68,7 @@ export function SketchEditorScreen() {
     retryPersist,
     flush,
     canSkipPersist,
+    discardPending,
   } = useSketchDocument({
     routeId,
     isNew,
@@ -158,14 +161,14 @@ export function SketchEditorScreen() {
     handleResponderTerminate,
   } = gestures;
 
-  const { exporting, job: exportJob, exportRef, exportPng, onPreviewReady } = useSketchExport(docRef);
-  const { handleBack } = useSketchBackGuard({
-    enabled: true,
-    dirty,
-    flush,
-    canSkipPersist,
-    saveError,
-  });
+  const {
+    exporting,
+    job: exportJob,
+    exportRef,
+    exportPng,
+    onPreviewReady,
+    waitForExport,
+  } = useSketchExport(docRef);
 
   const selectTool = useCallback((next: SketchEditorTool) => {
     if (toolRef.current === next || isGestureActive()) return;
@@ -250,6 +253,76 @@ export function SketchEditorScreen() {
     void exportPng();
   }, [exportPng]);
 
+  // Atrás físico Android: cierra primero la UI contextual y solo delega la
+  // salida cuando no queda nada abierto.
+  const handleHardwareBack = useCallback((): boolean => {
+    if (isGestureActive()) {
+      handleResponderTerminate();
+      return true;
+    }
+    if (precisionOpen) {
+      setPrecisionOpen(false);
+      Keyboard.dismiss();
+      return true;
+    }
+    const hasActivePreview =
+      rulerPreview !== null ||
+      measurePreview !== null ||
+      measurement !== null ||
+      protractor.points.length > 0 ||
+      protractor.measurement !== null;
+    if (hasActivePreview) {
+      clearTransientGuides();
+      return true;
+    }
+    if (selectedElementId || selectedElement) {
+      clearSelection();
+      return true;
+    }
+    if (toolRef.current !== 'pen') {
+      selectTool('pen');
+      return true;
+    }
+    if (gridEnabled) {
+      setGridEnabled(false);
+      return true;
+    }
+    return false;
+  }, [
+    clearSelection,
+    clearTransientGuides,
+    gridEnabled,
+    handleResponderTerminate,
+    isGestureActive,
+    measurePreview,
+    measurement,
+    precisionOpen,
+    protractor.measurement,
+    protractor.points.length,
+    rulerPreview,
+    selectTool,
+    selectedElement,
+    selectedElementId,
+  ]);
+
+  const { handleBack } = useSketchBackGuard({
+    enabled: true,
+    dirty,
+    flush,
+    canSkipPersist,
+    saveError,
+    saving: saveState === 'saving',
+    exporting,
+    waitForIdle: waitForExport,
+    onHardwareBack: handleHardwareBack,
+    onDiscard: discardPending,
+  });
+
+  const originParam = paramValue(params.from) ?? paramValue(params.origen);
+  const fromNote = originParam === 'nota' || (originParam !== 'lienzo' && !isNew);
+  const backIcon = Platform.OS === 'ios' ? (fromNote ? 'chevron-left' : 'chevron-down') : 'arrow-left';
+  const backLabel = fromNote ? 'Volver a la nota' : 'Volver al lienzo';
+
   const respondents = useMemo(() => ({
     handleResponderGrant,
     handleResponderStart,
@@ -269,7 +342,13 @@ export function SketchEditorScreen() {
       <View
         style={[
           styles.center,
-          { backgroundColor: c.canvas, paddingTop: insets.top, paddingBottom: insets.bottom },
+          {
+            backgroundColor: c.canvas,
+            paddingTop: insets.top,
+            paddingBottom: insets.bottom,
+            paddingLeft: Math.max(insets.left, 24),
+            paddingRight: Math.max(insets.right, 24),
+          },
         ]}
       >
         {loadError ? (
@@ -286,7 +365,7 @@ export function SketchEditorScreen() {
             <Button label="Volver" variant="primary" onPress={handleBack} />
           </>
         ) : (
-          <ActivityIndicator color={c.muted} accessibilityLabel="Abriendo boceto" />
+          <ActivityIndicator color={c.muted} accessibilityLabel="Abriendo boceto" accessibilityRole="progressbar" />
         )}
       </View>
     );
@@ -337,6 +416,8 @@ export function SketchEditorScreen() {
         onApply={applyElementChanges}
         onDelete={deleteSelectedElement}
         onDuplicate={duplicateSelectedElement}
+        elements={doc.elements}
+        onSelectElement={selectElement}
       />
     );
   } else if (tool === 'measure') {
@@ -370,7 +451,7 @@ export function SketchEditorScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: c.canvas }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <SketchHeader
         topInset={insets.top}
@@ -384,8 +465,15 @@ export function SketchEditorScreen() {
         onUndo={handleUndo}
         onRedo={handleRedo}
         onExport={handleExport}
+        backIcon={backIcon}
+        backLabel={backLabel}
       />
-      <SketchSaveBanner message={saveError} onRetry={handleRetry} />
+      <SketchSaveBanner
+        message={saveError}
+        onRetry={handleRetry}
+        leftInset={insets.left}
+        rightInset={insets.right}
+      />
       <SketchStage
         canvasRef={canvasRef}
         doc={doc}
@@ -427,6 +515,9 @@ export function SketchEditorScreen() {
           ref={exportRef}
           collapsable={false}
           pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          accessible={false}
           style={[
             styles.exportHidden,
             { width: exportJob.layout.width, height: exportJob.layout.height },

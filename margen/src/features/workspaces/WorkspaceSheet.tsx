@@ -8,13 +8,15 @@ import { CenteredModal } from '@/components/CenteredModal';
 import { TextField } from '@/components/TextField';
 import { useToast } from '@/components/Toast';
 import { useDialog } from '@/components/Dialog';
-import { selection, warning } from '@/design/haptics';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
+import { selection } from '@/design/haptics';
 import type { Workspace } from '@/domain/types';
 import { normalizeText } from '@/domain/text';
 import { createWorkspace, deleteWorkspace, renameWorkspace } from '@/infrastructure/db/repository';
 import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
 
 const MIN_TARGET = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+const ACTION_TARGET = Math.max(MIN_TARGET, touchTargetAndroid);
 
 interface WorkspaceSheetProps {
   visible: boolean;
@@ -61,6 +63,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
   const busyRef = useRef(false);
   const switching = useRef(false);
   const busy = pending !== null;
+  useAnnounceChange(error?.message);
 
   const begin = (action: PendingAction) => {
     busyRef.current = true;
@@ -180,7 +183,6 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
 
   const confirmDelete = (ws: Workspace) => {
     if (busyRef.current || switching.current) return;
-    warning();
     let deleted = false;
     dialog.confirm({
       title: 'Eliminar espacio',
@@ -198,7 +200,6 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
           const next = workspaces.find((w) => w.id !== ws.id);
           if (next) await onSwitch(next.id);
         }
-        selection();
         showToast('Espacio eliminado.');
       },
     });
@@ -299,19 +300,19 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
                 android_ripple={busy ? undefined : { color: c.subtle }}
                 style={({ pressed }) => [styles.optionMain, { backgroundColor: pressed && !busy ? c.subtle : 'transparent' }]}
               >
-                <View style={[styles.radioOuter, { borderColor: active ? c.accent : c.controlBorder }]}>
-                  {active ? <View style={[styles.radioDot, { backgroundColor: c.accent }]} /> : null}
+                <View style={[styles.radioOuter, { borderColor: active ? (busy ? c.disabledIcon : c.accent) : c.controlBorder }]}>
+                  {active ? <View style={[styles.radioDot, { backgroundColor: busy ? c.disabledIcon : c.accent }]} /> : null}
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[theme.typography.rowLabel, { color: c.text }]} numberOfLines={1}>{ws.name}</Text>
-                  {active ? <Text style={[theme.typography.metadata, { color: c.accent, marginTop: 2 }]}>Activo</Text> : null}
+                  <Text style={[theme.typography.rowLabel, { color: busy ? c.disabledText : c.text }]} numberOfLines={2}>{ws.name}</Text>
+                  {active ? <Text style={[theme.typography.metadata, { color: busy ? c.disabledText : c.accent, marginTop: 2 }]}>Activo</Text> : null}
                 </View>
-                {active ? <Icon name="check" size={20} color={c.accent} /> : null}
+                {active ? <Icon name="check" size={20} color={busy ? c.disabledIcon : c.accent} /> : null}
               </Pressable>
               <IconButton
                 icon="edit"
                 label={`Renombrar ${ws.name}`}
-                size={MIN_TARGET}
+                size={ACTION_TARGET}
                 iconSize={18}
                 onPress={() => startRename(ws)}
                 disabled={busy}
@@ -320,7 +321,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
                 <IconButton
                   icon="trash"
                   label={`Eliminar ${ws.name}`}
-                  size={MIN_TARGET}
+                  size={ACTION_TARGET}
                   iconSize={18}
                   color={c.danger}
                   onPress={() => confirmDelete(ws)}

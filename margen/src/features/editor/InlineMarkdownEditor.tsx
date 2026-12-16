@@ -9,6 +9,10 @@ import { MarkdownPreview, type OpenLink } from './MarkdownPreview';
 import { paragraphInsertion, replaceSourceRange, type SourceRange } from './sourceRanges';
 import { anchorsForRange, resolveAnchorBlock, type EditorAnchors } from './anchorRecovery';
 import { buildFlow, type FlowBlock } from './editorFlow';
+import { scanDocumentLines, stripMediaTokens } from '@/domain/mediaTokens';
+import type { InlineSpan } from '@/domain/markdown';
+import { stripMarkdownInline } from '@/domain/text';
+import { parseMarkdownCached } from './markdownCache';
 
 export interface InlineEditorHandle {
   focus(): void;
@@ -36,29 +40,76 @@ interface Props {
 const blockTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 const blockFrame = { minHeight: blockTarget, paddingBottom: documentBlockGap };
 
-interface FlowTextBlockProps {
-  markdown: string;
-  start: number;
-  end: number;
-  theme: Theme;
-  openLink: OpenLink;
-  onToggleTask: (absoluteOffset: number) => void;
-  onActivate: (range: SourceRange) => void;
+function spansText(spans: InlineSpan[]): string {
+  return spans.map(span => span.text).join('');
 }
 
+/** Texto legible del bloque inactivo: contenido renderizado, nunca sintaxis Markdown cruda. */
+function plainMarkdownLabel(markdown: string): string {
+  const parts: string[] = [];
+  for (const block of parseMarkdownCached(markdown)) {
+    switch (block.type) {
+      case 'media':
+      case 'rule':
+        break;
+      case 'code':
+        if (block.text.trim()) parts.push(block.text);
+        break;
+      case 'callout':
+        parts.push(`${block.mark === '!' ? '¡Importante!' : 'Pregunta'}: ${spansText(block.spans)}`);
+        break;
+      case 'task':
+        parts.push(`${block.checked ? 'Tarea completada' : 'Tarea pendiente'}: ${spansText(block.spans)}`);
+        break;
+      case 'heading':
+      case 'quote':
+      case 'paragraph':
+        parts.push(spansText(block.spans));
+        break;
+      case 'list':
+        for (const item of block.items) parts.push(spansText(item));
+        break;
+    }
+  }
+  return parts.join('\n').trim() || stripMarkdownInline(stripMediaTokens(markdown)).trim() || markdown.trim();
+}
+
+/** Un bloque es código solo si no contiene ninguna línea de prosa. */
+function isCodeOnly(text: string): boolean {
+  if (!text.trim()) return false;
+  let hasProse = false;
+  scanDocumentLines(text, item => {
+    if (item.kind === 'text' && item.line.trim()) hasProse = true;
+  });
+  return !hasProse;
+}
+
+interface FlowTextBlockProps {
+  blockKey: string;
+  markdown: string;
+  theme: Theme;
+  openLink: OpenLink;
+  onToggleTask: (blockKey: string, offset: number) => void;
+  onActivate: (blockKey: string) => void;
+}
+
+/** Los offsets vigentes se resuelven por clave desde el flujo actual, no como props. */
 const FlowTextBlock = React.memo(function FlowTextBlock({
-  markdown, start, end, theme, openLink, onToggleTask, onActivate,
+  blockKey, markdown, theme, openLink, onToggleTask, onActivate,
 }: FlowTextBlockProps) {
+  const plain = useMemo(() => plainMarkdownLabel(markdown), [markdown]);
+  const toggleTask = useCallback((offset: number) => onToggleTask(blockKey, offset), [blockKey, onToggleTask]);
   return (
     <Pressable
+      accessible={false}
       accessibilityRole="button"
-      accessibilityLabel={markdown}
+      accessibilityLabel={plain}
       accessibilityHint="Toca para editar este bloque"
-      onPress={() => onActivate({ start, end })}
+      onPress={() => onActivate(blockKey)}
       style={({ pressed }) => [blockFrame, { backgroundColor: pressed ? theme.colors.subtle : 'transparent' }]}
     >
       <MarkdownPreview markdown={markdown} theme={theme} interactive={false} openLink={openLink}
-        onToggleTask={offset => onToggleTask(start + offset)} embedded />
+        onToggleTask={toggleTask} embedded />
     </Pressable>
   );
 });
@@ -88,6 +139,8 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
   onToggleTaskRef.current = onToggleTask;
 
   const flow = useMemo(() => buildFlow(value), [value]);
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
   const resolution = useMemo(
     () => resolveAnchorBlock(value, anchors, selection ?? lastSelectionRef.current),
     [value, anchors, selection],
@@ -110,7 +163,14 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
   }, []);
 
   const handleOpenLink = useCallback<OpenLink>((kind, target) => openLinkRef.current(kind, target), []);
-  const handleToggleTask = useCallback((offset: number) => onToggleTaskRef.current(offset), []);
+  const handleToggleTask = useCallback((blockKey: string, offset: number) => {
+    const block = flowRef.current.find(item => item.key === blockKey && item.kind === 'text');
+    if (block) onToggleTaskRef.current(block.start + offset);
+  }, []);
+  const handleActivateBlock = useCallback((blockKey: string) => {
+    const block = flowRef.current.find(item => item.key === blockKey && item.kind === 'text');
+    if (block) activate({ start: block.start, end: block.end });
+  }, [activate]);
 
   function insertParagraphAfter(offset: number) {
     // Focus an empty virtual block. Merely tapping to write never dirties the note.
@@ -160,13 +220,12 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
       return (
         <FlowTextBlock
           key={block.key}
+          blockKey={block.key}
           markdown={block.markdown ?? ''}
-          start={block.start}
-          end={block.end}
           theme={theme}
           openLink={handleOpenLink}
           onToggleTask={handleToggleTask}
-          onActivate={activate}
+          onActivate={handleActivateBlock}
         />
       );
     });
@@ -177,6 +236,14 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
 
   const activeText = range ? value.slice(range.start, range.end) : '';
   const spans = useMemo(() => liveMarkdown(activeText), [activeText]);
+  const activeIsCode = useMemo(() => isCodeOnly(activeText), [activeText]);
+  const textBlocks = useMemo(() => flow.filter((b) => b.kind === 'text'), [flow]);
+  const activeLabel = useMemo(() => {
+    if (!range || !textBlocks.length) return 'Bloque editable de la nota';
+    const beforeCount = textBlocks.filter((b) => b.end <= range.start).length;
+    const position = Math.min(Math.max(beforeCount + 1, 1), textBlocks.length);
+    return `Bloque editable de la nota, bloque ${position} de ${textBlocks.length}`;
+  }, [range, textBlocks]);
   // Fabric adjusts selection while reconciling attributed text. Apply an explicit
   // command's selection after that adjustment, never over a later keystroke.
   const revision = useRef(0);
@@ -202,7 +269,7 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             autoFocus
             selectionColor={theme.colors.accent}
             underlineColorAndroid="transparent"
-            autoCorrect={false}
+            autoCorrect={!activeIsCode}
             onChangeText={(text) => {
               revision.current++;
               if (pendingParagraph.current && range.start === range.end) {
@@ -237,7 +304,7 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             textAlignVertical="top"
             placeholder="Escribe o usa / para ver comandos"
             placeholderTextColor={theme.colors.muted}
-            accessibilityLabel="Bloque de nota editable"
+            accessibilityLabel={activeLabel}
             accessibilityHint="Markdown del bloque activo"
             testID="editor-input"
             style={[

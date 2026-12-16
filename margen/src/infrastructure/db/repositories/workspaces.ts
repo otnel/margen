@@ -76,6 +76,10 @@ export async function deleteWorkspace(id: string): Promise<{ localUris: string[]
         'DELETE FROM notes_fts WHERE workspace_id = ? OR note_id IN (SELECT id FROM notes WHERE workspace_id = ?)',
         [id, id],
       );
+      await txn.runAsync(
+        'DELETE FROM notes_fts_map WHERE workspace_id = ? OR note_id IN (SELECT id FROM notes WHERE workspace_id = ?)',
+        [id, id],
+      );
     }
     await txn.runAsync(
       'DELETE FROM note_tags WHERE workspace_id = ? OR note_id IN (SELECT id FROM notes WHERE workspace_id = ?)',

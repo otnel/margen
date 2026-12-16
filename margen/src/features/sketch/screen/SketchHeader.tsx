@@ -1,7 +1,9 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useRef } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
+import type { IconName } from '@/components/Icon';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import type { SaveState } from './sketchScreenTypes';
 
 interface SketchHeaderProps {
@@ -16,6 +18,9 @@ interface SketchHeaderProps {
   onUndo: () => void;
   onRedo: () => void;
   onExport: () => void;
+  /** Icono y etiqueta de regreso según el origen del boceto. */
+  backIcon?: IconName;
+  backLabel?: string;
 }
 
 export function SketchHeader({
@@ -30,10 +35,33 @@ export function SketchHeader({
   onUndo,
   onRedo,
   onExport,
+  backIcon = Platform.OS === 'ios' ? 'chevron-left' : 'arrow-left',
+  backLabel = 'Volver',
 }: SketchHeaderProps) {
   const theme = useTheme();
   const c = theme.colors;
-  const statusLabel = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'Sin guardar' : '';
+  const statusLabel = exporting
+    ? 'Exportando…'
+    : saveState === 'saving'
+      ? 'Guardando…'
+      : saveState === 'error'
+        ? 'Sin guardar'
+        : '';
+  const statusIsError = !exporting && saveState === 'error';
+
+  // Anunciar cambios de guardado (iOS no lee liveRegion); omite el estado
+  // «saved» inicial al abrir un boceto existente.
+  const sawSavingRef = useRef(false);
+  if (saveState === 'saving') sawSavingRef.current = true;
+  const saveAnnouncement = saveState === 'saving'
+    ? 'Guardando boceto.'
+    : saveState === 'error'
+      ? 'No se pudo guardar el boceto.'
+      : saveState === 'saved' && sawSavingRef.current
+        ? 'Boceto guardado.'
+        : null;
+  useAnnounceChange(saveAnnouncement);
+
   return (
     <View
       style={[
@@ -45,7 +73,7 @@ export function SketchHeader({
         },
       ]}
     >
-      <IconButton icon="chevron-down" label="Volver a la nota" onPress={onBack} testID="sketch-back" />
+      <IconButton icon={backIcon} label={backLabel} onPress={onBack} testID="sketch-back" />
       <View style={styles.headerTitle}>
         <Text
           accessibilityRole="header"
@@ -56,7 +84,10 @@ export function SketchHeader({
         </Text>
         {statusLabel ? (
           <Text
-            style={[theme.typography.caption, { color: saveState === 'error' ? c.danger : c.muted }]}
+            style={[
+              theme.typography.caption,
+              { color: statusIsError ? c.danger : c.muted },
+            ]}
             accessibilityLiveRegion="polite"
           >
             {statusLabel}
@@ -80,21 +111,38 @@ export function SketchHeader({
 interface SketchSaveBannerProps {
   message: string | null;
   onRetry: () => void;
+  leftInset?: number;
+  rightInset?: number;
 }
 
 /** Aviso persistente de guardado fallido; no bloquea el dibujo. */
-export function SketchSaveBanner({ message, onRetry }: SketchSaveBannerProps) {
+export function SketchSaveBanner({
+  message,
+  onRetry,
+  leftInset = 0,
+  rightInset = 0,
+}: SketchSaveBannerProps) {
   const theme = useTheme();
   const c = theme.colors;
-  if (!message) return null;
   const label = 'Sin guardar — tus cambios siguen aquí';
+  useAnnounceChange(message ? `${label}. ${message}` : null);
+  if (!message) return null;
   return (
     <View
+      accessibilityRole="alert"
       accessibilityLiveRegion="assertive"
-      style={[styles.banner, { backgroundColor: c.surface, borderColor: c.danger }]}
+      style={[
+        styles.banner,
+        {
+          backgroundColor: c.surface,
+          borderColor: c.danger,
+          marginLeft: Math.max(leftInset, 12),
+          marginRight: Math.max(rightInset, 12),
+        },
+      ]}
     >
       <Text
-        accessibilityLabel={message ? `${label}. ${message}` : label}
+        accessibilityLabel={`${label}. ${message}`}
         style={[theme.typography.metadata, { color: c.danger, flex: 1, minWidth: 160 }]}
       >
         {label}
@@ -108,7 +156,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 2, paddingBottom: 4 },
   headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: 6 },
   banner: {
-    marginHorizontal: 12,
     marginBottom: 8,
     borderWidth: 1,
     borderRadius: 8,

@@ -1,8 +1,10 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { IconButton } from '@/components/buttons';
-import type { IconName } from '@/components/Icon';
+import { Icon, type IconName } from '@/components/Icon';
 import { useTheme } from '@/design/theme';
+import { spacing } from '@/design/tokens';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import type { SaveState } from './useNoteDocument';
 
 export interface EditorHeaderProps {
@@ -19,7 +21,21 @@ export interface EditorHeaderProps {
   onOpenMenu: () => void;
 }
 
-/** Encabezado del editor: regreso, estado de guardado estable y acciones discretas. */
+type SaveStatus = { kind: 'saving' | 'error' | 'saved'; label: string };
+
+function saveStatusFor(state: SaveState): SaveStatus | null {
+  if (state === 'saving') return { kind: 'saving', label: 'Guardando…' };
+  if (state === 'error') return { kind: 'error', label: 'No se guardó' };
+  if (state === 'saved') return { kind: 'saved', label: 'Guardado' };
+  return null;
+}
+
+/**
+ * Encabezado del editor: regreso, estado de guardado estable y acciones discretas.
+ * El estado ocupa el espacio flexible restante; en pantallas estrechas o con texto
+ * ampliado se compacta a icono/indicador manteniendo la etiqueta accesible y el
+ * anuncio del cambio. Los botones nunca se encogen ni desbordan en 320 dp.
+ */
 export function EditorHeader({
   previewMode,
   backIcon,
@@ -35,20 +51,58 @@ export function EditorHeader({
 }: EditorHeaderProps) {
   const theme = useTheme();
   const c = theme.colors;
-  const label = saveState === 'saving' ? 'Guardando…' : saveState === 'error' ? 'No se guardó' : '';
-  const color = saveState === 'error' ? c.danger : c.muted;
+  const { fontScale } = useWindowDimensions();
+  const [slotWidth, setSlotWidth] = useState(0);
+  const status = saveStatusFor(saveState);
+  const label = status?.label ?? '';
+  useAnnounceChange(label || null);
+
+  const handleSlotLayout = useCallback((event: LayoutChangeEvent) => {
+    setSlotWidth(event.nativeEvent.layout.width);
+  }, []);
+
+  // Antes de medir se muestra la etiqueta; el contenedor flexible la trunca sin
+  // desbordar la fila. Tras medir, se oculta si no cabe completa (nunca «Guar…»).
+  const estimatedTextWidth = label.length * 7.4 * Math.max(1, fontScale);
+  const showStatusText = slotWidth === 0 || slotWidth >= estimatedTextWidth + 30;
+
   return (
     <View style={styles.header}>
       <IconButton icon={backIcon} label={backLabel} onPress={onBack} testID="editor-back" />
-      <View style={{ flex: 1 }} />
-      <View style={styles.statusSlot}>
-        <Text
-          style={[theme.typography.metadata, { color }]}
-          numberOfLines={1}
-          accessibilityLiveRegion="polite"
-        >
-          {label}
-        </Text>
+      <View style={styles.statusSlot} onLayout={handleSlotLayout}>
+        {status ? (
+          <View
+            style={styles.statusContent}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={status.label}
+            accessibilityLiveRegion="polite"
+          >
+            {status.kind === 'saving' ? (
+              <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <ActivityIndicator size="small" color={c.muted} />
+              </View>
+            ) : (
+              <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <Icon
+                  name={status.kind === 'error' ? 'warning' : 'check'}
+                  size={theme.iconSizes.sm}
+                  color={status.kind === 'error' ? c.danger : c.success}
+                />
+              </View>
+            )}
+            {showStatusText ? (
+              <Text
+                style={[theme.typography.metadata, styles.statusText, { color: status.kind === 'error' ? c.danger : c.muted }]}
+                numberOfLines={1}
+                importantForAccessibility="no"
+                accessibilityElementsHidden
+              >
+                {status.label}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
       {!previewMode && (canUndo || canRedo) ? (
         <>
@@ -65,6 +119,25 @@ export function EditorHeader({
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 6, minHeight: 52 },
-  statusSlot: { width: 88, alignItems: 'flex-end', justifyContent: 'center', flexShrink: 0 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    gap: spacing.xs,
+    minHeight: 52,
+  },
+  statusSlot: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingRight: spacing.xs,
+  },
+  statusContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    maxWidth: '100%',
+  },
+  statusText: { flexShrink: 1 },
 });

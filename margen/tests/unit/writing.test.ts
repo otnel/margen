@@ -81,6 +81,29 @@ describe('escritura contextual', () => {
     expect(writingTrigger('/abc', { start: 2, end: 2 })).toBeNull();
     expect(atEnd('~~~md\n/ref\n~~~\n@idea')?.query).toBe('idea');
   });
+  test('los disparadores se limitan a la línea y a una ventana acotada sin falsos positivos', () => {
+    const longLine = 'a'.repeat(3000) + ' /tí';
+    expect(writingTrigger(longLine, caret(longLine))).toEqual({ start: 3001, end: 3004, kind: '/', query: 'ti' });
+    const boundary = 'x'.repeat(2500) + '/' + 'a'.repeat(1999);
+    expect(writingTrigger(boundary, caret(boundary))).toBeNull();
+    const spaced = 'x'.repeat(2499) + ' /' + 'a'.repeat(1999);
+    expect(writingTrigger(spaced, caret(spaced))).toEqual({
+      start: 2500, end: spaced.length, kind: '/', query: 'a'.repeat(1999),
+    });
+    expect(atEnd('a /x\nb')).toBeNull();
+    const crlf = 'uno\r\n' + 'a'.repeat(2500) + ' /ok';
+    expect(atEnd(crlf)).toMatchObject({ kind: '/', query: 'ok' });
+  });
+  test('la detección de código sigue siendo correcta con cercas lejanas en documentos largos', () => {
+    const fenced = 'intro\n\n' + 'a'.repeat(2500) + '\n```\n' + 'b'.repeat(2500) + '\n/ref';
+    expect(atEnd(fenced)).toBeNull();
+    const closed = '```\ncode\n```\n' + 'a'.repeat(2500) + ' /ok';
+    expect(atEnd(closed)).toMatchObject({ kind: '/', query: 'ok' });
+    const inline = 'usa \x60x\x60 y /ok';
+    expect(atEnd(inline)).toMatchObject({ kind: '/', query: 'ok' });
+    const unclosed = '\x60' + 'a'.repeat(2500) + ' /x';
+    expect(atEnd(unclosed)).toBeNull();
+  });
   test('una operación deshacible sustituye solo el comando sin perder CRLF ni sufijo', () => {
     const prefix = '💡\r\n/tit';
     const body = prefix + '\r\n\r\nDespués';

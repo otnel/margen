@@ -67,7 +67,7 @@ function addTag(db: Database, workspaceId: string, noteId: string, key: string, 
 
 describe('esquema v3', () => {
   test('migración incremental, idempotente y con índices esperados', () => {
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
     const db = new Database(':memory:');
     try {
       db.exec(SCHEMA_V1_SQL);

@@ -283,7 +283,7 @@ describe('sketchScreenTypes constantes y utilidades', () => {
     expect(fmt(360)).toBe('360');
   });
 
-  test('parseNum acepta coma decimal, signos y espacios; rechaza entradas incompletas', () => {
+  test('parseNum acepta coma decimal, signos y espacios; rechaza prefijos y exponentes', () => {
     expect(parseNum('12')).toBe(12);
     expect(parseNum(' -3.5 ')).toBe(-3.5);
     expect(parseNum('+4')).toBe(4);
@@ -291,9 +291,11 @@ describe('sketchScreenTypes constantes y utilidades', () => {
     expect(parseNum('-.5')).toBe(-0.5);
     expect(parseNum('12,5')).toBe(12.5);
     expect(parseNum(' 0,25 ')).toBe(0.25);
-    expect(parseNum('1e3')).toBe(1000);
     expect(parseNum('0')).toBe(0);
-    for (const invalid of ['', ' ', '-', '.', '-.', 'abc', '1,2,3', '1.2.3', 'NaN', 'Infinity', '-Infinity', '1e', '1 2']) {
+    for (const invalid of [
+      '', ' ', '-', '.', '-.', 'abc', '1,2,3', '1.2.3', 'NaN', 'Infinity', '-Infinity', '1e', '1 2',
+      '1e3', '1E3', '2e-3', '0x10', '0X10', '+0x10', '-0x10', '0b101', '0B11', '0o17', '0O7', '12,5e1',
+    ]) {
       expect(parseNum(invalid)).toBeNull();
     }
   });

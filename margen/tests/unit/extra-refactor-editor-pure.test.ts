@@ -12,6 +12,7 @@ import {
   markdownCacheSize,
   parseMarkdownCached,
 } from '../../src/features/editor/markdownCache';
+import { monoFontFamily } from '../../src/features/editor/documentPresentation';
 
 const media = (id: string, width?: number) =>
   width === undefined ? `![margen](adjunto://${id})` : `![margen](adjunto://${id}?w=${width})`;
@@ -184,6 +185,25 @@ describe('anchorRecovery.editableTextRanges', () => {
     expect(editableTextRanges(source)).toEqual([]);
   });
 
+  test('excluye medios adyacentes a texto sin línea en blanco', () => {
+    const token = media('a');
+    const interleaved = `Antes\n${token}\nDespués`;
+    expect(editableTextRanges(interleaved)).toEqual([
+      { start: 0, end: 5 },
+      { start: interleaved.indexOf('Después'), end: interleaved.length },
+    ]);
+    expect(editableTextRanges(`Uno\n${token}`)).toEqual([{ start: 0, end: 3 }]);
+    const after = `${token}\nDos`;
+    expect(editableTextRanges(after)).toEqual([
+      { start: after.indexOf('Dos'), end: after.length },
+    ]);
+    expect(editableTextRanges(`Antes\n${token}\n`)).toEqual([{ start: 0, end: 5 }]);
+    expect(editableTextRanges(`   \n${token}\n   `)).toEqual([]);
+    const block = blockRangeAt(interleaved, { start: 2, end: 2 });
+    expect(block).toEqual({ start: 0, end: 5 });
+    expect(interleaved.slice(block!.start, block!.end)).toBe('Antes');
+  });
+
   test('un bloque de código con líneas en blanco sigue siendo editable y literal', () => {
     const fenced = '```\n![margen](adjunto://a)\n\ncode\n```';
     expect(editableTextRanges(fenced)).toEqual([{ start: 0, end: fenced.length }]);
@@ -322,6 +342,57 @@ describe('anchorRecovery.resolveAnchorBlock', () => {
     expect(source.slice(fromSecond!.range.start, fromSecond!.range.end)).toBe('fin 🌎');
   });
 
+  test('insertar texto en un borde del bloque anclado marca recuperación y no lo traga', () => {
+    const before = 'Uno\n\nDos';
+    const anchors = anchorsForRange(before, { start: 5, end: 8 });
+    const after = 'Uno\n\nNuevo\n\nDos';
+    const start = after.indexOf('Dos');
+    const result = resolveAnchorBlock(after, anchors, { start: start + 1, end: start + 1 });
+    expect(result?.recovered).toBe(true);
+    expect(result?.range).toEqual({ start, end: after.length });
+    expect(after.slice(result!.range.start, result!.range.end)).toBe('Dos');
+    expect(result?.anchors).toEqual(anchorsForRange(after, result!.range));
+  });
+
+  test('insertar un medio en un borde del bloque anclado no deja el medio dentro del rango editable', () => {
+    const before = 'Uno\n\nDos';
+    const anchors = anchorsForRange(before, { start: 5, end: 8 });
+    const token = media('a');
+    const after = `Uno\n\n${token}\n\nDos`;
+    const start = after.indexOf('Dos');
+    const result = resolveAnchorBlock(after, anchors, { start: start + 1, end: start + 1 });
+    expect(result?.recovered).toBe(true);
+    expect(result?.range).toEqual({ start, end: after.length });
+    expect(after.slice(result!.range.start, result!.range.end)).toBe('Dos');
+
+    // Insertar al final del bloque tampoco captura el medio nuevo.
+    const atEnd = `Uno\n\nDos\n\n${token}`;
+    const endResult = resolveAnchorBlock(atEnd, anchors, { start: 6, end: 6 });
+    expect(endResult?.recovered).toBe(true);
+    expect(endResult?.range).toEqual({ start: 5, end: 8 });
+    expect(atEnd.slice(endResult!.range.start, endResult!.range.end)).toBe('Dos');
+  });
+
+  test('insertar contenido al inicio del primer bloque no lo fusiona con el bloque siguiente', () => {
+    const before = 'Primero\n\nSegundo';
+    const anchors = anchorsForRange(before, { start: 0, end: 7 });
+    const after = 'Nuevo\n\nPrimero\n\nSegundo';
+    const start = after.indexOf('Primero');
+    const result = resolveAnchorBlock(after, anchors, { start: start + 2, end: start + 2 });
+    expect(result?.recovered).toBe(true);
+    expect(result?.range).toEqual({ start, end: start + 7 });
+    expect(after.slice(result!.range.start, result!.range.end)).toBe('Primero');
+  });
+
+  test('un cambio dentro del bloque anclado sigue resolviendo directo', () => {
+    const before = 'Uno\n\nDos';
+    const anchors = anchorsForRange(before, { start: 5, end: 8 });
+    const after = 'Uno\n\nD';
+    const result = resolveAnchorBlock(after, anchors, { start: 6, end: 6 });
+    expect(result?.recovered).toBe(false);
+    expect(result?.range).toEqual({ start: 5, end: 6 });
+  });
+
   test('sin selección los anclajes inválidos devuelven null', () => {
     expect(resolveAnchorBlock('Otro', { prefix: 'Uno', suffix: '' }, null)).toBeNull();
     expect(resolveAnchorBlock('Otro', { prefix: 'Uno', suffix: '' }, undefined)).toBeNull();
@@ -358,6 +429,15 @@ describe('anchorRecovery.resolveAnchorBlock', () => {
 
   test('documento sin bloques de texto editables no recupera nada', () => {
     expect(resolveAnchorBlock(media('a'), { prefix: 'x', suffix: 'y' }, { start: 3, end: 3 })).toBeNull();
+  });
+});
+
+describe('tipografía monoespaciada compartida', () => {
+  test('usa Menlo en iOS y monospace en Android y el resto', () => {
+    expect(monoFontFamily('ios')).toBe('Menlo');
+    expect(monoFontFamily('android')).toBe('monospace');
+    expect(monoFontFamily('web')).toBe('monospace');
+    expect(monoFontFamily('windows')).toBe('monospace');
   });
 });
 

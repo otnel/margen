@@ -10,6 +10,11 @@ const headingSizes: Record<HeadingLevel, number> = {
   6: 16,
 };
 
+/** Una sola familia monoespaciada por plataforma (Menlo en iOS, monospace en el resto). */
+export function monoFontFamily(platform: string): string {
+  return platform === 'ios' ? 'Menlo' : 'monospace';
+}
+
 /** Shared typography and spacing for both reading and editing the document. */
 export function headingMetrics(level: HeadingLevel) {
   const fontSize = headingSizes[level] ?? headingSizes[6];

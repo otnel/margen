@@ -1,10 +1,31 @@
-import React from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Icon } from '@/components/Icon';
-import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import React, { useCallback, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type PressableProps,
+} from 'react-native';
+import { Icon, type IconName } from '@/components/Icon';
+import { Sheet } from '@/components/Sheet';
+import { focusRingStyle, useFocusRing, withAlpha } from '@/components/interaction';
+import {
+  controlPressedOpacity,
+  iconSizes,
+  layout,
+  radius,
+  spacing,
+  touchTarget,
+  touchTargetAndroid,
+} from '@/design/tokens';
 import { useTheme } from '@/design/theme';
+import { useAnnounce } from '@/hooks/useAnnounce';
 import {
   sketchAuxToolMeta,
+  sketchInstrumentMeta,
   sketchScaleLabel,
   sketchToolMeta,
   sketchToolOrder,
@@ -13,7 +34,7 @@ import {
 import type { SketchEditorTool } from './sketchScreenTypes';
 
 const target = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
-const AUX_MODES: readonly SketchEditorTool[] = ['measure', 'protractor'];
+const AUX_MODES: readonly ('measure' | 'protractor')[] = ['measure', 'protractor'];
 
 interface SketchToolsBarProps {
   tool: SketchEditorTool;
@@ -28,7 +49,186 @@ interface SketchToolsBarProps {
   onFit: () => void;
 }
 
-/** Barra de instrumentos: seis herramientas base + medir, transportador, cuadrícula y zoom. */
+interface ToolButtonProps {
+  icon: IconName;
+  /** Nombre accesible; por defecto el texto visible. */
+  label: string;
+  hint?: string;
+  selected?: boolean;
+  checked?: boolean;
+  expanded?: boolean;
+  role?: 'button' | 'switch';
+  iconSize?: number;
+  /** Texto visible opcional (p. ej. «Más» o el porcentaje de zoom). */
+  text?: string;
+  textVariant?: 'label' | 'metadata';
+  onPress: () => void;
+  testID?: string;
+  accessibilityActions?: PressableProps['accessibilityActions'];
+  onAccessibilityAction?: PressableProps['onAccessibilityAction'];
+}
+
+/**
+ * Botón de instrumento: objetivo 44/48, ripple Android, foco visible y
+ * selección indicada con fondo + borde + marca de verificación (no solo color).
+ */
+function ToolButton({
+  icon,
+  label,
+  hint,
+  selected,
+  checked,
+  expanded,
+  role = 'button',
+  iconSize = 23,
+  text,
+  textVariant = 'label',
+  onPress,
+  testID,
+  accessibilityActions,
+  onAccessibilityAction,
+}: ToolButtonProps) {
+  const theme = useTheme();
+  const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
+  const isActive = role === 'switch' ? !!checked : !!selected;
+  const state = role === 'switch'
+    ? { checked: !!checked }
+    : { selected: !!selected, ...(expanded !== undefined ? { expanded } : {}) };
+  return (
+    <Pressable
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={state}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={onAccessibilityAction}
+      onPress={onPress}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      testID={testID}
+      android_ripple={{ color: withAlpha(c.accent, theme.scheme === 'dark' ? 0.2 : 0.12) }}
+      style={({ pressed }) => [
+        styles.target,
+        text ? styles.targetWithLabel : null,
+        {
+          backgroundColor: isActive ? c.accentSoft : pressed ? c.subtle : 'transparent',
+          borderColor: isActive ? c.accent : 'transparent',
+        },
+        pressed ? { opacity: controlPressedOpacity, transform: [{ scale: 0.96 }] } : null,
+        focusRingStyle(c.accent, focused),
+      ]}
+    >
+      <View style={styles.targetContent}>
+        <Icon name={icon} size={iconSize} color={isActive ? c.accent : c.text} />
+        {text ? (
+          <Text
+            style={[
+              textVariant === 'metadata' ? theme.typography.metadata : theme.typography.label,
+              {
+                color: isActive ? c.accent : c.text,
+                fontVariant: textVariant === 'metadata' ? ['tabular-nums'] : undefined,
+              },
+            ]}
+          >
+            {text}
+          </Text>
+        ) : null}
+        {text && isActive ? <Icon name="check" size={12} color={c.accent} /> : null}
+      </View>
+      {!text && isActive ? (
+        <View pointerEvents="none" style={styles.activeBadge}>
+          <Icon name="check" size={12} color={c.accent} />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+interface SheetRowProps {
+  icon: IconName;
+  label: string;
+  description: string;
+  active?: boolean;
+  checked?: boolean;
+  role?: 'button' | 'switch';
+  onPress: () => void;
+  testID?: string;
+  hideDivider?: boolean;
+}
+
+function SheetRow({
+  icon,
+  label,
+  description,
+  active,
+  checked,
+  role = 'button',
+  onPress,
+  testID,
+  hideDivider,
+}: SheetRowProps) {
+  const theme = useTheme();
+  const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
+  const isActive = role === 'switch' ? !!checked : !!active;
+  const state = role === 'switch' ? { checked: !!checked } : { selected: !!active };
+  return (
+    <Pressable
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      accessibilityHint={description}
+      accessibilityState={state}
+      onPress={onPress}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      testID={testID}
+      android_ripple={{ color: c.divider }}
+      style={({ pressed }) => [
+        styles.sheetRow,
+        {
+          borderBottomWidth: hideDivider ? 0 : StyleSheet.hairlineWidth,
+          borderBottomColor: c.divider,
+          backgroundColor: pressed ? c.subtle : isActive ? c.accentSoft : 'transparent',
+        },
+        focusRingStyle(c.accent, focused, -2),
+      ]}
+    >
+      <View
+        style={[
+          styles.sheetIcon,
+          {
+            borderColor: isActive ? c.accent : 'transparent',
+            backgroundColor: isActive ? c.surface : 'transparent',
+          },
+        ]}
+      >
+        <Icon name={icon} size={iconSizes.lg} color={isActive ? c.accent : c.text} />
+      </View>
+      <View style={styles.sheetText}>
+        <Text style={[theme.typography.rowLabel, { color: c.text }]}>{label}</Text>
+        <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 2 }]}>{description}</Text>
+      </View>
+      {role === 'switch' ? (
+        <View
+          style={[
+            styles.switchBox,
+            {
+              borderColor: isActive ? c.accent : c.controlBorder,
+              backgroundColor: isActive ? c.accent : 'transparent',
+            },
+          ]}
+        >
+          {isActive ? <Icon name="check" size={14} color={c.onAccent} /> : null}
+        </View>
+      ) : isActive ? (
+        <Icon name="check" size={iconSizes.md} color={c.accent} />
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** Barra de instrumentos: seis herramientas base, zoom y ajustar; auxiliares en «Más». */
 export function SketchToolsBar({
   tool,
   gridEnabled,
@@ -44,58 +244,46 @@ export function SketchToolsBar({
   const theme = useTheme();
   const c = theme.colors;
   const zoomLabel = sketchScaleLabel(scale);
-  const pressedFeedback = (pressed: boolean) =>
-    pressed ? { opacity: controlPressedOpacity, transform: [{ scale: 0.96 }] } : null;
+  const announce = useAnnounce();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [contentWidth, setContentWidth] = useState(0);
+  const overflowing = contentWidth > viewportWidth + 1;
+  const auxActive = tool === 'measure' || tool === 'protractor';
+  const moreActive = auxActive || gridEnabled;
+
+  const handleScrollLayout = useCallback((event: LayoutChangeEvent) => {
+    setViewportWidth(event.nativeEvent.layout.width);
+  }, []);
+  const handleContentSizeChange = useCallback((width: number) => {
+    setContentWidth(width);
+  }, []);
+
+  const toggleGrid = () => {
+    announce(gridEnabled ? 'Cuadrícula desactivada' : 'Cuadrícula activada');
+    onToggleGrid();
+  };
 
   const renderTool = (key: SketchTool) => {
-    const item = sketchToolMeta[key];
+    const meta = sketchInstrumentMeta[key];
     const active = tool === key;
     return (
-      <Pressable
+      <ToolButton
         key={key}
-        accessibilityRole="button"
-        accessibilityLabel={item.label}
-        accessibilityHint={item.hint}
-        accessibilityState={{ selected: active }}
-        testID={`sketch-tool-${key}`}
+        icon={sketchToolMeta[key].icon}
+        label={meta.label}
+        hint={meta.hint}
+        selected={active}
         onPress={() => onTool(key)}
-        style={({ pressed }) => [
-          styles.target,
-          { backgroundColor: active ? c.accentSoft : pressed ? c.subtle : 'transparent' },
-          pressedFeedback(pressed),
-        ]}
-      >
-        <Icon name={item.icon} size={23} color={active ? c.accent : c.text} />
-        {active ? <View pointerEvents="none" style={[styles.activeMark, { backgroundColor: c.accent }]} /> : null}
-      </Pressable>
+        testID={`sketch-tool-${key}`}
+      />
     );
   };
 
-  const renderAuxTool = (key: 'measure' | 'protractor') => {
-    const item = sketchAuxToolMeta[key];
-    const active = tool === key;
-    return (
-      <Pressable
-        key={key}
-        accessibilityRole="button"
-        accessibilityLabel={item.label}
-        accessibilityHint={item.hint}
-        accessibilityState={{ selected: active }}
-        testID={`sketch-tool-${key}`}
-        onPress={() => onTool(key)}
-        style={({ pressed }) => [
-          styles.target,
-          { backgroundColor: active ? c.accentSoft : pressed ? c.subtle : 'transparent' },
-          pressedFeedback(pressed),
-        ]}
-      >
-        <Icon name={item.icon} size={22} color={active ? c.accent : c.text} />
-        {active ? <View pointerEvents="none" style={[styles.activeMark, { backgroundColor: c.accent }]} /> : null}
-      </Pressable>
-    );
-  };
+  const moreLabel = `Más instrumentos${
+    auxActive ? `, activo: ${sketchInstrumentMeta[tool].label}` : ''
+  }${gridEnabled ? ', cuadrícula activada' : ''}`;
 
-  const gridMeta = sketchAuxToolMeta.grid;
   return (
     <View
       accessibilityRole="toolbar"
@@ -106,69 +294,59 @@ export function SketchToolsBar({
           borderTopColor: c.divider,
           backgroundColor: c.canvas,
           paddingBottom: bottomInset,
-          paddingLeft: Math.max(leftInset, 4),
-          paddingRight: Math.max(rightInset, 4),
+          paddingLeft: Math.max(leftInset, spacing.xs),
+          paddingRight: Math.max(rightInset, spacing.xs),
         },
       ]}
     >
       <View style={styles.row}>
         <ScrollView
           horizontal
-          showsHorizontalScrollIndicator
+          showsHorizontalScrollIndicator={overflowing}
           keyboardShouldPersistTaps="always"
           style={styles.scroll}
           contentContainerStyle={styles.controls}
+          onLayout={handleScrollLayout}
+          onContentSizeChange={handleContentSizeChange}
         >
           {sketchToolOrder.map(renderTool)}
           <View style={[styles.separator, { backgroundColor: c.divider }]} />
-          {AUX_MODES.map((key) => renderAuxTool(key as 'measure' | 'protractor'))}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gridMeta.label}
-            accessibilityHint={gridMeta.hint}
-            accessibilityState={{ selected: gridEnabled }}
-            testID="sketch-tool-grid"
-            onPress={onToggleGrid}
-            style={({ pressed }) => [
-              styles.target,
-              { backgroundColor: gridEnabled ? c.accentSoft : pressed ? c.subtle : 'transparent' },
-              pressedFeedback(pressed),
-            ]}
-          >
-            <Icon name="grid" size={22} color={gridEnabled ? c.accent : c.text} />
-            {gridEnabled ? <View pointerEvents="none" style={[styles.activeMark, { backgroundColor: c.accent }]} /> : null}
-          </Pressable>
-          <View style={[styles.separator, { backgroundColor: c.divider }]} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Alejar boceto"
+          <ToolButton
+            icon="minus"
+            iconSize={19}
+            label="Alejar boceto"
             onPress={() => onZoom(0.8)}
-            style={({ pressed }) => [
-              styles.target,
-              { backgroundColor: pressed ? c.subtle : 'transparent' },
-              pressedFeedback(pressed),
-            ]}
-          >
-            <Icon name="minus" size={19} color={c.text} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Acercar boceto"
+            testID="sketch-zoom-out"
+          />
+          <ToolButton
+            icon="plus"
+            iconSize={19}
+            label="Acercar boceto"
             onPress={() => onZoom(1.25)}
-            style={({ pressed }) => [
-              styles.target,
-              { backgroundColor: pressed ? c.subtle : 'transparent' },
-              pressedFeedback(pressed),
-            ]}
-          >
-            <Icon name="plus" size={19} color={c.text} />
-          </Pressable>
+            testID="sketch-zoom-in"
+          />
         </ScrollView>
         <View style={[styles.fixed, { borderLeftColor: c.divider }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Ajustar vista, zoom ${zoomLabel}`}
-            accessibilityHint="También puedes acercar o alejar con dos dedos"
+          <ToolButton
+            icon="more"
+            iconSize={iconSizes.lg}
+            label={moreLabel}
+            hint="Abre medir, transportador y cuadrícula."
+            text="Más"
+            selected={moreActive}
+            expanded={moreOpen}
+            onPress={() => setMoreOpen(true)}
+            testID="sketch-tool-more"
+          />
+          <ToolButton
+            icon="fit"
+            iconSize={iconSizes.md}
+            label={`Ajustar vista, zoom ${zoomLabel}`}
+            hint="También puedes acercar o alejar con dos dedos"
+            text={zoomLabel}
+            textVariant="metadata"
+            onPress={onFit}
+            testID="sketch-fit"
             accessibilityActions={[
               { name: 'increment', label: 'Acercar' },
               { name: 'decrement', label: 'Alejar' },
@@ -178,48 +356,107 @@ export function SketchToolsBar({
               if (action === 'increment') onZoom(1.25);
               if (action === 'decrement') onZoom(0.8);
             }}
-            onPress={onFit}
-            style={({ pressed }) => [
-              styles.fit,
-              { backgroundColor: pressed ? c.subtle : 'transparent' },
-              pressedFeedback(pressed),
-            ]}
-          >
-            <Icon name="fit" size={18} color={c.text} />
-            <Text style={[theme.typography.caption, { color: c.muted, fontVariant: ['tabular-nums'] }]}>
-              {zoomLabel}
-            </Text>
-          </Pressable>
+          />
         </View>
       </View>
+
+      <Sheet
+        visible={moreOpen}
+        title="Más instrumentos"
+        onClose={() => setMoreOpen(false)}
+        testID="sketch-more-sheet"
+      >
+        <View>
+          {AUX_MODES.map((key) => (
+            <SheetRow
+              key={key}
+              icon={sketchAuxToolMeta[key].icon}
+              label={sketchInstrumentMeta[key].label}
+              description={sketchInstrumentMeta[key].hint}
+              active={tool === key}
+              onPress={() => {
+                setMoreOpen(false);
+                onTool(key);
+              }}
+              testID={`sketch-tool-${key}`}
+            />
+          ))}
+          <SheetRow
+            icon={sketchAuxToolMeta.grid.icon}
+            label={sketchInstrumentMeta.grid.label}
+            description={sketchInstrumentMeta.grid.hint}
+            role="switch"
+            checked={gridEnabled}
+            onPress={toggleGrid}
+            testID="sketch-tool-grid"
+            hideDivider
+          />
+        </View>
+        <Text style={[theme.typography.caption, { color: c.muted, marginTop: spacing.md }]}>
+          La barra principal mantiene siempre lápiz, borrador, regla, compás, selección y mano.
+        </Text>
+      </Sheet>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  surface: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4 },
-  row: { width: '100%', maxWidth: 720, alignSelf: 'center', flexDirection: 'row', alignItems: 'center' },
+  surface: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.xs },
+  row: {
+    width: '100%',
+    maxWidth: layout.maxReadingColumn,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   scroll: { flex: 1 },
   controls: { flexDirection: 'row', alignItems: 'center', flexGrow: 1, paddingVertical: 2 },
   target: {
     minWidth: target,
     minHeight: target,
     paddingHorizontal: 6,
-    paddingVertical: 4,
+    paddingVertical: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 6,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
-  activeMark: { position: 'absolute', bottom: 3, width: 12, height: 2, borderRadius: 1 },
-  separator: { width: StyleSheet.hairlineWidth, height: 22, marginHorizontal: 4 },
-  fixed: { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 4, marginLeft: 4, justifyContent: 'center' },
-  fit: {
-    minWidth: target,
-    minHeight: target,
+  targetWithLabel: { paddingHorizontal: spacing.sm },
+  targetContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
+  activeBadge: { position: 'absolute', top: 3, right: 3 },
+  separator: { width: StyleSheet.hairlineWidth, height: 22, marginHorizontal: spacing.xs },
+  fixed: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    paddingLeft: spacing.xs,
+    marginLeft: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  sheetRow: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.sm,
+  },
+  sheetIcon: {
+    width: 36,
+    height: 36,
+    borderWidth: 1,
+    borderRadius: radius.control,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
+  },
+  sheetText: { flex: 1, minWidth: 0 },
+  switchBox: {
+    width: 24,
+    height: 24,
+    borderWidth: 1,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

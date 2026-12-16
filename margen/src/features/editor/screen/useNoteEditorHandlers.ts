@@ -16,6 +16,7 @@ import { formatSpanishDate } from './noteTools';
 import type { NoteDocumentApi } from './useNoteDocument';
 import type { NoteMediaApi } from './useNoteMedia';
 import type { EditorUiState } from './useEditorUiState';
+import { afterSheetClose } from './sheetTransition';
 
 /** Espera a que la hoja termine su salida antes de devolver el foco al editor. */
 const FOCUS_RESTORE_DELAY_MS = motion.feedback + 60;
@@ -32,6 +33,8 @@ export interface UseNoteEditorHandlersOptions {
   router: ImperativeRouter;
   dialog: DialogContextValue;
   showToast: (message: string) => void;
+  /** Indica si hay una hoja o búsqueda abierta para esperar su salida antes de navegar. */
+  sheetOpen?: boolean;
 }
 
 export interface NoteEditorHandlers {
@@ -71,7 +74,11 @@ export function useNoteEditorHandlers({
   router,
   dialog,
   showToast,
+  sheetOpen = false,
 }: UseNoteEditorHandlersOptions): NoteEditorHandlers {
+  const sheetOpenRef = useRef(sheetOpen);
+  sheetOpenRef.current = sheetOpen;
+  const aliveRef = useRef(true);
   const {
     body,
     bodyRef,
@@ -108,11 +115,15 @@ export function useNoteEditorHandlers({
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const duplicatingRef = useRef(false);
 
-  useEffect(() => () => {
-    if (focusTimerRef.current) {
-      clearTimeout(focusTimerRef.current);
-      focusTimerRef.current = null;
-    }
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
   }, []);
 
   const scheduleFocusRestore = useCallback(() => {
@@ -257,6 +268,7 @@ export function useNoteEditorHandlers({
 
   const duplicateNote = useCallback(async () => {
     if (isMediaMutation() || isLeaving() || duplicatingRef.current) return;
+    const hadSheet = sheetOpenRef.current;
     const current = bodyRef.current;
     const wid = workspaceIdRef.current;
     if (!wid) {
@@ -274,7 +286,7 @@ export function useNoteEditorHandlers({
     duplicatingRef.current = true;
     try {
       if (!(await flushSave())) {
-        showToast('No se pudo guardar la nota antes de duplicarla.');
+        showToast('No se guardó la nota antes de duplicarla.');
         return;
       }
       const record = await getNoteWithPlacement(noteId);
@@ -286,6 +298,8 @@ export function useNoteEditorHandlers({
         : undefined;
       await saveNote({ id: copyId, workspaceId: wid, body: current, initialPlacement });
       closeSheets();
+      await afterSheetClose(hadSheet);
+      if (!aliveRef.current) return;
       showToast('Nota duplicada.');
       router.push({ pathname: '/nota/[id]', params: { id: copyId, workspaceId: wid, origen: 'nota' } });
     } catch (e) {
@@ -300,6 +314,7 @@ export function useNoteEditorHandlers({
 
   const openLink = useCallback(async (kind: 'tag' | 'note', value: string) => {
     if (isMediaMutation() || isLeaving()) return;
+    const hadSheet = sheetOpenRef.current;
     Keyboard.dismiss();
     setTag(null);
     if (!(await flushSave())) return;
@@ -310,10 +325,13 @@ export function useNoteEditorHandlers({
     if (value === noteId) return;
     try {
       const dest = await getNote(value);
+      if (!aliveRef.current) return;
       if (!dest || dest.workspaceId !== workspaceId) {
         showToast('Esta referencia ya no está disponible en el espacio.');
         return;
       }
+      await afterSheetClose(hadSheet);
+      if (!aliveRef.current) return;
       router.push({ pathname: '/nota/[id]', params: { id: dest.id, workspaceId, origen: 'nota' } });
     } catch {
       showToast('No se pudo abrir la referencia.');
@@ -321,6 +339,7 @@ export function useNoteEditorHandlers({
   }, [isMediaMutation, isLeaving, setTag, flushSave, noteId, workspaceId, showToast, router]);
 
   const openConnect = useCallback(async () => {
+    const hadSheet = sheetOpenRef.current;
     closeSheets();
     clearActionError();
     try {
@@ -333,6 +352,9 @@ export function useNoteEditorHandlers({
       const wid = workspaceIdRef.current;
       if (!wid) return;
       const graph = await loadWorkspaceGraph(wid);
+      if (!aliveRef.current) return;
+      await afterSheetClose(hadSheet);
+      if (!aliveRef.current) return;
       setConnectData({ notes: graph.notes, edges: graph.edges });
       setConnectState({ sourceId: noteId });
       setSheet('connect');
@@ -342,18 +364,24 @@ export function useNoteEditorHandlers({
   }, [closeSheets, clearActionError, bodyRef, getAttachmentsCount, showToast, flushSave, ensureNoteRow, workspaceIdRef, noteId, setSheet]);
 
   const requestDeleteNote = useCallback(() => {
-    dialog.confirm({
-      title: 'Eliminar nota',
-      message: '¿Eliminar esta nota? Se quitarán sus conexiones y adjuntos. Esta acción no se puede deshacer.',
-      confirmLabel: 'Eliminar',
-      cancelLabel: 'Cancelar',
-      destructive: true,
-      onConfirm: async () => {
-        haptics.warning();
-        await deleteCurrentNote();
-      },
-    });
-  }, [dialog, deleteCurrentNote]);
+    const hadSheet = sheetOpenRef.current;
+    closeSheets();
+    const openConfirm = () => {
+      if (!aliveRef.current) return;
+      dialog.confirm({
+        title: 'Eliminar nota',
+        message: '¿Eliminar esta nota? Se quitarán sus conexiones y adjuntos. Esta acción no se puede deshacer.',
+        confirmLabel: 'Eliminar',
+        cancelLabel: 'Cancelar',
+        destructive: true,
+        onConfirm: async () => {
+          await deleteCurrentNote();
+        },
+      });
+    };
+    if (hadSheet) void afterSheetClose(true).then(openConfirm);
+    else openConfirm();
+  }, [dialog, deleteCurrentNote, closeSheets]);
 
   return {
     connectState,

@@ -9,18 +9,40 @@ export interface Trigger extends TextSelection {
   query: string;
 }
 
+const TRIGGER_WINDOW = 2000;
+
 export function writingTrigger(body: string, selection: TextSelection): Trigger | null {
   const { start, end } = selection;
-  if (start !== end || end > body.length) return null;
-  const match = /(?:^|\s)([/@#])([\p{L}\p{M}\p{N}_-]*)$/u.exec(body.slice(0, end));
-  if (!match || /[\p{L}\p{M}\p{N}_-]/u.test(body.slice(end, end + 1))) return null;
+  if (start !== end || end < 0 || end > body.length) return null;
+  // Solo la línea actual (y como mucho sus últimos 2000 caracteres): no se corta
+  // el documento completo en cada pulsación.
+  const newline = end > 0 ? Math.max(body.lastIndexOf('\n', end - 1), body.lastIndexOf('\r', end - 1)) : -1;
+  const lineStart = newline + 1;
+  const windowStart = Math.max(lineStart, end - TRIGGER_WINDOW);
+  const windowText = body.slice(windowStart, end);
+  const match = /(?:^|\s)([/@#])([\p{L}\p{M}\p{N}_-]*)$/u.exec(windowText);
+  if (!match) return null;
+  // Si la ventana empieza a mitad de línea, `^` solo vale cuando el carácter real
+  // anterior también separa (p. ej. un espacio), nunca dentro de una palabra.
+  if (match.index === 0 && !/\s/.test(match[0][0]) && windowStart > 0 && !/\s/.test(body[windowStart - 1])) return null;
+  if (/[\p{L}\p{M}\p{N}_-]/u.test(body.slice(end, end + 2))) return null;
   const at = end - match[2].length - 1;
   let prose = false;
-  scanDocumentLines(body, item => {
-    if (item.kind !== 'text' || at < item.start || at >= item.end) return;
-    const prefix = body.slice(item.start, at).replace(/\x60[^\x60]*\x60/g, '');
-    prose = !prefix.includes('\x60');
-  });
+  const hasCodeBefore = (() => {
+    const tick = body.indexOf('\x60');
+    if (tick !== -1 && tick < at) return true;
+    const tilde = body.indexOf('~');
+    return tilde !== -1 && tilde < at;
+  })();
+  if (!hasCodeBefore) {
+    prose = true;
+  } else {
+    scanDocumentLines(body, item => {
+      if (item.kind !== 'text' || at < item.start || at >= item.end) return;
+      const prefix = body.slice(item.start, at).replace(/\x60[^\x60]*\x60/g, '');
+      prose = !prefix.includes('\x60');
+    });
+  }
   return prose ? { start: at, end, kind: match[1] as Trigger['kind'], query: normalizeText(match[2]) } : null;
 }
 

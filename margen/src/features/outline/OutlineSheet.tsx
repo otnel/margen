@@ -8,6 +8,7 @@ import { Button, IconButton } from '@/components/buttons';
 import { useDialog } from '@/components/Dialog';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { describeEdge } from '@/domain/graph';
 import { truncate } from '@/domain/text';
 import type { Edge, NoteWithPlacement } from '@/domain/types';
@@ -67,6 +68,12 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
   const remainingNotes = sorted.length - visibleNotes.length;
   const remainingEdges = edges.length - visibleEdges.length;
 
+  const countAnnouncement =
+    remainingNotes > 0 || remainingEdges > 0
+      ? `Mostrando ${visibleNotes.length} de ${notes.length} ${notes.length === 1 ? 'nota' : 'notas'} y ${visibleEdges.length} de ${edges.length} ${edges.length === 1 ? 'conexión' : 'conexiones'}.`
+      : `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'} y ${edges.length} ${edges.length === 1 ? 'conexión' : 'conexiones'}.`;
+  useAnnounceChange(countAnnouncement);
+
   const confirmRemoveEdge = (edge: Edge) => {
     const description = describeEdge(edge, titles);
     let removed = false;
@@ -77,7 +84,6 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
       cancelLabel: 'Cancelar',
       destructive: true,
       onConfirm: async () => {
-        haptics.warning();
         // Si ya se quitó pero falló el refresco, el reintento solo repite el refresco.
         if (!removed) {
           try {
@@ -132,8 +138,8 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
               style={({ pressed }) => [styles.main, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
             >
               <View style={{ flex: 1 }}>
-                <Text style={[theme.typography.label, { color: c.text, fontSize: 15 }]} numberOfLines={2}>{entry.title}</Text>
-                {entry.excerpt ? <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 2 }]} numberOfLines={2}>{truncate(entry.excerpt, 120)}</Text> : null}
+                <Text style={[theme.typography.rowLabel, { color: c.text }]} numberOfLines={3}>{entry.title}</Text>
+                {entry.excerpt ? <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 2 }]} numberOfLines={3}>{truncate(entry.excerpt, 120)}</Text> : null}
                 <Text style={[theme.typography.caption, { color: c.muted, marginTop: 3 }]}>
                   {formatConnectionCount(count)}{n.attachmentCount ? ` · ${n.attachmentCount} ${n.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}` : ''}
                 </Text>
@@ -147,7 +153,7 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
                 onPress={() => onLocate(n)}
                 style={({ pressed }) => [styles.locate, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
               >
-                <Text style={[theme.typography.label, { color: c.accent }]} numberOfLines={1}>Localizar</Text>
+                <Text style={[theme.typography.label, styles.locateLabel, { color: c.accent }]} numberOfLines={2}>Localizar</Text>
               </Pressable>
             ) : null}
           </View>
@@ -162,7 +168,7 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
         />
       ) : null}
 
-      <Text style={[theme.typography.label, { color: c.text, marginTop: 14, fontSize: 16 }]} accessibilityRole="header">Conexiones</Text>
+      <Text style={[theme.typography.rowLabel, { color: c.text, marginTop: 14 }]} accessibilityRole="header">Conexiones</Text>
       {edges.length === 0 ? (
         <Text style={[theme.typography.metadata, { color: c.muted }]}>Sin conexiones confirmadas.</Text>
       ) : (
@@ -201,5 +207,6 @@ const styles = StyleSheet.create({
   checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   main: { flex: 1, minWidth: 0, minHeight: minimumTarget, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingRight: 4, borderRadius: 8 },
   locate: { minHeight: minimumTarget, minWidth: minimumTarget, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 8 },
-  edgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 48, paddingVertical: 4 },
+  locateLabel: { textAlign: 'center' },
+  edgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: Math.max(48, minimumTarget), paddingVertical: 4 },
 });

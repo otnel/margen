@@ -29,9 +29,11 @@ export {
 } from './repositories/notes';
 
 export {
+  listTagCandidates,
   listWritingCandidates,
   searchNotes,
   type SearchPage,
+  type TagCandidate,
 } from './repositories/search';
 
 export {

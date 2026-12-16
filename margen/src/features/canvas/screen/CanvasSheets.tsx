@@ -7,11 +7,15 @@ import { OutlineSheet } from '@/features/outline/OutlineSheet';
 import { ExportSheet } from '@/features/export/ExportSheet';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import { ConnectionsSheet } from '@/features/graph/ConnectionsSheet';
+import { ToolsSheet } from '@/features/tools/ToolsSheet';
+import { NoteStatsSheet } from './NoteStatsSheet';
 import type { ConnectState, ExportConfigState, SheetName } from './types';
 
 interface CanvasSheetsProps {
   sheet: SheetName;
   onCloseSheet: () => void;
+  searchTag: string | null;
+  statsNoteId: string | null;
   workspace: Workspace | null;
   workspaces: Workspace[];
   notes: NoteWithPlacement[];
@@ -26,6 +30,10 @@ interface CanvasSheetsProps {
   onSwitchWorkspace: (id: string) => Promise<void>;
   onPickSearch: (note: NoteWithPlacement) => void;
   onLocateSearch: (note: NoteWithPlacement) => void;
+  onOpenTag: (label: string) => void;
+  onNewNoteWithTemplate: (templateId: string) => void;
+  onLocateNote: (id: string) => void;
+  onCloseNoteStats: () => void;
   onToggleOutlineSelect: (id: string) => void;
   onOpenOutlineNote: (note: NoteWithPlacement) => void;
   onChangedGraph: () => Promise<void>;
@@ -35,15 +43,17 @@ interface CanvasSheetsProps {
   onAddConnection: () => void;
 }
 
-/** Hojas modales del lienzo (espacios, búsqueda, lista, exportación, conexión y conexiones). */
+/** Hojas modales del lienzo (espacios, búsqueda, herramientas, lista, exportación, conexión y conexiones). */
 export function CanvasSheets({
-  sheet, onCloseSheet, workspace, workspaces, notes, edges, drawnEdges,
+  sheet, onCloseSheet, searchTag, statsNoteId, workspace, workspaces, notes, edges, drawnEdges,
   selectedIds, focusedEdgeId, connectionsNoteId, connectState, exportConfig,
   onRefreshWorkspaces, onSwitchWorkspace, onPickSearch, onLocateSearch,
+  onOpenTag, onNewNoteWithTemplate, onLocateNote, onCloseNoteStats,
   onToggleOutlineSelect, onOpenOutlineNote, onChangedGraph, onLocateOutline,
   onConnectedFromSheet, onOpenNote, onAddConnection,
 }: CanvasSheetsProps) {
   const workspaceId = workspace?.id ?? '';
+  const statsNote = statsNoteId ? notes.find((note) => note.id === statsNoteId) ?? null : null;
   return (
     <>
       <WorkspaceSheet
@@ -59,8 +69,28 @@ export function CanvasSheets({
         visible={sheet === 'search'}
         onClose={onCloseSheet}
         workspaceId={workspaceId}
+        initialTag={searchTag ?? undefined}
         onPick={onPickSearch}
         onLocate={onLocateSearch}
+      />
+
+      <ToolsSheet
+        visible={sheet === 'tools'}
+        onClose={onCloseSheet}
+        notes={notes}
+        edges={edges}
+        onOpenTag={onOpenTag}
+        onNewNoteWithTemplate={onNewNoteWithTemplate}
+        onOpenNote={onOpenNote}
+        onLocateNote={onLocateNote}
+      />
+
+      <NoteStatsSheet
+        visible={!!statsNote && sheet === null}
+        note={statsNote}
+        notes={notes}
+        edges={edges}
+        onClose={onCloseNoteStats}
       />
 
       <OutlineSheet

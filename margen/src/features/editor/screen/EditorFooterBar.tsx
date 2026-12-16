@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import type { Theme } from '@/design/theme';
 import { EditorToolbar } from '@/features/editor/EditorToolbar';
 import { WritingBar } from '@/features/editor/WritingBar';
@@ -41,11 +41,22 @@ export function EditorFooterBar({
     writing: ui.inputFocused,
   });
   const selected = media.selectedMedia;
+  const selectedId = selected?.id ?? null;
+  // El cuerpo cambia con cada tecleo: mover un medio se calcula una vez por
+  // (cuerpo, medio seleccionado) y no dos veces en cada render.
+  const canMoveMedia = useMemo(() => {
+    if (!selectedId) return { up: false, down: false };
+    const body = doc.body;
+    return {
+      up: moveMediaBlock(body, selectedId, -1) !== body,
+      down: moveMediaBlock(body, selectedId, 1) !== body,
+    };
+  }, [doc.body, selectedId]);
 
   if (trigger) {
     return (
       <WritingBar
-        key={trigger.start + ':' + trigger.kind + (trigger.kind === '/' ? trigger.query : '')}
+        key={`${trigger.kind}:${trigger.start}`}
         trigger={trigger}
         body={doc.body}
         workspaceId={doc.workspaceId}
@@ -71,8 +82,8 @@ export function EditorFooterBar({
       onDone={actions.handleToolbarDone}
       media={selected ? {
         kind: selected.kind,
-        canMoveUp: moveMediaBlock(doc.body, selected.id, -1) !== doc.body,
-        canMoveDown: moveMediaBlock(doc.body, selected.id, 1) !== doc.body,
+        canMoveUp: canMoveMedia.up,
+        canMoveDown: canMoveMedia.down,
         onOpen: () => media.openAttachment(selected),
         onMove: (direction) => media.moveMedia(selected.id, direction),
         onContinue: () => media.continueAfterMedia(selected.id),

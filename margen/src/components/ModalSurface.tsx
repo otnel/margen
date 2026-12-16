@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
+  findNodeHandle,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -21,11 +23,27 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { motion, radius, spacing, touchTarget } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
+import {
+  createSurfaceId,
+  registerSurface,
+  unregisterSurface,
+  useDialogHost,
+  useIsTopSurface,
+} from './dialogHost';
 
 export type ModalVariant = 'sheet' | 'dialog';
+
+const SUPPORTED_ORIENTATIONS: readonly (
+  | 'portrait'
+  | 'portrait-upside-down'
+  | 'landscape'
+  | 'landscape-left'
+  | 'landscape-right'
+)[] = ['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right'];
 
 export interface ModalSurfaceProps {
   visible: boolean;
@@ -45,11 +63,27 @@ export interface ModalSurfaceProps {
   onAccessibilityEscape?: () => void;
   /** Se llama cuando termina la transición de salida y la superficie queda oculta. */
   onHidden?: () => void;
+  /** Nombre accesible del diálogo; Sheet/CenteredModal/ConfirmDialog pasan su título. */
+  accessibilityLabel?: string;
+  /**
+   * Renderiza la superficie dentro del árbol actual, sin `Modal` nativo, para
+   * diálogos abiertos sobre una hoja/ModalSurface ya presentada.
+   */
+  embedded?: boolean;
+  /** Control al que devolver el foco de accesibilidad al cerrar (opcional). */
+  restoreFocusRef?: React.RefObject<React.ComponentRef<typeof View> | null>;
+  /**
+   * Registra esta superficie como anfitriona de diálogos anidados. El diálogo
+   * raíz de DialogProvider lo desactiva para no anidarse en sí mismo.
+   */
+  hostsDialogs?: boolean;
 }
 
 /**
  * Superficie modal propia: fondo atenuado y panel animados con Reanimated.
  * Compartida por hojas inferiores y diálogos centrados; sin sombras pesadas.
+ * Cuando otro diálogo se abre encima (p. ej. confirmación desde una hoja), se
+ * renderiza dentro de esta superficie en vez de crear un segundo Modal nativo.
  */
 export function ModalSurface({
   visible,
@@ -67,6 +101,10 @@ export function ModalSurface({
   footerStyle,
   onAccessibilityEscape,
   onHidden,
+  accessibilityLabel,
+  embedded = false,
+  restoreFocusRef,
+  hostsDialogs = true,
 }: ModalSurfaceProps) {
   const theme = useTheme();
   const c = theme.colors;
@@ -78,12 +116,30 @@ export function ModalSurface({
   const panelMaxWidth = maxWidth ?? theme.layout.sheetMaxWidth;
   const fallbackHeight = Math.max(320, Math.round(height * 0.5));
 
+  const [surfaceId] = useState(createSurfaceId);
+  const isTop = useIsTopSurface(surfaceId);
+  const host = useDialogHost();
+  const onHostBack = host.onBack;
+  const canHostDialogs = !embedded && hostsDialogs;
+  const hostsDialog = canHostDialogs && isTop && host.node != null;
+  const hostNode = hostsDialog ? host.node : null;
+
   const [mounted, setMounted] = useState(visible);
   const hasShown = useRef(visible);
   const hiddenNotified = useRef(false);
+  const panelRef = useRef<React.ComponentRef<typeof Animated.View>>(null);
+  const webFocusRef = useRef<{ focus?: () => void } | null>(null);
   const progress = useSharedValue(visible && reduceMotion ? 1 : 0);
   const dragY = useSharedValue(0);
   const panelHeight = useSharedValue(0);
+
+  // Layout effect: la superficie queda registrada antes de pintar, de modo que
+  // un diálogo abierto en el mismo tick ya encuentre anfitrión.
+  useLayoutEffect(() => {
+    if (!canHostDialogs || !mounted) return;
+    registerSurface(surfaceId);
+    return () => unregisterSurface(surfaceId);
+  }, [canHostDialogs, mounted, surfaceId]);
 
   useEffect(() => {
     if (visible) {
@@ -113,24 +169,105 @@ export function ModalSurface({
     });
   }, [visible, mounted, reduceMotion, dragY, progress]);
 
+  // Guarda (web) el control que tenía el foco al abrir para devolvérselo al cerrar.
+  useEffect(() => {
+    if (!visible) return;
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const active = document.activeElement;
+      webFocusRef.current = active && typeof (active as { focus?: unknown }).focus === 'function'
+        ? (active as { focus?: () => void })
+        : null;
+    }
+  }, [visible]);
+
+  // Foco inicial de accesibilidad en el panel (lector de pantalla) al abrir.
+  useEffect(() => {
+    if (!visible || !mounted) return;
+    const delay = reduceMotion ? 60 : motion.transition + 60;
+    const timer = setTimeout(() => {
+      const node = panelRef.current;
+      if (!node) return;
+      try {
+        const tag = findNodeHandle(node);
+        if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+      } catch {
+        // Algunas plataformas no exponen foco programático de accesibilidad.
+      }
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [visible, mounted, reduceMotion]);
+
+  // Al cerrarse un diálogo anidado, devuelve el foco de lector de pantalla a la superficie anfitriona.
+  const hadHostDialog = useRef(false);
+  useEffect(() => {
+    const wasHosting = hadHostDialog.current;
+    hadHostDialog.current = hostsDialog;
+    if (!wasHosting || hostsDialog || !visible || !mounted) return;
+    const timer = setTimeout(() => {
+      const node = panelRef.current;
+      if (!node) return;
+      try {
+        const tag = findNodeHandle(node);
+        if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+      } catch {
+        // Foco programático no disponible en esta plataforma.
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [hostsDialog, visible, mounted]);
+
+  const restoreFocus = useCallback(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const target = webFocusRef.current;
+      webFocusRef.current = null;
+      try {
+        target?.focus?.();
+      } catch {
+        // Ignora si el control ya no existe.
+      }
+      return;
+    }
+    const target = restoreFocusRef?.current;
+    if (!target) return;
+    try {
+      const tag = findNodeHandle(target);
+      if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+    } catch {
+      // La restauración de foco es best-effort.
+    }
+  }, [restoreFocusRef]);
+
   useEffect(() => {
     if (visible) {
       hasShown.current = true;
       hiddenNotified.current = false;
     } else if (!mounted && hasShown.current && !hiddenNotified.current) {
       hiddenNotified.current = true;
+      restoreFocus();
       onHidden?.();
     }
-  }, [mounted, visible, onHidden]);
+  }, [mounted, visible, onHidden, restoreFocus]);
 
   const handleClose = useCallback(() => {
     if (dismissible) onClose();
   }, [dismissible, onClose]);
 
+  const handleModalRequestClose = useCallback(() => {
+    if (hostsDialog && onHostBack) {
+      onHostBack();
+      return;
+    }
+    handleClose();
+  }, [hostsDialog, onHostBack, handleClose]);
+
   const handleEscape = useCallback(() => {
+    if (hostsDialog) {
+      onHostBack?.();
+      return;
+    }
     if (!dismissible) return;
     (onAccessibilityEscape ?? onClose)();
-  }, [dismissible, onAccessibilityEscape, onClose]);
+  }, [hostsDialog, onHostBack, dismissible, onAccessibilityEscape, onClose]);
 
   const handleLayout = useCallback((e: LayoutChangeEvent) => {
     panelHeight.value = e.nativeEvent.layout.height;
@@ -206,99 +343,140 @@ export function ModalSurface({
     </>
   );
 
+  const darkBoundary = theme.scheme === 'dark';
+  // Mientras un diálogo se pinta encima, el panel anfitrión cede la elevación
+  // para que el scrim y el diálogo queden por delante en Android.
+  const androidElevation = Platform.OS === 'android' && !hostsDialog
+    ? { elevation: darkBoundary ? 8 : 4 }
+    : null;
+  const panelAccessibility = {
+    accessibilityRole: 'dialog' as const,
+    role: 'dialog' as const,
+    accessibilityViewIsModal: true,
+    accessibilityLabel,
+    onAccessibilityEscape: handleEscape,
+    // Oculta la superficie anfitriona del árbol accesible mientras un diálogo se pinta encima.
+    accessibilityElementsHidden: hostsDialog,
+    importantForAccessibility: hostsDialog ? ('no-hide-descendants' as const) : ('auto' as const),
+  };
+
+  const layer = (
+    <>
+      {mounted ? <StatusBar style="light" /> : null}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: isSheet ? c.scrimSoft : c.scrimStrong },
+          backdropStyle,
+        ]}
+      />
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={dismissible ? onClose : undefined}
+        accessible={false}
+        focusable={false}
+        importantForAccessibility="no"
+      />
+      {isSheet ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.sheetRoot,
+            { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right },
+          ]}
+        >
+          <Animated.View
+            ref={panelRef}
+            testID={testID}
+            onLayout={handleLayout}
+            {...panelAccessibility}
+            style={[
+              styles.sheetPanel,
+              sheetStyle,
+              androidElevation,
+              {
+                backgroundColor: c.surface,
+                borderTopColor: darkBoundary ? c.controlBorder : c.divider,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+                maxWidth: panelMaxWidth,
+              },
+            ]}
+          >
+            {withHandle ? (
+              <GestureDetector gesture={panGesture}>
+                <View
+                  style={styles.handleArea}
+                  accessible={false}
+                  importantForAccessibility="no"
+                >
+                  <View style={[styles.handle, { backgroundColor: c.controlBorder }]} />
+                </View>
+              </GestureDetector>
+            ) : null}
+            {body}
+          </Animated.View>
+        </View>
+      ) : (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.dialogRoot,
+            {
+              paddingTop: insets.top + spacing.xl,
+              paddingBottom: insets.bottom + spacing.xl,
+              paddingLeft: Math.max(spacing.xl, insets.left),
+              paddingRight: Math.max(spacing.xl, insets.right),
+            },
+          ]}
+        >
+          <Animated.View
+            ref={panelRef}
+            testID={testID}
+            {...panelAccessibility}
+            style={[
+              styles.dialogPanel,
+              dialogStyle,
+              androidElevation,
+              {
+                backgroundColor: c.surface,
+                borderColor: darkBoundary ? c.controlBorder : c.divider,
+                maxWidth: panelMaxWidth,
+              },
+            ]}
+          >
+            {body}
+          </Animated.View>
+        </View>
+      )}
+      {hostNode}
+    </>
+  );
+
+  if (embedded) {
+    if (!mounted) return null;
+    return (
+      <View style={styles.embeddedRoot}>
+        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.fill}>{layer}</View>
+        </KeyboardAvoidingView>
+      </View>
+    );
+  }
+
   return (
     <Modal
       visible={mounted}
       transparent
       animationType="none"
-      onRequestClose={handleClose}
+      onRequestClose={handleModalRequestClose}
       statusBarTranslucent
+      navigationBarTranslucent
+      supportedOrientations={SUPPORTED_ORIENTATIONS}
     >
       <GestureHandlerRootView style={styles.fill}>
         <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-          <View style={styles.fill}>
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                { backgroundColor: isSheet ? c.scrimSoft : c.scrimStrong },
-                backdropStyle,
-              ]}
-            />
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={dismissible ? onClose : undefined}
-              accessible={false}
-              focusable={false}
-              importantForAccessibility="no"
-            />
-            {isSheet ? (
-              <View
-                pointerEvents="box-none"
-                style={[styles.sheetRoot, { paddingLeft: insets.left, paddingRight: insets.right }]}
-              >
-                <Animated.View
-                  testID={testID}
-                  onLayout={handleLayout}
-                  accessibilityRole="dialog"
-                  role="dialog"
-                  accessibilityViewIsModal
-                  onAccessibilityEscape={handleEscape}
-                  style={[
-                    styles.sheetPanel,
-                    sheetStyle,
-                    {
-                      backgroundColor: c.surface,
-                      borderTopColor: c.divider,
-                      paddingBottom: Math.max(insets.bottom, spacing.md),
-                      maxWidth: panelMaxWidth,
-                    },
-                  ]}
-                >
-                  {withHandle ? (
-                    <GestureDetector gesture={panGesture}>
-                      <View
-                        style={styles.handleArea}
-                        accessible={false}
-                        importantForAccessibility="no"
-                      >
-                        <View style={[styles.handle, { backgroundColor: c.controlBorder }]} />
-                      </View>
-                    </GestureDetector>
-                  ) : null}
-                  {body}
-                </Animated.View>
-              </View>
-            ) : (
-              <View
-                pointerEvents="box-none"
-                style={[
-                  styles.dialogRoot,
-                  {
-                    paddingTop: insets.top + spacing.xl,
-                    paddingBottom: insets.bottom + spacing.xl,
-                    paddingLeft: Math.max(spacing.xl, insets.left),
-                    paddingRight: Math.max(spacing.xl, insets.right),
-                  },
-                ]}
-              >
-                <Animated.View
-                  testID={testID}
-                  accessibilityRole="dialog"
-                  role="dialog"
-                  accessibilityViewIsModal
-                  onAccessibilityEscape={handleEscape}
-                  style={[
-                    styles.dialogPanel,
-                    dialogStyle,
-                    { backgroundColor: c.surface, borderColor: c.divider, maxWidth: panelMaxWidth },
-                  ]}
-                >
-                  {body}
-                </Animated.View>
-              </View>
-            )}
-          </View>
+          <View style={styles.fill}>{layer}</View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
@@ -307,6 +485,7 @@ export function ModalSurface({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  embeddedRoot: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 20 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
   sheetPanel: {
     width: '100%',
