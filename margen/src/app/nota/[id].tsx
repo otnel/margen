@@ -133,6 +133,7 @@ export default function NoteEditorScreen() {
           <NoteEditorBody
             doc={doc} media={media} ui={ui} actions={actions} theme={theme}
             editorRef={editorRef} inputRef={inputRef} insetsBottom={insets.bottom} isNewDraft={isNewDraft}
+            onConnect={() => void actions.openConnect()}
           />
           <EditorFooterBar
             noteId={noteId} doc={doc} media={media} ui={ui} actions={actions} theme={theme}

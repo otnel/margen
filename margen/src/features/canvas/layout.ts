@@ -44,7 +44,7 @@ export function rectForNote(note: NoteWithPlacement, level: NoteRenderLevel = 'd
 type SpotNote = Pick<NoteWithPlacement, 'placement'> & Partial<Pick<NoteWithPlacement, 'body' | 'attachmentCount' | 'imageUri' | 'hasSketch' | 'sketchAttachmentId'>>;
 
 /** Ancho máximo de una nota compuesta; cota superior segura para descartar por X sin componer. */
-export const MAX_NOTE_COMPOSITE_WIDTH = 268;
+export const MAX_NOTE_COMPOSITE_WIDTH = 292;
 
 /** Índice espacial opcional aceptado por `findFreeSpot` (SpatialIndex o solo el mapa de rectángulos). */
 export type FreeSpotSpatial =
@@ -219,6 +219,12 @@ function prefersHorizontal(a: Rect, b: Rect): boolean {
   return hGap > vGap || (hGap === vGap && Math.abs(dx) >= Math.abs(dy));
 }
 
+/** Longitud de control acotada (18–88 u) para curvas cortas entre hojas. */
+function controlDistance(gap: number): number {
+  'worklet';
+  return Math.max(18, Math.min(88, Math.abs(gap) * 0.42 + 8));
+}
+
 /**
  * Decide puertos y curvatura de una conexión entre dos hojas:
  * - Si las notas se solapan en el eje perpendicular, se traza una línea recta
@@ -244,7 +250,7 @@ export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
     }
     const p1y = acy;
     const p2y = bcy;
-    const c = Math.max(18, Math.min(88, Math.abs(gap) * 0.42 + 8));
+    const c = controlDistance(gap);
     const c1x = p1x + dir * c;
     const c2x = p2x - dir * c;
     return { kind: 'curve', p1x, p1y, c1x, c1y: p1y, c2x, c2y: p2y, p2x, p2y, labelX: (p1x + 3 * c1x + 3 * c2x + p2x) / 8, labelY: (p1y + 3 * p1y + 3 * p2y + p2y) / 8 };
@@ -261,7 +267,7 @@ export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
   }
   const p1x = acx;
   const p2x = bcx;
-  const c = Math.max(18, Math.min(88, Math.abs(gap) * 0.42 + 8));
+  const c = controlDistance(gap);
   const c1y = p1y + dir * c;
   const c2y = p2y - dir * c;
   return { kind: 'curve', p1x, p1y, c1x: p1x, c1y, c2x: p2x, c2y, p2x, p2y, labelX: (p1x + 3 * p1x + 3 * p2x + p2x) / 8, labelY: (p1y + 3 * c1y + 3 * c2y + p2y) / 8 };
@@ -366,15 +372,69 @@ export interface RoutedConnector {
   arrowBase: ArrowBase;
   labelPoint: Point;
   samples: Point[];
+  /** Start anchor on the source note edge (avoids materializing samples for endpoint dots). */
+  start?: Point;
+}
+
+// ---------------------------------------------------------------------------
+// Conectores: constantes visuales y puntos de puerto
+// ---------------------------------------------------------------------------
+
+/** Grosor constante en pantalla del conector normal (px lógicos). */
+export const CONNECTOR_STROKE_WIDTH = 1.25;
+/** Grosor constante en pantalla del conector resaltado/enfocado (px lógicos). */
+export const CONNECTOR_HIGHLIGHT_STROKE_WIDTH = 2;
+/** Radio en unidades de mundo del punto de puerto en el borde de la nota. */
+export const CONNECTOR_DOT_RADIUS = 3;
+/** Grosor en pantalla del contorno del punto de puerto. */
+export const CONNECTOR_DOT_STROKE_WIDTH = 1.25;
+/** Opacidad suave de conectores normales en zoom compacto. */
+export const CONNECTOR_COMPACT_OPACITY = 0.82;
+/** Opacidad suave de conectores normales en grafos densos. */
+export const CONNECTOR_DENSE_OPACITY = 0.86;
+/** A partir de este número de rutas visibles se aplica la opacidad densa. */
+export const DENSE_CONNECTOR_VISUAL_THRESHOLD = 80;
+/** Holgura por defecto al rodear obstáculos (unidades de mundo). */
+export const DEFAULT_ROUTE_CLEARANCE = 14;
+/** Radio de esquina por defecto del trazado ortogonal (unidades de mundo). */
+export const DEFAULT_ROUTE_CORNER_RADIUS = 12;
+
+export interface ConnectorVisual {
+  width: number;
+  opacity: number;
+}
+
+/** Estilo visual determinista de un conector según foco, zoom y densidad. */
+export function connectorVisual(options: { highlighted?: boolean; level?: NoteRenderLevel; dense?: boolean }): ConnectorVisual {
+  if (options.highlighted) return { width: CONNECTOR_HIGHLIGHT_STROKE_WIDTH, opacity: 1 };
+  let opacity = 1;
+  if (options.level === 'compact') opacity = CONNECTOR_COMPACT_OPACITY;
+  if (options.dense) opacity = Math.min(opacity, CONNECTOR_DENSE_OPACITY);
+  return { width: CONNECTOR_STROKE_WIDTH, opacity };
+}
+
+/** Extremos de la ruta en coordenadas de mundo (inicio y llegada sobre el borde de la nota). */
+export function connectorEndpoints(route: RoutedConnector): [Point, Point] {
+  const start = route.start ?? route.samples[0];
+  return [{ x: start.x, y: start.y }, { x: route.arrowBase.x, y: route.arrowBase.y }];
+}
+
+/** Círculo en coordenadas de mundo para un punto de puerto. */
+export function dotPathD(x: number, y: number, radius = CONNECTOR_DOT_RADIUS): string {
+  const r = Math.max(0.5, radius);
+  const d = 2 * r;
+  return `M${fmt(x - r)} ${fmt(y)}a${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(d)} 0a${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(-d)} 0Z`;
 }
 
 /** The first tangent reflects the allocated port, even when a detour changes faces. */
 export function sourceArrowBase(route: RoutedConnector): ArrowBase {
-  const [start, next] = route.samples;
-  if (route.kind !== 'detour' || !next) {
+  const start = route.start ?? route.samples[0];
+  if (route.kind !== 'detour') {
     // Natural Béziers leave and enter on parallel tangents.
     return { ...start, ux: -route.arrowBase.ux, uy: -route.arrowBase.uy };
   }
+  const next = route.samples[1];
+  if (!next) return { ...start, ux: -route.arrowBase.ux, uy: -route.arrowBase.uy };
   const dx = start.x - next.x, dy = start.y - next.y;
   const length = Math.hypot(dx, dy) || 1;
   return { ...start, ux: dx / length, uy: dy / length };
@@ -588,8 +648,8 @@ function buildPolylineGeometry(rawPoints: Point[], radius: number): PolylineGeom
  * rodea por un pasillo superior/inferior (o izquierdo/derecho) con curvas suaves.
  */
 export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: RouteOptions = {}): RoutedConnector {
-  const clearance = options.clearance ?? 10;
-  const cornerRadius = options.cornerRadius ?? 10;
+  const clearance = options.clearance ?? DEFAULT_ROUTE_CLEARANCE;
+  const cornerRadius = options.cornerRadius ?? DEFAULT_ROUTE_CORNER_RADIUS;
   const g = naturalGeometry(a, b);
   const sourceOffset = options.sourceOffset ?? 0;
   const targetOffset = options.targetOffset ?? 0;
@@ -604,16 +664,18 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
       g.p2y = clampPort(g.p2y + targetOffset, b.y, b.h);
       g.c1y = g.p1y; g.c2y = g.p2y;
       if (Math.abs(g.p1y - g.p2y) > 0.5 && g.kind === 'straight') {
-        const delta = (g.p2x - g.p1x) * 0.35;
-        g.kind = 'curve'; g.c1x = g.p1x + delta; g.c2x = g.p2x - delta;
+        const dir = g.p2x >= g.p1x ? 1 : -1;
+        const c = controlDistance(g.p2x - g.p1x);
+        g.kind = 'curve'; g.c1x = g.p1x + dir * c; g.c2x = g.p2x - dir * c;
       }
     } else {
       g.p1x = clampPort(g.p1x + sourceOffset, a.x, a.w);
       g.p2x = clampPort(g.p2x + targetOffset, b.x, b.w);
       g.c1x = g.p1x; g.c2x = g.p2x;
       if (Math.abs(g.p1x - g.p2x) > 0.5 && g.kind === 'straight') {
-        const delta = (g.p2y - g.p1y) * 0.35;
-        g.kind = 'curve'; g.c1y = g.p1y + delta; g.c2y = g.p2y - delta;
+        const dir = g.p2y >= g.p1y ? 1 : -1;
+        const c = controlDistance(g.p2y - g.p1y);
+        g.kind = 'curve'; g.c1y = g.p1y + dir * c; g.c2y = g.p2y - dir * c;
       }
     }
     g.labelX = (g.p1x + 3 * g.c1x + 3 * g.c2x + g.p2x) / 8;
@@ -644,6 +706,7 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
       d: geometryToD(g),
       arrowBase: arrowBaseOfGeometry(g),
       labelPoint: { x: g.labelX, y: g.labelY },
+      start: { x: g.p1x, y: g.p1y },
       get samples() {
         return samplesOf();
       },
@@ -655,6 +718,11 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
   const bcx = b.x + b.w / 2;
   const bcy = b.y + b.h / 2;
   const candidates: PolylineGeometry[] = [];
+  // Gentle separation for adjacent ports: lanes and exit stubs shift a few
+  // units according to the allocated port offset so parallel detours diverge.
+  const laneShift = Math.max(-4, Math.min(4, sourceOffset * 0.15));
+  const sourceStagger = Math.max(-6, Math.min(6, sourceOffset * 0.25));
+  const targetStagger = Math.max(-6, Math.min(6, targetOffset * 0.25));
 
   if (prefersHorizontal(a, b)) {
     const dir = bcx >= acx ? 1 : -1;
@@ -662,8 +730,8 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     const p2 = { x: g.p2x, y: g.p2y };
     const gap = (p2.x - p1.x) * dir;
     const stub = Math.max(14, Math.min(40, gap > 0 ? gap * 0.28 : 24));
-    const x1 = p1.x + dir * stub;
-    const x2 = p2.x - dir * stub;
+    const x1 = p1.x + dir * Math.max(8, stub + sourceStagger);
+    const x2 = p2.x - dir * Math.max(8, stub + targetStagger);
     const spanLeft = Math.min(x1, x2, a.x, b.x);
     const spanRight = Math.max(x1, x2, a.x + a.w, b.x + b.w);
     const bandTop = Math.min(a.y, b.y);
@@ -677,13 +745,16 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
       topLane = Math.min(topLane, o.y - clearance - cornerRadius - 4);
       bottomLane = Math.max(bottomLane, o.y + o.h + clearance + cornerRadius + 4);
     }
-    for (const laneY of [topLane, bottomLane]) {
+    const lanes = [
+      { y: topLane + laneShift, top: true },
+      { y: bottomLane + laneShift, top: false },
+    ];
+    for (const { y: laneY, top } of lanes) {
       candidates.push(buildPolylineGeometry(
         [p1, { x: x1, y: p1.y }, { x: x1, y: laneY }, { x: x2, y: laneY }, { x: x2, y: p2.y }, p2],
         cornerRadius,
       ));
       // A neighbour may occupy the exit stub. Leave through a free face instead.
-      const top = laneY === topLane;
       candidates.push(buildPolylineGeometry([
         { x: acx, y: top ? a.y : a.y + a.h }, { x: acx, y: laneY },
         { x: bcx, y: laneY }, { x: bcx, y: top ? b.y : b.y + b.h },
@@ -695,8 +766,8 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
     const p2 = { x: g.p2x, y: g.p2y };
     const gap = (p2.y - p1.y) * dir;
     const stub = Math.max(14, Math.min(40, gap > 0 ? gap * 0.28 : 24));
-    const y1 = p1.y + dir * stub;
-    const y2 = p2.y - dir * stub;
+    const y1 = p1.y + dir * Math.max(8, stub + sourceStagger);
+    const y2 = p2.y - dir * Math.max(8, stub + targetStagger);
     const spanTop = Math.min(y1, y2, a.y, b.y);
     const spanBottom = Math.max(y1, y2, a.y + a.h, b.y + b.h);
     const bandLeft = Math.min(a.x, b.x);
@@ -710,12 +781,15 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
       leftLane = Math.min(leftLane, o.x - clearance - cornerRadius - 4);
       rightLane = Math.max(rightLane, o.x + o.w + clearance + cornerRadius + 4);
     }
-    for (const laneX of [leftLane, rightLane]) {
+    const lanes = [
+      { x: leftLane + laneShift, left: true },
+      { x: rightLane + laneShift, left: false },
+    ];
+    for (const { x: laneX, left } of lanes) {
       candidates.push(buildPolylineGeometry(
         [p1, { x: p1.x, y: y1 }, { x: laneX, y: y1 }, { x: laneX, y: y2 }, { x: p2.x, y: y2 }, p2],
         cornerRadius,
       ));
-      const left = laneX === leftLane;
       candidates.push(buildPolylineGeometry([
         { x: left ? a.x : a.x + a.w, y: acy }, { x: laneX, y: acy },
         { x: laneX, y: bcy }, { x: left ? b.x : b.x + b.w, y: bcy },
@@ -737,5 +811,5 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
       best = candidate;
     }
   }
-  return { kind: 'detour', d: best.d, arrowBase: best.arrowBase, labelPoint: best.labelPoint, samples: best.samples };
+  return { kind: 'detour', d: best.d, arrowBase: best.arrowBase, labelPoint: best.labelPoint, samples: best.samples, start: best.samples[0] };
 }

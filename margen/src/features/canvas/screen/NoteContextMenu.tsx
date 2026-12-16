@@ -1,5 +1,7 @@
 import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
+import { SectionLabel } from '@/components/SectionLabel';
+import { spacing } from '@/design/tokens';
 import type { NoteWithPlacement } from '@/domain/types';
 import { AnchoredPopover, PopoverRow } from '@/features/canvas/CanvasOverlays';
 
@@ -32,9 +34,11 @@ export function NoteContextMenu({
 }: NoteContextMenuProps) {
   const rowHeight = Platform.OS === 'android' ? 48 : 44;
   const moreRows = 10 + (onDuplicate ? 1 : 0);
+  const moreLabels = 2;
+  const labelHeight = 28;
   const size = mode === 'main'
     ? { w: 204, h: rowHeight * 3 + 12 }
-    : { w: 264, h: rowHeight * moreRows + 12 };
+    : { w: 264, h: rowHeight * moreRows + labelHeight * moreLabels + 12 };
   return (
     <AnchoredPopover
       anchor={anchor}
@@ -53,8 +57,10 @@ export function NoteContextMenu({
       ) : (
         <>
           <PopoverRow icon="chevron-left" label="Volver" onPress={() => onBack(note.id)} />
+          <SectionLabel label="Conexiones" style={styles.sectionLabel} />
           <PopoverRow icon="link" label="Conectar buscando…" onPress={() => onConnectSearch(note.id)} />
           <PopoverRow icon="list" label="Conexiones" onPress={() => onConnections(note.id)} />
+          <SectionLabel label="Nota" style={styles.sectionLabel} />
           <PopoverRow icon="copy" label="Copiar referencia" testID="menu-copy-reference" onPress={() => onCopyReference(note)} />
           {onDuplicate ? (
             <PopoverRow icon="duplicate" label="Duplicar nota" testID="menu-duplicate" onPress={() => onDuplicate(note)} />
@@ -70,3 +76,11 @@ export function NoteContextMenu({
     </AnchoredPopover>
   );
 }
+
+const styles = StyleSheet.create({
+  sectionLabel: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+});

@@ -309,72 +309,76 @@ export function SketchToolsBar({
       style={[
         styles.surface,
         {
-          borderTopColor: c.divider,
-          backgroundColor: c.canvas,
           paddingBottom: bottomInset,
-          paddingLeft: Math.max(leftInset, spacing.xs),
-          paddingRight: Math.max(rightInset, spacing.xs),
+          paddingLeft: Math.max(leftInset, spacing.md),
+          paddingRight: Math.max(rightInset, spacing.md),
         },
       ]}
     >
-      <View style={styles.row}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={overflowing}
-          keyboardShouldPersistTaps="always"
-          style={styles.scroll}
-          contentContainerStyle={styles.controls}
-          onLayout={handleScrollLayout}
-          onContentSizeChange={handleContentSizeChange}
-        >
-          {sketchToolOrder.map(renderTool)}
-          <View style={[styles.separator, { backgroundColor: c.divider }]} />
-          <ToolButton
-            icon="minus"
-            iconSize={iconSizes.lg}
-            label="Alejar boceto"
-            onPress={() => onZoom(0.8)}
-            testID="sketch-zoom-out"
-          />
-          <ToolButton
-            icon="plus"
-            iconSize={iconSizes.lg}
-            label="Acercar boceto"
-            onPress={() => onZoom(1.25)}
-            testID="sketch-zoom-in"
-          />
-        </ScrollView>
-        <View style={[styles.fixed, { borderLeftColor: c.divider }]}>
-          <ToolButton
-            icon="more"
-            iconSize={iconSizes.lg}
-            label={moreLabel}
-            hint="Abre medir, transportador y cuadrícula."
-            text="Más"
-            selected={moreActive}
-            expanded={moreOpen}
-            onPress={() => setMoreOpen(true)}
-            testID="sketch-tool-more"
-          />
-          <ToolButton
-            icon="fit"
-            iconSize={iconSizes.md}
-            label={`Ajustar vista, zoom ${zoomLabel}`}
-            hint="También puedes acercar o alejar con dos dedos"
-            text={zoomLabel}
-            textVariant="metadata"
-            onPress={onFit}
-            testID="sketch-fit"
-            accessibilityActions={[
-              { name: 'increment', label: 'Acercar' },
-              { name: 'decrement', label: 'Alejar' },
-            ]}
-            onAccessibilityAction={(event) => {
-              const action = event.nativeEvent.actionName;
-              if (action === 'increment') onZoom(1.25);
-              if (action === 'decrement') onZoom(0.8);
-            }}
-          />
+      <View
+        style={[
+          styles.pill,
+          { backgroundColor: c.surface, borderColor: c.noteHairline },
+        ]}
+      >
+        <View style={styles.row}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={overflowing}
+            keyboardShouldPersistTaps="always"
+            style={styles.scroll}
+            contentContainerStyle={styles.controls}
+            onLayout={handleScrollLayout}
+            onContentSizeChange={handleContentSizeChange}
+          >
+            {sketchToolOrder.map(renderTool)}
+            <ToolButton
+              icon="minus"
+              iconSize={iconSizes.lg}
+              label="Alejar boceto"
+              onPress={() => onZoom(0.8)}
+              testID="sketch-zoom-out"
+            />
+            <ToolButton
+              icon="plus"
+              iconSize={iconSizes.lg}
+              label="Acercar boceto"
+              onPress={() => onZoom(1.25)}
+              testID="sketch-zoom-in"
+            />
+          </ScrollView>
+          <View style={styles.fixed}>
+            <ToolButton
+              icon="more"
+              iconSize={iconSizes.lg}
+              label={moreLabel}
+              hint="Abre medir, transportador y cuadrícula."
+              text="Más"
+              selected={moreActive}
+              expanded={moreOpen}
+              onPress={() => setMoreOpen(true)}
+              testID="sketch-tool-more"
+            />
+            <ToolButton
+              icon="fit"
+              iconSize={iconSizes.md}
+              label={`Ajustar vista, zoom ${zoomLabel}`}
+              hint="También puedes acercar o alejar con dos dedos"
+              text={zoomLabel}
+              textVariant="metadata"
+              onPress={onFit}
+              testID="sketch-fit"
+              accessibilityActions={[
+                { name: 'increment', label: 'Acercar' },
+                { name: 'decrement', label: 'Alejar' },
+              ]}
+              onAccessibilityAction={(event) => {
+                const action = event.nativeEvent.actionName;
+                if (action === 'increment') onZoom(1.25);
+                if (action === 'decrement') onZoom(0.8);
+              }}
+            />
+          </View>
         </View>
       </View>
 
@@ -420,16 +424,25 @@ export function SketchToolsBar({
 }
 
 const styles = StyleSheet.create({
-  surface: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.xs },
-  row: {
+  surface: { paddingTop: spacing.xs },
+  pill: {
     width: '100%',
     maxWidth: layout.maxReadingColumn,
     alignSelf: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    // Píldora flotante: radio 28 = media altura de los controles de 48 dp + aire.
+    borderRadius: 28,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
+    overflow: 'hidden',
+  },
+  row: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
   },
   scroll: { flex: 1 },
-  controls: { flexDirection: 'row', alignItems: 'center', flexGrow: 1, paddingVertical: 2 },
+  controls: { flexDirection: 'row', alignItems: 'center', flexGrow: 1 },
   target: {
     minWidth: target,
     minHeight: target,
@@ -454,14 +467,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  separator: { width: StyleSheet.hairlineWidth, height: spacing.xl, marginHorizontal: spacing.xs },
   fixed: {
-    borderLeftWidth: StyleSheet.hairlineWidth,
     paddingLeft: spacing.xs,
-    marginLeft: spacing.xs,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
   },
   sheetRow: {
     minHeight: 56,

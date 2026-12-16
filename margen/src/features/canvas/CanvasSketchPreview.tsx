@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { loadSketchForEdit } from '@/application/attachments';
-import { buildStrokePath, DEFAULT_STROKE_COLOR, normalizeInkColor, sketchBounds, strokeRenderWidth } from '@/domain/sketch';
+import { buildStrokePath, displayInkColor, normalizeInkColor, sketchBounds, strokeRenderWidth } from '@/domain/sketch';
 import { elementPath } from '@/domain/geometry';
 import type { SketchDocument } from '@/domain/types';
 import type { Theme } from '@/design/theme';
@@ -54,8 +54,8 @@ export const CanvasSketchPreview = memo(function CanvasSketchPreview({ attachmen
       </View>
     );
   }
-  return <Svg pointerEvents="none" width={width} height={height} viewBox={picture.box} accessible={false}>
-    {picture.strokes.map(s=><Path key={s.id} d={s.d} fill="none" stroke={s.color.toLowerCase()===DEFAULT_STROKE_COLOR?theme.colors.text:s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round"/>)}
+  return <Svg pointerEvents="none" width={width} height={height} viewBox={picture.box} preserveAspectRatio="xMidYMid meet" accessible={false}>
+    {picture.strokes.map(s=><Path key={s.id} d={s.d} fill="none" stroke={displayInkColor(s.color, theme.colors.text)} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round"/>)}
     {picture.elements.map(e=><Path key={e.id} d={e.d} fill="none" stroke={theme.colors.text} strokeWidth={2} strokeLinecap="round"/>)}
   </Svg>;
 });

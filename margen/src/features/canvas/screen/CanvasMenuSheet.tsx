@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { RowAction } from '@/components/buttons';
 import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
-import { spacing } from '@/design/tokens';
+import { iconSizes, spacing } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import type { Workspace } from '@/domain/types';
 
@@ -50,7 +50,7 @@ export function CanvasMenuSheet({
           icon="sketch"
           label="Nuevo boceto"
           testID="new-sketch"
-          description="Dibuja una idea en un boceto nuevo"
+          description="Dibuja una idea"
           onPress={onCreateSketch}
           disabled={loading || hasError}
           hideDivider
@@ -59,18 +59,18 @@ export function CanvasMenuSheet({
         <View style={styles.section}>
           <SectionLabel label="Espacio" style={styles.sectionLabel} />
           <RowAction icon="folder" label="Espacios" description={workspace?.name} onPress={onOpenWorkspace} />
-          <RowAction icon="search" label="Buscar" testID="open-search" description="Buscar por texto en este espacio" onPress={onOpenSearch} />
+          <RowAction icon="search" label="Buscar" testID="open-search" description="Por texto en este espacio" onPress={onOpenSearch} />
           <RowAction
             icon="stats"
             label="Herramientas"
             testID="open-tools"
-            description="Etiquetas, plantillas, duplicados y resumen"
+            description="Etiquetas, plantillas y duplicados"
             onPress={onOpenTools}
           />
           <RowAction
             icon="list"
             label="Lista de notas"
-            description="Ver notas y conexiones como lista accesible"
+            description="Notas y conexiones"
             onPress={onOpenOutline}
             hideDivider
           />
@@ -81,14 +81,14 @@ export function CanvasMenuSheet({
           <RowAction
             icon="check-square"
             label="Seleccionar notas"
-            description="Elige varias notas para conectar o exportar"
+            description="Conecta o exporta varias"
             onPress={onBeginSelection}
           />
           <RowAction
             icon="grid"
             label="Alinear en cuadrícula"
             testID="arrange-grid"
-            description="Coloca las notas en filas y columnas ordenadas"
+            description="Ordena en filas y columnas"
             onPress={() => onArrangeGrid?.()}
             disabled={loading || hasError}
             hideDivider
@@ -100,13 +100,13 @@ export function CanvasMenuSheet({
           <RowAction
             icon="share"
             label="Exportar contexto…"
-            description="Revisa y comparte notas, adjuntos y relaciones"
+            description="Notas, adjuntos y relaciones"
             onPress={onExportWorkspace}
           />
           <RowAction
             icon="import"
             label="Importar / restaurar paquete…"
-            description="Restaura un Context Pack como espacio nuevo"
+            description="Context Pack como espacio nuevo"
             onPress={onImport}
             hideDivider
           />
@@ -126,12 +126,12 @@ export function CanvasMenuSheet({
           </View>
           <RowAction icon="minus" label="Alejar" onPress={onZoomOut} />
           <RowAction icon="plus" label="Acercar" onPress={onZoomIn} />
-          <RowAction icon="fit" label="Ver todas las notas" description="Ajusta el zoom para encuadrar el espacio" onPress={onFit} />
+          <RowAction icon="fit" label="Ver todas las notas" description="Encuadra todo el espacio" onPress={onFit} />
           <RowAction
             icon="expand"
             label="Zoom 100%"
             testID="canvas-zoom-reset"
-            description="Vuelve al tamaño real sin mover el centro"
+            description="Tamaño real sin mover el centro"
             onPress={() => onZoomReset?.()}
             hideDivider
           />
@@ -142,7 +142,7 @@ export function CanvasMenuSheet({
 }
 
 const styles = StyleSheet.create({
-  section: { marginTop: spacing.md },
+  section: { marginTop: spacing.lg },
   firstLabel: { marginBottom: spacing.xs },
   sectionLabel: { marginBottom: spacing.xs },
   zoomStatus: {
@@ -150,7 +150,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingHorizontal: spacing.xs,
+    paddingLeft: spacing.xs + iconSizes.xxl + spacing.md,
+    paddingRight: spacing.md,
     paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },

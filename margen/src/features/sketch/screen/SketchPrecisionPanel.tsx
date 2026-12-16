@@ -89,7 +89,7 @@ export function NumField({
   );
 }
 
-/** Superficie común de los paneles del boceto: borde superior y columna legible centrada. */
+/** Superficie común de los paneles del boceto: tarjeta blanca con hairline y columna legible centrada. */
 export function SketchPanelShell({
   children,
   leftInset,
@@ -106,14 +106,22 @@ export function SketchPanelShell({
       style={[
         styles.panelWrap,
         {
-          borderTopColor: c.divider,
-          backgroundColor: c.canvas,
           paddingLeft: Math.max(leftInset, spacing.md),
           paddingRight: Math.max(rightInset, spacing.md),
         },
       ]}
     >
-      <View style={styles.panelColumn}>{children}</View>
+      <View
+        style={[
+          styles.panelCard,
+          {
+            backgroundColor: c.surface,
+            borderColor: c.noteHairline,
+          },
+        ]}
+      >
+        <View style={styles.panelColumn}>{children}</View>
+      </View>
     </View>
   );
 }
@@ -427,8 +435,16 @@ export function ProtractorPanel({
 }
 
 const styles = StyleSheet.create({
-  panelWrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.xs },
-  panelColumn: { width: '100%', maxWidth: layout.maxReadingColumn, alignSelf: 'center' },
+  panelWrap: { paddingVertical: spacing.xs },
+  panelCard: {
+    width: '100%',
+    maxWidth: layout.maxReadingColumn,
+    alignSelf: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.note,
+    padding: spacing.lg,
+  },
+  panelColumn: { width: '100%' },
   panelTitleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 2 },
   panelSummary: { flex: 1, minWidth: 72, paddingVertical: spacing.xs },
   scroll: { maxHeight: 230 },

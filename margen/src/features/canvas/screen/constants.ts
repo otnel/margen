@@ -1,5 +1,5 @@
 export const MOVE_STEP = 24;
-export const DEFAULT_NOTE_WIDTH = 236;
+export const DEFAULT_NOTE_WIDTH = 272;
 /** Zoom mínimo para mostrar detalle sin montar un número ilimitado de nodos. */
 export const DETAIL_MIN_ZOOM = 0.68;
 export const DETAIL_ENTRY_ZOOM = 0.72;

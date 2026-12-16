@@ -28,8 +28,8 @@ export interface FloatingPanelProps {
 }
 
 /**
- * Tarjeta flotante del lienzo: superficie del tema, borde `controlBorder` fino,
- * radio de tarjeta y ancho máximo 520. Respeta las safe areas por sí sola y
+ * Tarjeta flotante del lienzo: superficie blanca del tema, hairline `noteHairline`,
+ * radio 14, padding cómodo y ancho máximo 520. Respeta las safe areas por sí sola y
  * acepta insets explícitos cuando el llamador ya los calcula.
  */
 export function FloatingPanel({
@@ -43,7 +43,7 @@ export function FloatingPanel({
   insetsBottom,
   insetsTop,
   maxWidth = layout.sheetMaxWidth,
-  padding = spacing.md,
+  padding = spacing.lg,
   style,
   panelStyle,
   accessibilityLabel,
@@ -67,8 +67,8 @@ export function FloatingPanel({
         styles.panel,
         {
           backgroundColor: c.surface,
-          borderColor: c.controlBorder,
-          borderRadius: radius.lg,
+          borderColor: c.noteHairline,
+          borderRadius: radius.note,
           padding,
           maxWidth,
         },

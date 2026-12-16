@@ -5,7 +5,6 @@ import { focusRingStyle, useFocusRing, withAlpha } from '@/components/interactio
 import type { Theme } from '@/design/theme';
 import {
   controlPressedOpacity,
-  layout,
   radius,
   spacing,
   touchTarget,
@@ -17,6 +16,7 @@ import type { MediaMoveDirection } from './mediaInteraction';
 import type { EditorToolbarMode } from './toolbarPolicy';
 
 const target = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+const pillMaxWidth = 420;
 interface Tool {
   label: string;
   hint?: string;
@@ -25,6 +25,7 @@ interface Tool {
   textStyle?: TextStyle;
   disabled?: boolean;
   active?: boolean;
+  primary?: boolean;
   danger?: boolean;
   testID?: string;
   run: () => void;
@@ -70,7 +71,7 @@ function Control({ tool, theme }: { tool: Tool; theme: Theme }) {
   const { focused, onFocus, onBlur } = useFocusRing();
   const color = tool.disabled
     ? (tool.icon ? c.disabledIcon : c.disabledText)
-    : tool.danger ? c.danger : tool.active ? c.accent : c.text;
+    : tool.danger ? c.danger : tool.active || tool.primary ? c.accent : c.text;
   const rippleColor = tool.danger
     ? withAlpha(c.danger, theme.scheme === 'dark' ? 0.22 : 0.14)
     : withAlpha(c.accent, theme.scheme === 'dark' ? 0.2 : 0.12);
@@ -104,10 +105,10 @@ function Control({ tool, theme }: { tool: Tool; theme: Theme }) {
         <Icon name={tool.icon} size={theme.iconSizes.xl} color={color} />
       ) : (
         <Text
-          allowFontScaling={false}
+          numberOfLines={1}
           style={[
-            theme.typography.label,
-            { color, fontSize: theme.typography.noteBody.fontSize },
+            theme.typography.noteBody,
+            { color, fontWeight: '600' },
             tool.textStyle,
           ]}
         >
@@ -118,7 +119,7 @@ function Control({ tool, theme }: { tool: Tool; theme: Theme }) {
   );
 }
 
-/** A single contextual instrument row, not a second navigation bar. */
+/** A single contextual instrument row, floating as a pill above the page. */
 export function EditorToolbar({ mode, theme, bottomInset, onToggleFormat, onFormat, onImage,
   onFile, onSketch, onConnect, onDone, media }: Props) {
   const c = theme.colors;
@@ -150,35 +151,49 @@ export function EditorToolbar({ mode, theme, bottomInset, onToggleFormat, onForm
       label: mode === 'media' ? 'Deseleccionar medio' : 'Finalizar escritura',
       hint: mode === 'media' ? 'El medio sigue en la nota.' : 'Oculta el teclado y las herramientas.',
       icon: 'check',
+      primary: true,
       run: onDone,
     };
   const toolbarLabel = mode === 'format'
     ? 'Herramientas de formato'
     : mode === 'media' ? 'Acciones del medio seleccionado' : 'Herramientas de escritura';
   return (
-    <View
-      accessibilityRole="toolbar"
-      accessibilityLabel={toolbarLabel}
-      style={[styles.surface, { borderTopColor: c.divider, backgroundColor: c.canvas, paddingBottom: bottomInset }]}
-    >
-      <View style={styles.row}>
+    <View style={[styles.wrap, { paddingBottom: bottomInset }]}>
+      <View
+        accessibilityRole="toolbar"
+        accessibilityLabel={toolbarLabel}
+        style={[styles.pill, { backgroundColor: c.surface, borderColor: c.noteHairline }]}
+      >
         <ScrollView key={mode} horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={mode === 'format'}
           style={styles.scroll} contentContainerStyle={styles.tools}>
           {tools.map(tool => <Control key={tool.label} tool={tool} theme={theme} />)}
         </ScrollView>
-        <View style={[styles.exit, { borderLeftColor: c.divider }]}><Control tool={exit} theme={theme} /></View>
+        <View style={[styles.divider, { backgroundColor: c.noteHairline }]} />
+        <Control tool={exit} theme={theme} />
       </View>
     </View>
   );
 }
 const styles = StyleSheet.create({
-  surface: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.xs },
-  row: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', width: '100%', maxWidth: layout.maxReadingColumn, paddingHorizontal: spacing.sm },
+  wrap: { alignItems: 'center', paddingHorizontal: spacing.xs },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: pillMaxWidth,
+    minHeight: 52,
+    paddingHorizontal: 10,
+    paddingVertical: spacing.xs,
+    borderRadius: 28,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
   scroll: { flex: 1 },
-  tools: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  control: { minWidth: target, minHeight: target, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs,
-    alignItems: 'center', justifyContent: 'center', borderRadius: radius.control, borderWidth: 1, overflow: 'hidden' },
+  tools: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  divider: { width: 1, height: 24, marginHorizontal: spacing.xs },
+  control: { minWidth: target, minHeight: target, paddingHorizontal: spacing.xs, paddingVertical: spacing.xs,
+    alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, borderWidth: 1, overflow: 'hidden' },
   // El anillo de foco se dibuja fuera de la caja; al enfocar deja de recortarse.
   focusOverflow: { overflow: 'visible' },
-  exit: { borderLeftWidth: StyleSheet.hairlineWidth, marginLeft: spacing.xs, paddingLeft: spacing.xs },
 });

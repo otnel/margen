@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
 import { StatTile } from '@/components/StatTile';
 import { spacing } from '@/design/tokens';
@@ -84,20 +85,24 @@ function NoteStatsSheetInner({
       <Text
         accessibilityRole="header"
         numberOfLines={3}
-        style={[theme.typography.rowLabel, { color: c.text }]}
+        style={[theme.typography.searchTitle, { color: c.text }]}
       >
         {title}
       </Text>
-      <View style={styles.grid}>
-        {items.map((item) => (
-          <StatTile key={item.key} label={item.label} value={item.value} style={styles.tile} />
-        ))}
+      <View>
+        <SectionLabel label="Métricas" style={styles.sectionLabel} />
+        <View style={styles.grid}>
+          {items.map((item) => (
+            <StatTile key={item.key} label={item.label} value={item.value} style={styles.tile} />
+          ))}
+        </View>
       </View>
     </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
+  sectionLabel: { marginBottom: spacing.sm },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

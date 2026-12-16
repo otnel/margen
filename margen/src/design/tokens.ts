@@ -37,12 +37,12 @@ export interface ColorTokens {
 }
 
 export const lightColors: ColorTokens = {
-  canvas: '#FFFFFF',
+  canvas: '#FCFCFC',
   surface: '#FFFFFF',
-  subtle: '#F5F5F5',
+  subtle: '#F4F4F4',
   text: '#171717',
   muted: '#666666',
-  divider: '#E5E5E5',
+  divider: '#E6E6E6',
   controlBorder: '#767676',
   connector: '#767676',
   accent: '#0066CC',
@@ -53,8 +53,8 @@ export const lightColors: ColorTokens = {
   success: '#146C43',
   backdrop: 'rgba(23, 23, 23, 0.32)',
   scrim: 'rgba(23, 23, 23, 0.45)',
-  noteSurface: '#F7F7F7',
-  noteHairline: '#E8E8E8',
+  noteSurface: '#FFFFFF',
+  noteHairline: '#E2E2E2',
   disabledText: '#6B6B6B',
   disabledIcon: '#858585',
   mediaBackdrop: 'rgba(0, 0, 0, 0.92)',
@@ -80,8 +80,8 @@ export const darkColors: ColorTokens = {
   success: '#83D6A4',
   backdrop: 'rgba(0, 0, 0, 0.55)',
   scrim: 'rgba(0, 0, 0, 0.65)',
-  noteSurface: '#1B1B1B',
-  noteHairline: '#2C2C2C',
+  noteSurface: '#1A1A1A',
+  noteHairline: '#2E2E2E',
   disabledText: '#909090',
   disabledIcon: '#7A7A7A',
   mediaBackdrop: 'rgba(0, 0, 0, 0.94)',
@@ -108,6 +108,8 @@ export const radius = {
   lg: 12,
   /** Radio de tarjeta flotante / panel (12). */
   card: 12,
+  /** Radio de notas en el lienzo (12–16 dp). */
+  note: 14,
   sheet: 20,
   /** Radio de píldora / chip totalmente redondeado. */
   pill: 999,
@@ -136,12 +138,14 @@ export const iconStroke = 1.7;
 
 export const typography = {
   noteBody: { fontSize: 17, lineHeight: 26, fontWeight: '400' as const },
-  noteHeading: { fontSize: 26, lineHeight: 34, fontWeight: '600' as const },
-  nodeTitle: { fontSize: 15, lineHeight: 21, fontWeight: '600' as const },
-  nodeText: { fontSize: 15, lineHeight: 21, fontWeight: '400' as const },
-  nodeExcerpt: { fontSize: 13, lineHeight: 18, fontWeight: '400' as const },
+  noteHeading: { fontSize: 28, lineHeight: 36, fontWeight: '600' as const },
+  nodeTitle: { fontSize: 19, lineHeight: 26, fontWeight: '600' as const },
+  /** Título de nodo en zoom compacto (jerarquía reducida, misma familia). */
+  noteTitleCompact: { fontSize: 17, lineHeight: 24, fontWeight: '600' as const },
+  nodeText: { fontSize: 16, lineHeight: 23, fontWeight: '400' as const },
+  nodeExcerpt: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
   label: { fontSize: 14, lineHeight: 20, fontWeight: '500' as const },
-  metadata: { fontSize: 13, lineHeight: 18, fontWeight: '400' as const },
+  metadata: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
   caption: { fontSize: 12, lineHeight: 16, fontWeight: '400' as const },
   code: { fontSize: 14, lineHeight: 21, fontWeight: '400' as const, fontFamily: 'monospace' },
   sheetTitle: { fontSize: 20, lineHeight: 26, fontWeight: '600' as const },
@@ -160,11 +164,11 @@ export const layout = {
 
 // Dimensiones de nodos en unidades de mundo.
 export const nodeMetrics = {
-  width: 208,
-  padding: 12,
-  gap: 4,
-  minHeight: 76,
+  width: 260,
+  padding: 16,
+  gap: 8,
+  minHeight: 88,
   maxTitleLines: 3,
-  maxExcerptLines: 2,
-  thumbnailHeight: 72,
+  maxExcerptLines: 4,
+  thumbnailHeight: 96,
 } as const;

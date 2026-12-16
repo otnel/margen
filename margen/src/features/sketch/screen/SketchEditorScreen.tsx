@@ -11,6 +11,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
+import { spacing } from '@/design/tokens';
 import { Button } from '@/components/buttons';
 import { useDialog } from '@/components/Dialog';
 import * as haptics from '@/design/haptics';
@@ -373,8 +374,8 @@ export function SketchEditorScreen() {
             backgroundColor: c.canvas,
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
-            paddingLeft: Math.max(insets.left, 24),
-            paddingRight: Math.max(insets.right, 24),
+            paddingLeft: Math.max(insets.left, spacing.xl),
+            paddingRight: Math.max(insets.right, spacing.xl),
           },
         ]}
       >
@@ -382,11 +383,11 @@ export function SketchEditorScreen() {
           <>
             <Text
               accessibilityRole="header"
-              style={[theme.typography.sheetTitle, { color: c.text, textAlign: 'center', marginBottom: 8 }]}
+              style={[theme.typography.sheetTitle, { color: c.text, textAlign: 'center', marginBottom: spacing.sm }]}
             >
               No se pudo abrir el boceto
             </Text>
-            <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: 16 }]}>
+            <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: spacing.lg }]}>
               {loadError}
             </Text>
             <Button label={backLabel} variant="primary" onPress={handleBack} />
@@ -569,7 +570,7 @@ export function SketchEditorScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   exportHidden: { position: 'absolute', left: -3000, top: 0 },
 });
 

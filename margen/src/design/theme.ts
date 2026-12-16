@@ -7,6 +7,7 @@ import {
   layout,
   lightColors,
   motion,
+  nodeMetrics,
   radius,
   spacing,
   touchTarget,
@@ -25,6 +26,7 @@ export interface Theme {
   iconSizes: typeof iconSizes;
   iconStroke: typeof iconStroke;
   layout: typeof layout;
+  nodeMetrics: typeof nodeMetrics;
 }
 
 export function buildTheme(scheme: 'light' | 'dark'): Theme {
@@ -39,6 +41,7 @@ export function buildTheme(scheme: 'light' | 'dark'): Theme {
     iconSizes,
     iconStroke,
     layout,
+    nodeMetrics,
   };
 }
 
@@ -59,4 +62,5 @@ export {
   iconSizes,
   iconStroke,
   layout,
+  nodeMetrics,
 };

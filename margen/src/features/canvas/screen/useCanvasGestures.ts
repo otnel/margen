@@ -5,7 +5,7 @@ import type { ToastOptions } from '@/components/Toast';
 import * as haptics from '@/design/haptics';
 import { updatePlacement } from '@/infrastructure/db/repository';
 import { findFreeSpot, MAX_ZOOM, MIN_ZOOM, rectForNote } from '@/features/canvas/layout';
-import { hitCanvasRoutes, queryNotes, referenceTarget } from '@/features/canvas/spatial';
+import { EDGE_HIT_TOLERANCE_SCREEN, hitCanvasRoutes, queryNotes, referenceTarget } from '@/features/canvas/spatial';
 import { DEFAULT_NOTE_WIDTH } from './constants';
 import type { CanvasActions } from './useCanvasActions';
 import type { CanvasCamera } from './useCanvasCamera';
@@ -207,7 +207,7 @@ export function useCanvasGestures({
       if (focusedEdgeId) setFocusedEdgeId(null);
       return;
     }
-    const edge = hitCanvasRoutes(routes, worldX, worldY, 20 / camZ.value);
+    const edge = hitCanvasRoutes(routes, worldX, worldY, EDGE_HIT_TOLERANCE_SCREEN / camZ.value);
     if (edge) {
       if (edge.reference) {
         openNote(referenceTarget(edge, routes, worldX, worldY));

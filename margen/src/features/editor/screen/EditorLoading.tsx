@@ -2,8 +2,9 @@ import React from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/buttons';
+import { Icon } from '@/components/Icon';
 import { useTheme } from '@/design/theme';
-import { radius, spacing } from '@/design/tokens';
+import { layout, radius, spacing } from '@/design/tokens';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 
 export interface EditorLoadingProps {
@@ -41,32 +42,43 @@ export function EditorLoading({ loadError, onBack, onRetry }: EditorLoadingProps
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.column}>
-            <View style={[styles.rule, { backgroundColor: c.accent }]} />
-            <Text
-              accessibilityRole="header"
-              style={[theme.typography.noteHeading, { color: c.text, textAlign: 'center' }]}
+            <View
+              style={[styles.card, { borderColor: c.noteHairline, backgroundColor: c.surface }]}
             >
-              No se pudo abrir la nota
-            </Text>
-            <Text
-              selectable
-              style={[
-                theme.typography.noteBody,
-                { color: c.muted, textAlign: 'center', marginTop: spacing.sm },
-              ]}
-            >
-              {loadError}
-            </Text>
-            <View style={styles.actions}>
-              {onRetry ? (
-                <Button label="Reintentar" variant="primary" onPress={onRetry} testID="editor-loading-retry" />
-              ) : null}
-              <Button
-                label="Volver al lienzo"
-                variant={onRetry ? 'secondary' : 'primary'}
-                onPress={onBack}
-                testID="editor-loading-back"
-              />
+              <View
+                style={styles.icon}
+                accessible={false}
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+              >
+                <Icon name="warning" size={theme.iconSizes.xxl} color={c.danger} />
+              </View>
+              <Text
+                accessibilityRole="header"
+                style={[theme.typography.noteHeading, { color: c.text, textAlign: 'center' }]}
+              >
+                No se pudo abrir la nota
+              </Text>
+              <Text
+                selectable
+                style={[
+                  theme.typography.noteBody,
+                  { color: c.muted, textAlign: 'center', marginTop: spacing.sm },
+                ]}
+              >
+                {loadError}
+              </Text>
+              <View style={styles.actions}>
+                {onRetry ? (
+                  <Button label="Reintentar" variant="primary" onPress={onRetry} testID="editor-loading-retry" />
+                ) : null}
+                <Button
+                  label="Volver al lienzo"
+                  variant={onRetry ? 'secondary' : 'primary'}
+                  onPress={onBack}
+                  testID="editor-loading-back"
+                />
+              </View>
             </View>
           </View>
         </ScrollView>
@@ -88,7 +100,7 @@ export function EditorLoading({ loadError, onBack, onRetry }: EditorLoadingProps
               <ActivityIndicator color={c.muted} />
             </View>
             <Text
-              style={[theme.typography.label, { color: c.muted, marginTop: spacing.md, textAlign: 'center' }]}
+              style={[theme.typography.metadata, { color: c.muted, marginTop: spacing.md, textAlign: 'center' }]}
               importantForAccessibility="no"
               accessibilityElementsHidden
             >
@@ -111,18 +123,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.section,
   },
-  column: { width: '100%', maxWidth: 360, alignItems: 'stretch' },
-  rule: {
-    alignSelf: 'center',
-    width: spacing.xl,
-    height: 2,
-    borderRadius: radius.full,
-    marginBottom: spacing.lg,
+  column: { width: '100%', maxWidth: layout.sheetMaxWidth, alignItems: 'stretch' },
+  card: {
+    borderWidth: 1,
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
+    padding: spacing.xl,
+    alignItems: 'stretch',
   },
+  icon: { alignSelf: 'center', marginBottom: spacing.md },
   actions: { gap: spacing.sm, marginTop: spacing.xl },
   center: {
     width: '100%',
-    maxWidth: 360,
+    maxWidth: layout.sheetMaxWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

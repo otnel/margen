@@ -51,7 +51,7 @@ describe('renderizado progresivo del lienzo', () => {
     const far = [note('far1', 9000, 9000), note('far2', -8000, 4000)];
     const e = edge('ab', 'a', 'b');
     const routes = buildCanvasRoutes([a, b, blocker, ...far], [e], 'detail');
-    const direct = routeEdge(rectForNote(a), rectForNote(b), [rectForNote(blocker)], { clearance: 10, cornerRadius: 10 });
+    const direct = routeEdge(rectForNote(a), rectForNote(b), [rectForNote(blocker)], { clearance: 14, cornerRadius: 12 });
     expect(routes.length).toBe(1);
     expect(routes[0].route.kind).toBe('detour');
     expect(routes[0].route.d).toBe(direct.d);

@@ -12,7 +12,7 @@ import {
   type Rect,
 } from '../../src/features/canvas/layout';
 import type { NoteWithPlacement } from '../../src/domain/types';
-import { controlPressedOpacity, darkColors, lightColors } from '../../src/design/tokens';
+import { controlPressedOpacity, darkColors, lightColors, radius } from '../../src/design/tokens';
 
 function note(body: string, extra: Partial<NoteWithPlacement> = {}): NoteWithPlacement {
   return {
@@ -36,8 +36,17 @@ describe('sistema de composición de notas', () => {
   test('un pensamiento breve es un fragmento grande y compacto', () => {
     const comp = composeNote(note('Memoria'));
     expect(comp.kind).toBe('fragment');
+    expect(comp.surface).toBe('ink');
+    expect(comp.width).toBeGreaterThanOrEqual(144);
     expect(comp.width).toBeLessThan(200);
-    expect(comp.titleFontSize).toBeGreaterThanOrEqual(19);
+    expect(comp.paddingX).toBe(16);
+    expect(comp.paddingY).toBe(16);
+    expect(comp.radius).toBe(14);
+    expect(comp.titleFontSize).toBe(20);
+    expect(comp.titleLineHeight).toBe(28);
+    expect(comp.titleFontWeight).toBe('600');
+    expect(comp.titleLetterSpacing).toBeCloseTo(-0.3);
+    expect(comp.maxTitleLines).toBe(2);
     expect(comp.showTitle).toBe(true);
     expect(comp.displayExcerpt).toBe('');
     expect(comp.maxExcerptLines).toBe(0);
@@ -47,7 +56,16 @@ describe('sistema de composición de notas', () => {
   test('un párrafo usa prosa con extracto multilínea y más ancho', () => {
     const comp = composeNote(note('# Idea de producto\n\nUn bloc de notas que conecta ideas y conserva el contexto de cada pensamiento.'));
     expect(comp.kind).toBe('heading');
-    expect(comp.titleFontSize).toBeGreaterThan(18);
+    expect(comp.width).toBe(280);
+    expect(comp.paddingX).toBe(16);
+    expect(comp.paddingY).toBe(16);
+    expect(comp.gap).toBe(8);
+    expect(comp.titleFontSize).toBe(22);
+    expect(comp.titleLineHeight).toBe(30);
+    expect(comp.titleFontWeight).toBe('600');
+    expect(comp.excerptFontSize).toBe(15);
+    expect(comp.excerptLineHeight).toBe(23);
+    expect(comp.maxExcerptLines).toBe(5);
     expect(comp.displayTitle).toBe('Idea de producto');
     expect(comp.displayExcerpt).toContain('Un bloc de notas');
     expect(comp.maxExcerptLines).toBeGreaterThanOrEqual(3);
@@ -57,14 +75,18 @@ describe('sistema de composición de notas', () => {
     expect(prose.surface).toBe('paper');
     expect(prose.displayTitle).toBe('Apuntes de lectura');
     expect(prose.displayExcerpt).toContain('Una nota larga');
-    expect(prose.width).toBe(236);
-    expect(prose.titleFontSize).toBe(17);
-    expect(prose.titleLineHeight).toBe(24);
+    expect(prose.width).toBe(272);
+    expect(prose.paddingX).toBe(16);
+    expect(prose.paddingY).toBe(16);
+    expect(prose.gap).toBe(8);
+    expect(prose.radius).toBe(14);
+    expect(prose.titleFontSize).toBe(19);
+    expect(prose.titleLineHeight).toBe(27);
     expect(prose.titleFontWeight).toBe('600');
-    expect(prose.excerptFontSize).toBe(14);
-    expect(prose.excerptLineHeight).toBe(21);
-    expect(prose.maxExcerptLines).toBe(4);
-    expect(prose.maxTitleLines).toBeLessThanOrEqual(3);
+    expect(prose.excerptFontSize).toBe(16);
+    expect(prose.excerptLineHeight).toBe(24);
+    expect(prose.maxExcerptLines).toBe(5);
+    expect(prose.maxTitleLines).toBe(3);
   });
 
   test('canvasText separa título y extracto en prosa y conserva encabezados', () => {
@@ -79,17 +101,39 @@ describe('sistema de composición de notas', () => {
   test('una imagen manda y un bloque de código usa monoespaciada', () => {
     const media = composeNote(note('Foto del pizarrón\nIdeas de la sesión', { imageUri: 'file:///foto.png', attachmentCount: 1 }));
     expect(media.kind).toBe('media');
-    expect(media.mediaHeight).toBeGreaterThan(100);
+    expect(media.mediaHeight).toBe(184);
+    expect(media.width).toBe(288);
+    expect(media.paddingX).toBe(16);
+    expect(media.paddingY).toBe(16);
+    expect(media.gap).toBe(6);
+    expect(media.titleFontSize).toBe(18);
+    expect(media.titleLineHeight).toBe(26);
+    expect(media.titleFontWeight).toBe('500');
+    expect(media.excerptFontSize).toBe(15);
+    expect(media.excerptLineHeight).toBe(23);
+    expect(media.maxTitleLines).toBe(3);
+    expect(media.maxExcerptLines).toBe(4);
     expect(media.metaText).toBe('');
     expect(media.width).toBeGreaterThan(240);
     const onlyImage = composeNote(note('', { imageUri: 'file:///foto.png', attachmentCount: 1 }));
     expect(onlyImage.kind).toBe('media');
     expect(onlyImage.showTitle).toBe(false);
     expect(onlyImage.displayTitle).toBe('Imagen');
+    expect(onlyImage.mediaHeight).toBe(184);
     const two = composeNote(note('Dos adjuntos', { imageUri: 'file:///foto.png', attachmentCount: 2 }));
     expect(two.metaText).toBe('2 adjuntos');
     const code = composeNote(note('```ts\nconst memoria = 1;\n```'));
     expect(code.kind).toBe('code');
+    expect(code.width).toBe(292);
+    expect(code.paddingX).toBe(16);
+    expect(code.paddingY).toBe(16);
+    expect(code.gap).toBe(8);
+    expect(code.titleFontSize).toBe(15);
+    expect(code.titleLineHeight).toBe(23);
+    expect(code.titleFontWeight).toBe('500');
+    expect(code.excerptFontSize).toBe(14);
+    expect(code.excerptLineHeight).toBe(22);
+    expect(code.maxTitleLines).toBe(6);
     expect(code.titleFontFamily).toBe('monospace');
     expect(code.excerptFontFamily).toBe('monospace');
   });
@@ -184,6 +228,10 @@ describe('conectores arquitectónicos', () => {
       expect(ratio(rgb(c.muted), rgb(c.noteSurface))).toBeGreaterThanOrEqual(4.5);
       expect(c.noteSurface).not.toBe(c.canvas);
     }
+    expect(lightColors.canvas).toBe('#FCFCFC');
+    expect(lightColors.noteSurface).toBe('#FFFFFF');
+    expect(lightColors.noteHairline).toBe('#E2E2E2');
+    expect(radius.note).toBe(14);
     expect(controlPressedOpacity).toBeLessThan(1);
   });
 });
@@ -284,6 +332,8 @@ test('brief thoughts and standalone media do not require permanent cards', () =>
   const image=composeNote(note('',{imageUri:'file:///photo.png',attachmentCount:1}));
   expect(image.surface).toBe('media');
   expect(image.paddingY).toBe(0);
+  expect(image.radius).toBe(14);
+  expect(image.mediaHeight).toBe(184);
   expect(image.estimatedHeight).toBe(image.mediaHeight!);
   expect(composeNote(note('Fotografía con texto',{imageUri:'file:///photo.png',attachmentCount:1})).surface).toBe('paper');
   expect(composeNote(note('~~~js\nconst a=1;\n~~~')).kind).toBe('code');

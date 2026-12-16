@@ -7,6 +7,7 @@ import {
   layout,
   lightColors,
   motion,
+  nodeMetrics,
   radius,
   touchTarget,
   touchTargetAndroid,
@@ -68,6 +69,13 @@ describe('design tokens', () => {
       expect(ratio(rgb(c.muted), rgb(c.canvas))).toBeGreaterThanOrEqual(4.5);
       expect(ratio(rgb(c.controlBorder), rgb(c.surface))).toBeGreaterThanOrEqual(3);
       expect(ratio(rgb(c.onAccent), rgb(c.accent))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test(name + ': connectors and control borders remain visible on every surface', () => {
+      for (const surface of surfaces) {
+        expect(ratio(rgb(c.connector), rgb(c[surface]))).toBeGreaterThanOrEqual(3);
+        expect(ratio(rgb(c.controlBorder), rgb(c[surface]))).toBeGreaterThanOrEqual(3);
+      }
     });
 
     test(name + ': text and muted copy stay legible on every surface', () => {
@@ -142,16 +150,72 @@ describe('design tokens', () => {
     }
   });
 
+  test('note hairline is decorative, parses in both themes and stays distinct from the sheet', () => {
+    for (const [name, c] of palettes) {
+      let hairline: Rgba | undefined;
+      expect(() => { hairline = parse(c.noteHairline); }, `${name}.noteHairline`).not.toThrow();
+      expect(hairline?.alpha, `${name}.noteHairline`).toBe(1);
+      expect(c.noteHairline, `${name}.noteHairline`).not.toBe(c.noteSurface);
+      expect(parse(c.noteSurface).alpha, `${name}.noteSurface`).toBe(1);
+    }
+  });
+
+  test('Design Excellence foundation palette', () => {
+    expect(lightColors).toMatchObject({
+      canvas: '#FCFCFC',
+      surface: '#FFFFFF',
+      subtle: '#F4F4F4',
+      text: '#171717',
+      muted: '#666666',
+      divider: '#E6E6E6',
+      controlBorder: '#767676',
+      connector: '#767676',
+      accent: '#0066CC',
+      accentSoft: '#EAF3FF',
+      highlight: '#FFF0A8',
+      onAccent: '#FFFFFF',
+      danger: '#B42318',
+      success: '#146C43',
+      noteSurface: '#FFFFFF',
+      noteHairline: '#E2E2E2',
+      disabledText: '#6B6B6B',
+      disabledIcon: '#858585',
+    });
+    expect(darkColors).toMatchObject({
+      canvas: '#101010',
+      surface: '#171717',
+      subtle: '#242424',
+      text: '#F5F5F5',
+      muted: '#B0B0B0',
+      divider: '#333333',
+      controlBorder: '#929292',
+      connector: '#929292',
+      accent: '#80BFFF',
+      accentSoft: '#182C42',
+      noteSurface: '#1A1A1A',
+      noteHairline: '#2E2E2E',
+      disabledText: '#909090',
+      disabledIcon: '#7A7A7A',
+    });
+  });
+
   test('typography roles include sheets, rows, search, input and canvas hint', () => {
     expect(typography.sheetTitle).toEqual({ fontSize: 20, lineHeight: 26, fontWeight: '600' });
     expect(typography.rowLabel).toEqual({ fontSize: 15, lineHeight: 20, fontWeight: '500' });
     expect(typography.searchTitle).toEqual({ fontSize: 17, lineHeight: 24, fontWeight: '600' });
     expect(typography.inputBody).toEqual({ fontSize: 17, lineHeight: 26, fontWeight: '400' });
     expect(typography.canvasHint).toEqual({ fontSize: 16, lineHeight: 24, fontWeight: '400' });
-    // Roles existentes se conservan.
+    // Roles editoriales de la fundación Design Excellence.
     expect(typography.noteBody).toEqual({ fontSize: 17, lineHeight: 26, fontWeight: '400' });
-    expect(typography.noteHeading).toEqual({ fontSize: 26, lineHeight: 34, fontWeight: '600' });
-    expect(typography.code.fontFamily).toBe('monospace');
+    expect(typography.noteHeading).toEqual({ fontSize: 28, lineHeight: 36, fontWeight: '600' });
+    expect(typography.nodeTitle).toEqual({ fontSize: 19, lineHeight: 26, fontWeight: '600' });
+    expect(typography.noteTitleCompact).toEqual({ fontSize: 17, lineHeight: 24, fontWeight: '600' });
+    expect(typography.nodeText).toEqual({ fontSize: 16, lineHeight: 23, fontWeight: '400' });
+    expect(typography.nodeExcerpt).toEqual({ fontSize: 15, lineHeight: 22, fontWeight: '400' });
+    expect(typography.label).toEqual({ fontSize: 14, lineHeight: 20, fontWeight: '500' });
+    expect(typography.metadata).toEqual({ fontSize: 13, lineHeight: 19, fontWeight: '400' });
+    expect(typography.caption).toEqual({ fontSize: 12, lineHeight: 16, fontWeight: '400' });
+    expect(typography.code).toEqual({ fontSize: 14, lineHeight: 21, fontWeight: '400', fontFamily: 'monospace' });
   });
 
   test('icon, motion, radius and layout scales', () => {
@@ -160,14 +224,29 @@ describe('design tokens', () => {
     expect(motion.feedback).toBe(120);
     expect(motion.transition).toBe(200);
     expect(motion.slow).toBe(280);
+    expect(radius.none).toBe(0);
+    expect(radius.sm).toBe(6);
     expect(radius.control).toBe(8);
     expect(radius.md).toBe(8);
     expect(radius.card).toBe(12);
     expect(radius.lg).toBe(12);
+    expect(radius.note).toBe(14);
     expect(radius.pill).toBe(999);
     expect(radius.full).toBe(999);
     expect(radius.sheet).toBe(20);
     expect(layout).toEqual({ maxReadingColumn: 720, editorPadding: 24, sheetMaxWidth: 520 });
+  });
+
+  test('node metrics follow the white-sheet editorial card', () => {
+    expect(nodeMetrics).toEqual({
+      width: 260,
+      padding: 16,
+      gap: 8,
+      minHeight: 88,
+      maxTitleLines: 3,
+      maxExcerptLines: 4,
+      thumbnailHeight: 96,
+    });
   });
 
   test('platform touch targets', () => {

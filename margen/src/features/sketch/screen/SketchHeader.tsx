@@ -1,9 +1,9 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { radius, spacing, touchTarget } from '@/design/tokens';
 import { Button, IconButton, RowAction } from '@/components/buttons';
-import type { IconName } from '@/components/Icon';
+import { Icon, type IconName } from '@/components/Icon';
 import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
@@ -59,6 +59,7 @@ export function SketchHeader({
         ? 'Sin guardar'
         : '';
   const statusIsError = !exporting && saveState === 'error';
+  const statusBusy = exporting || saveState === 'saving';
 
   // Anunciar cambios de guardado (iOS no lee liveRegion); omite el estado
   // «saved» inicial al abrir un boceto existente.
@@ -109,29 +110,61 @@ export function SketchHeader({
           <Text
             accessibilityRole="header"
             numberOfLines={1}
-            style={[theme.typography.label, { color: c.text }]}
+            style={[theme.typography.rowLabel, { color: c.text }]}
           >
             Boceto
           </Text>
           {statusLabel ? (
-            <Text
-              numberOfLines={1}
-              style={[
-                theme.typography.caption,
-                { color: statusIsError ? c.danger : c.muted },
-              ]}
-              accessibilityLiveRegion="polite"
-            >
-              {statusLabel}
-            </Text>
+            <View style={styles.statusRow}>
+              <View
+                accessible={false}
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+              >
+                {statusBusy ? (
+                  <ActivityIndicator size="small" color={c.muted} />
+                ) : (
+                  <Icon
+                    name={statusIsError ? 'warning' : 'check'}
+                    size={theme.iconSizes.sm}
+                    color={statusIsError ? c.danger : c.muted}
+                  />
+                )}
+              </View>
+              <Text
+                numberOfLines={1}
+                style={[
+                  theme.typography.caption,
+                  styles.statusText,
+                  { color: statusIsError ? c.danger : c.muted },
+                ]}
+                accessibilityLiveRegion="polite"
+              >
+                {statusLabel}
+              </Text>
+            </View>
           ) : null}
         </View>
-        <IconButton icon="undo" label="Deshacer" iconSize={20} onPress={onUndo} disabled={!canUndo} testID="sketch-undo" />
-        <IconButton icon="redo" label="Rehacer" iconSize={20} onPress={onRedo} disabled={!canRedo} testID="sketch-redo" />
+        <IconButton
+          icon="undo"
+          label="Deshacer"
+          iconSize={theme.iconSizes.lg}
+          onPress={onUndo}
+          disabled={!canUndo}
+          testID="sketch-undo"
+        />
+        <IconButton
+          icon="redo"
+          label="Rehacer"
+          iconSize={theme.iconSizes.lg}
+          onPress={onRedo}
+          disabled={!canRedo}
+          testID="sketch-redo"
+        />
         <IconButton
           icon="share"
           label={exporting ? 'Exportando como PNG' : 'Exportar como PNG'}
-          iconSize={20}
+          iconSize={theme.iconSizes.lg}
           onPress={onExport}
           disabled={exporting}
           testID="sketch-export"
@@ -139,7 +172,7 @@ export function SketchHeader({
         <IconButton
           icon="more"
           label="Acciones del boceto"
-          iconSize={20}
+          iconSize={theme.iconSizes.lg}
           onPress={() => setMenuOpen(true)}
           testID="sketch-menu"
         />
@@ -225,13 +258,15 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     paddingBottom: spacing.xs,
   },
-  headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: spacing.xs },
+  headerTitle: { flex: 1, minWidth: 0, gap: spacing.xs },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minWidth: 0 },
+  statusText: { flexShrink: 1 },
   sectionLabel: { marginBottom: spacing.xs },
   banner: {
     marginBottom: spacing.sm,
     borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.md,
+    borderRadius: radius.note,
+    padding: spacing.lg,
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',

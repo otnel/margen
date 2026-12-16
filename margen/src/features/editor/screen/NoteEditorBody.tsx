@@ -1,6 +1,7 @@
 import React, { type ComponentRef, type RefObject } from 'react';
-import { ScrollView, StyleSheet, TextInput } from 'react-native';
+import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { Theme } from '@/design/theme';
+import { layout, spacing } from '@/design/tokens';
 import type { InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
 import { InlineMarkdownEditor } from '@/features/editor/InlineMarkdownEditor';
 import { MarkdownPreview } from '@/features/editor/MarkdownPreview';
@@ -8,6 +9,7 @@ import type { NoteDocumentApi } from './useNoteDocument';
 import type { NoteMediaApi } from './useNoteMedia';
 import type { EditorUiState } from './useEditorUiState';
 import type { NoteEditorHandlers } from './useNoteEditorHandlers';
+import { RelationLink } from './RelationLink';
 
 export type EditorInputHandle = ComponentRef<typeof TextInput>;
 export type EditorInputRef = RefObject<EditorInputHandle | null>;
@@ -22,6 +24,8 @@ export interface NoteEditorBodyProps {
   inputRef: EditorInputRef;
   insetsBottom: number;
   isNewDraft: boolean;
+  /** Abre la hoja de conexiones desde el enlace posterior al contenido. */
+  onConnect?: () => void;
 }
 
 /** Superficie de lectura/edición: vista previa, bloques en vivo o Markdown completo. */
@@ -35,8 +39,30 @@ export function NoteEditorBody({
   inputRef,
   insetsBottom,
   isNewDraft,
+  onConnect,
 }: NoteEditorBodyProps) {
   const c = theme.colors;
+  // El enlace para relacionar pensamientos pertenece a la edición en vivo:
+  // se omite en vista previa, Markdown fuente, hojas abiertas o notas vacías.
+  const showRelation = !!onConnect && !ui.previewMode && !ui.sourceMode
+    && !ui.sheet && !ui.tag && doc.body.trim().length > 0;
+  const liveEditor = (
+    <InlineMarkdownEditor
+      ref={editorRef}
+      value={doc.body}
+      theme={theme}
+      autoFocus={isNewDraft && !doc.body}
+      openLink={actions.openLink}
+      onToggleTask={actions.toggleTask}
+      onEdit={doc.applyDocumentEdit}
+      selection={doc.forcedSelection ?? undefined}
+      onChange={doc.handleChangeText}
+      onSelection={doc.handleSelection}
+      renderMedia={media.renderMedia}
+      onFocus={actions.handleEditorFocus}
+      onBlur={actions.handleEditorBlur}
+    />
+  );
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -52,21 +78,10 @@ export function NoteEditorBody({
           renderMedia={media.renderMediaReadOnly}
         />
       ) : !ui.sourceMode ? (
-        <InlineMarkdownEditor
-          ref={editorRef}
-          value={doc.body}
-          theme={theme}
-          autoFocus={isNewDraft && !doc.body}
-          openLink={actions.openLink}
-          onToggleTask={actions.toggleTask}
-          onEdit={doc.applyDocumentEdit}
-          selection={doc.forcedSelection ?? undefined}
-          onChange={doc.handleChangeText}
-          onSelection={doc.handleSelection}
-          renderMedia={media.renderMedia}
-          onFocus={actions.handleEditorFocus}
-          onBlur={actions.handleEditorBlur}
-        />
+        <>
+          <View style={showRelation ? styles.liveFlow : styles.liveFlowFill}>{liveEditor}</View>
+          {showRelation && onConnect ? <RelationLink onPress={onConnect} /> : null}
+        </>
       ) : (
         <TextInput
           ref={inputRef}
@@ -93,6 +108,16 @@ export function NoteEditorBody({
 }
 
 const styles = StyleSheet.create({
-  editorInner: { maxWidth: 720, width: '100%', flexGrow: 1, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 24 },
+  editorInner: {
+    maxWidth: layout.maxReadingColumn,
+    width: '100%',
+    flexGrow: 1,
+    alignSelf: 'center',
+    paddingHorizontal: layout.editorPadding,
+    paddingTop: spacing.md,
+  },
+  liveFlow: { width: '100%' },
+  // Sin enlace de relación se conserva el área táctil amplia para seguir escribiendo.
+  liveFlowFill: { flexGrow: 1, width: '100%' },
   noteInput: { minHeight: 240, padding: 0 },
 });

@@ -3,7 +3,7 @@ import { PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react
 import { Image } from 'expo-image';
 import { Icon } from '@/components/Icon';
 import type { Theme } from '@/design/theme';
-import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { controlPressedOpacity, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import type { Attachment, SketchDocument } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
 import { clampWidthScale } from '@/domain/mediaTokens';
@@ -88,7 +88,7 @@ export function NativeMediaBlock({
   // Selection is an overlay, not an extra border in the document layout.
   const selection = selected && !readOnly ? (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 1, borderColor: c.accent, borderRadius: 4 }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 2, borderColor: c.accent, borderRadius: radius.card }]} />
       {onWidthChange ? <View
         {...resize.panHandlers}
         accessible
@@ -103,7 +103,7 @@ export function NativeMediaBlock({
         }}
         style={[styles.resizeTarget,{width:targetSize,height:targetSize,right:0,top:'50%',marginTop:-targetSize/2}]}
       >
-        <View pointerEvents="none" style={{width:10,height:18,borderRadius:5,backgroundColor:c.surface,borderWidth:1.5,borderColor:c.accent}} />
+        <View pointerEvents="none" style={{width:12,height:20,borderRadius:radius.full,backgroundColor:c.surface,borderWidth:1.5,borderColor:c.accent}} />
       </View> : null}
     </View>
   ) : null;
@@ -122,10 +122,10 @@ export function NativeMediaBlock({
       <View
         style={[
           styles.fileRow,
-          selected && !readOnly ? { backgroundColor: c.accentSoft, borderRadius: 4 } : null,
+          selected && !readOnly ? { backgroundColor: c.accentSoft, borderRadius: radius.control } : null,
         ]}
       >
-        <Icon name="file" size={18} color={c.text} />
+        <Icon name="file" size={theme.iconSizes.md} color={c.text} />
         <Text style={[theme.typography.noteBody, { color: c.text, flexShrink: 1 }]} numberOfLines={2}>
           {attachment.name}
         </Text>
@@ -154,9 +154,22 @@ export function NativeMediaBlock({
   }
 
   if (attachment.kind === 'sketch') {
-    const height = sketchDoc ? Math.max(80, Math.round(width * (sketchDoc.height / Math.max(1, sketchDoc.width)))) : 120;
+    // El boceto se funde con el papel: sin fondo ni marco, a ancho de columna y con
+    // una altura mínima cómoda. `preserveAspectRatio` mantiene la proporción original.
+    const minSketchHeight = 180;
+    const height = sketchDoc
+      ? Math.max(minSketchHeight, Math.round(width * (sketchDoc.height / Math.max(1, sketchDoc.width))))
+      : minSketchHeight;
     const visual = sketchDoc ? (
-      <SketchPreview doc={sketchDoc} width={width} height={height} background={null} foreground={c.text} geometryColor={c.text} />
+      <SketchPreview
+        doc={sketchDoc}
+        width={width}
+        height={height}
+        background={null}
+        foreground={c.text}
+        geometryColor={c.text}
+        minStrokeWidth={1.5}
+      />
     ) : (
       <View style={{ width, minHeight: 48, justifyContent: 'center' }}><Text style={[theme.typography.metadata, { color: c.muted }]}>Boceto no disponible</Text></View>
     );
@@ -235,10 +248,10 @@ export function NativeMediaBlock({
 }
 
 const styles = StyleSheet.create({
-  wrap: { width: '100%', marginBottom: 18 },
+  wrap: { width: '100%', marginBottom: spacing.lg },
   mediaWrap: { alignItems: 'flex-start' },
   mediaPress: { alignSelf: 'flex-start' },
   resizeTarget: { position:'absolute', justifyContent:'center', alignItems:'flex-end', zIndex:1 },
   filePress: { minHeight: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, minWidth: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, justifyContent: 'center' },
-  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, paddingVertical: 6 },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, paddingVertical: spacing.xs },
 });

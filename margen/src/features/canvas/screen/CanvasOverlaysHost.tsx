@@ -1,8 +1,9 @@
-import React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useEffect } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import type { Theme } from '@/design/theme';
-import { iconSizes, layout, radius, spacing, touchTargetAndroid } from '@/design/tokens';
+import { iconSizes, layout, motion, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { BusyOverlay } from '@/components/BusyOverlay';
 import { Button, IconButton } from '@/components/buttons';
 import { FloatingPanel } from '@/components/FloatingPanel';
@@ -11,9 +12,13 @@ import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
-import { HintChip } from '@/features/canvas/CanvasOverlays';
 import { MOVE_STEP } from './constants';
 import type { CanvasScene } from './useCanvasScene';
+
+const EMPTY_TITLE = 'Toca para escribir';
+const EMPTY_HINT = 'Mantén pulsada una nota para conectar · pellizca para acercar';
+const CONNECT_HINT = 'Toca otra nota o arrastra el punto azul para conectar';
+const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 
 interface CanvasOverlaysHostProps {
   theme: Theme;
@@ -33,6 +38,8 @@ interface CanvasOverlaysHostProps {
   onCreateNoteCentered: () => void;
   onDismissSuggestion: () => void;
   onSuggestionDecision: (accept: boolean) => void;
+  /** Acción opcional para pasar a la siguiente sugerencia sin decidir; sin callback no se muestra «Siguiente». */
+  onSuggestionNext?: () => void;
   onMoveBy: (dx: number, dy: number) => void;
   onFinishMoving: () => void;
   onCancelConnect: () => void;
@@ -51,7 +58,7 @@ export function CanvasOverlaysHost({
   theme, insets, loading, loadError, notesCount, busyLabel,
   selectionMode, selectedIds, movingNoteId, movingNote, connectMode,
   suggestionView, suggestBusy,
-  onRetry, onCreateNoteCentered, onDismissSuggestion, onSuggestionDecision,
+  onRetry, onCreateNoteCentered, onDismissSuggestion, onSuggestionDecision, onSuggestionNext,
   onMoveBy, onFinishMoving, onCancelConnect, onStartMoving, onConnectSelected,
   onExportSelected, onExitSelection, onSelectAll, onDeselectAll,
 }: CanvasOverlaysHostProps) {
@@ -67,6 +74,20 @@ export function CanvasOverlaysHost({
     insetsBottom: Math.max(insets.bottom, spacing.md),
     bottomOffset: spacing.sm,
   };
+
+  const showEmpty = !loading && !loadError && notesCount === 0;
+  const reduceMotion = useReducedMotion();
+  const hintOpacity = useSharedValue(reduceMotion ? 1 : 0);
+  useEffect(() => {
+    if (!showEmpty) {
+      hintOpacity.value = 0;
+      return;
+    }
+    hintOpacity.value = reduceMotion
+      ? 1
+      : withTiming(1, { duration: motion.transition, easing: Easing.out(Easing.quad) });
+  }, [showEmpty, reduceMotion, hintOpacity]);
+  const hintAnimatedStyle = useAnimatedStyle(() => ({ opacity: hintOpacity.value }));
 
   const suggestionVisible = !!suggestionView && !selectionMode && !movingNoteId && !loading;
   const suggestionMessage = suggestionView && suggestionVisible
@@ -88,15 +109,31 @@ export function CanvasOverlaysHost({
     : null;
   const moveMessage = movingNote && !selectionMode ? `${movingNoteTitle}. Posición ${movingPosition}` : null;
   useAnnounceChange(moveMessage);
+  useAnnounceChange(connectMode ? CONNECT_HINT : null);
   // `busyLabel` lo anuncia BusyOverlay al cambiar; no duplicar el anuncio aquí.
+
+  const selectionCountLabel = selectedIds.size === 0
+    ? 'Toca notas para seleccionarlas'
+    : `${selectedIds.size} ${selectedIds.size === 1 ? 'seleccionada' : 'seleccionadas'}`;
 
   return (
     <>
-      {!loading && !loadError && notesCount === 0 ? (
-        <View style={styles.hintWrap} pointerEvents="box-none">
+      {showEmpty ? (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[
+            styles.hintWrap,
+            {
+              paddingLeft: Math.max(insets.left, spacing.xl),
+              paddingRight: Math.max(insets.right, spacing.xl),
+            },
+            hintAnimatedStyle,
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Toca para escribir. Crear nueva nota"
+            accessibilityLabel={`${EMPTY_TITLE}. Crear nueva nota`}
+            accessibilityHint={EMPTY_HINT}
             onPress={onCreateNoteCentered}
             onFocus={onFocus}
             onBlur={onBlur}
@@ -106,9 +143,12 @@ export function CanvasOverlaysHost({
               focusRingStyle(c.accent, focused, 2),
             ]}
           >
-            <Text style={[theme.typography.canvasHint, { color: c.muted }]}>Toca para escribir</Text>
+            <Text style={[styles.hintTitle, { color: c.text }]}>{EMPTY_TITLE}</Text>
+            <Text style={[theme.typography.metadata, styles.hintSecondary, { color: c.muted }]}>
+              {EMPTY_HINT}
+            </Text>
           </Pressable>
-        </View>
+        </Animated.View>
       ) : null}
 
       {loading ? (
@@ -158,17 +198,64 @@ export function CanvasOverlaysHost({
             contentContainerStyle={styles.suggestionContent}
           >
             <View style={styles.suggestionHead}>
-              <Icon name="sparkle" size={iconSizes.sm} color={c.accent} />
-              <Text style={[theme.typography.caption, { color: c.accent, fontWeight: '700', flex: 1 }]}>
-                Sugerencia de IA · {suggestionView.total === 1 ? '1 de 1' : `1 de ${suggestionView.total}`}
-              </Text>
-              <IconButton icon="close" label="Ignorar sugerencias" onPress={onDismissSuggestion} iconSize={iconSizes.md} disabled={suggestBusy} />
+              <View style={styles.suggestionEyebrow}>
+                <Icon name="sparkle" size={iconSizes.sm} color={c.accent} />
+                <Text style={[theme.typography.caption, styles.eyebrowText, { color: c.accent }]} numberOfLines={1}>
+                  Sugerencia de IA
+                </Text>
+                <Text style={[theme.typography.caption, { color: c.muted }]} numberOfLines={1}>
+                  · {suggestionView.total === 1 ? '1 de 1' : `1 de ${suggestionView.total}`}
+                </Text>
+              </View>
+              <IconButton
+                icon="close"
+                label="Ignorar sugerencias"
+                variant="plain"
+                onPress={onDismissSuggestion}
+                iconSize={iconSizes.md}
+                disabled={suggestBusy}
+                testID="suggestion-dismiss"
+              />
             </View>
-            <Text style={[theme.typography.rowLabel, { color: c.text }]} numberOfLines={3}>{suggestionView.targetTitle}</Text>
-            <Text style={[theme.typography.metadata, { color: c.muted }]}>{suggestionView.current.reason} Motor local por palabras clave; revisa antes de aceptar.</Text>
+            <View style={styles.suggestionBody}>
+              <Text style={[theme.typography.searchTitle, { color: c.text }]} numberOfLines={2}>
+                {suggestionView.targetTitle}
+              </Text>
+              {suggestionView.current.reason?.trim() ? (
+                <Text style={[theme.typography.nodeExcerpt, { color: c.muted }]} numberOfLines={3}>
+                  {suggestionView.current.reason}
+                </Text>
+              ) : null}
+              <Text style={[theme.typography.caption, { color: c.muted }]}>
+                Motor local por palabras clave · revisa antes de conectar
+              </Text>
+            </View>
             <View style={styles.suggestionActions}>
-              <Button label="Rechazar" onPress={() => onSuggestionDecision(false)} disabled={suggestBusy} style={{ flex: 1 }} />
-              <Button label="Aceptar" icon="check" variant="primary" onPress={() => onSuggestionDecision(true)} disabled={suggestBusy} loading={suggestBusy} style={{ flex: 1 }} />
+              <Button
+                label="Descartar"
+                variant="secondary"
+                onPress={() => onSuggestionDecision(false)}
+                disabled={suggestBusy}
+                testID="suggestion-reject"
+              />
+              {suggestionView.total > 1 && onSuggestionNext ? (
+                <Button
+                  label="Siguiente"
+                  variant="ghost"
+                  onPress={onSuggestionNext}
+                  disabled={suggestBusy}
+                  testID="suggestion-next"
+                />
+              ) : null}
+              <Button
+                label="Conectar"
+                icon="link"
+                variant="primary"
+                onPress={() => onSuggestionDecision(true)}
+                disabled={suggestBusy}
+                loading={suggestBusy}
+                testID="suggestion-accept"
+              />
             </View>
           </ScrollView>
         </FloatingPanel>
@@ -180,13 +267,13 @@ export function CanvasOverlaysHost({
             bounces={false}
             keyboardShouldPersistTaps="handled"
             style={{ maxHeight: cardMaxHeight }}
-            contentContainerStyle={styles.padContent}
+            contentContainerStyle={styles.panelContent}
           >
             <View style={styles.padHead}>
               <View style={{ flex: 1 }}>
                 <Text style={[theme.typography.label, { color: c.text }]}>Mover nota</Text>
                 <Text
-                  style={[theme.typography.metadata, { color: c.muted }]}
+                  style={[theme.typography.metadata, { color: c.muted, marginTop: 2 }]}
                   numberOfLines={3}
                   accessibilityLiveRegion="polite"
                   accessibilityLabel={`${movingNoteTitle}. Posición ${movingPosition}`}
@@ -208,14 +295,26 @@ export function CanvasOverlaysHost({
       ) : null}
 
       {connectMode ? (
-        <HintChip
-          label="Toca otra nota o arrastra el punto azul para conectar"
-          actionLabel="Cancelar"
-          bottomInset={insets.bottom}
-          leftInset={insets.left}
-          rightInset={insets.right}
-          onAction={onCancelConnect}
-        />
+        <FloatingPanel position="bottom" {...panelInsets} accessibilityLiveRegion="polite">
+          <View style={styles.connectHintRow}>
+            <Text style={[theme.typography.metadata, { color: c.text, flex: 1 }]}>{CONNECT_HINT}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancelar"
+              onPress={onCancelConnect}
+              onFocus={onFocus}
+              onBlur={onBlur}
+              android_ripple={{ color: c.subtle }}
+              style={({ pressed }) => [
+                styles.hintAction,
+                { backgroundColor: pressed ? c.subtle : 'transparent' },
+                focusRingStyle(c.accent, focused, -2),
+              ]}
+            >
+              <Text style={[theme.typography.label, { color: c.accent }]}>Cancelar</Text>
+            </Pressable>
+          </View>
+        </FloatingPanel>
       ) : null}
 
       {selectionMode && !movingNote && !connectMode ? (
@@ -224,11 +323,19 @@ export function CanvasOverlaysHost({
             bounces={false}
             keyboardShouldPersistTaps="handled"
             style={{ maxHeight: cardMaxHeight }}
-            contentContainerStyle={styles.padContent}
+            contentContainerStyle={styles.panelContent}
           >
-            <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
-              {selectedIds.size === 0 ? 'Toca notas para seleccionarlas' : `${selectedIds.size} ${selectedIds.size === 1 ? 'seleccionada' : 'seleccionadas'}`}
-            </Text>
+            <View style={styles.selectionHead}>
+              <Text
+                style={selectedIds.size === 0
+                  ? [theme.typography.metadata, { color: c.muted, flex: 1 }]
+                  : [theme.typography.searchTitle, { color: c.text, flex: 1 }]}
+                accessibilityLiveRegion="polite"
+              >
+                {selectionCountLabel}
+              </Text>
+              <Button label="Listo" variant="primary" onPress={onExitSelection} />
+            </View>
             <View style={styles.selectionActions}>
               {onSelectAll && notesCount > 0 && selectedIds.size < notesCount ? (
                 <Button label="Seleccionar todo" variant="ghost" onPress={onSelectAll} testID="selection-select-all" />
@@ -248,7 +355,6 @@ export function CanvasOverlaysHost({
                 disabled={selectedIds.size === 0}
                 onPress={onExportSelected}
               />
-              <Button label="Listo" variant="primary" onPress={onExitSelection} />
             </View>
           </ScrollView>
         </FloatingPanel>
@@ -260,14 +366,35 @@ export function CanvasOverlaysHost({
 }
 
 const styles = StyleSheet.create({
-  hintWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  hintButton: { minHeight: touchTargetAndroid, paddingHorizontal: spacing.lg, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg },
+  hintWrap: {
+    position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center',
+  },
+  hintButton: {
+    minHeight: touchTargetAndroid, maxWidth: 360, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm,
+    alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg,
+  },
+  hintTitle: { fontSize: 19, lineHeight: 27, fontWeight: '500', textAlign: 'center' },
+  hintSecondary: { marginTop: spacing.xs, maxWidth: 340, textAlign: 'center' },
   centerOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  suggestionContent: { gap: spacing.sm },
-  suggestionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  suggestionActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
-  padContent: { gap: spacing.md },
+  suggestionContent: { gap: spacing.md },
+  suggestionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  suggestionEyebrow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 1 },
+  eyebrowText: { fontWeight: '600', letterSpacing: 0.2 },
+  suggestionBody: { gap: spacing.xs },
+  suggestionActions: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  panelContent: { gap: spacing.md },
   padHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   dpadRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
-  selectionActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: spacing.sm },
+  connectHintRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  hintAction: {
+    minHeight: minimumTarget, paddingHorizontal: spacing.md, borderRadius: radius.control,
+    alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+  },
+  selectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  selectionActions: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm,
+  },
 });

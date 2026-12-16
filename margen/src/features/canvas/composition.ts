@@ -1,6 +1,7 @@
 import type { NoteWithPlacement } from '@/domain/types';
 import { deriveSummary, truncate } from '@/domain/text';
 import { parseMarkdown, type InlineSpan } from '@/domain/markdown';
+import { radius as radiusTokens } from '@/design/tokens';
 
 export type NoteCompositionKind = 'fragment' | 'heading' | 'prose' | 'media' | 'code';
 export type NoteRenderLevel = 'detail' | 'compact';
@@ -269,36 +270,36 @@ function buildComposition(note: NoteCompositionInput): NoteComposition {
 
   switch (kind) {
     case 'fragment':
-      width = clampInt(54 + summary.title.length * 9, 112, 196); paddingX = 13; paddingY = 12; gap = 0;
-      titleFontSize = 20; titleLineHeight = 27; titleFontWeight = '500'; titleLetterSpacing = -0.3;
-      excerptFontSize = 13; excerptLineHeight = 19;
+      width = clampInt(64 + summary.title.length * 9, 144, 232); paddingX = 16; paddingY = 16; gap = 8;
+      titleFontSize = 20; titleLineHeight = 28; titleFontWeight = '600'; titleLetterSpacing = -0.3;
+      excerptFontSize = 14; excerptLineHeight = 21;
       maxTitleLines = 2; maxExcerptLines = 0;
       break;
     case 'heading':
-      width = 252; paddingX = 17; paddingY = 16; gap = 6;
-      titleFontSize = 22; titleLineHeight = 29; titleFontWeight = '600'; titleLetterSpacing = -0.3;
-      excerptFontSize = 14; excerptLineHeight = 21;
-      maxTitleLines = 3; maxExcerptLines = 4;
+      width = 280; paddingX = 16; paddingY = 16; gap = 8;
+      titleFontSize = 22; titleLineHeight = 30; titleFontWeight = '600'; titleLetterSpacing = -0.3;
+      excerptFontSize = 15; excerptLineHeight = 23;
+      maxTitleLines = 3; maxExcerptLines = 5;
       break;
     case 'code':
-      width = 268; paddingX = 14; paddingY = 14; gap = 6;
-      titleFontSize = 14; titleLineHeight = 21; titleFontWeight = '500'; titleLetterSpacing = 0; titleFontFamily = 'monospace';
-      excerptFontSize = 13; excerptLineHeight = 20; excerptFontFamily = 'monospace';
+      width = 292; paddingX = 16; paddingY = 16; gap = 8;
+      titleFontSize = 15; titleLineHeight = 23; titleFontWeight = '500'; titleLetterSpacing = 0; titleFontFamily = 'monospace';
+      excerptFontSize = 14; excerptLineHeight = 22; excerptFontFamily = 'monospace';
       maxTitleLines = 6; maxExcerptLines = 0;
       break;
     case 'media':
-      width = 264; paddingX = 15; paddingY = 13; gap = 4;
-      titleFontSize = 16; titleLineHeight = 22; titleFontWeight = '500'; titleLetterSpacing = -0.1;
-      excerptFontSize = 14; excerptLineHeight = 20;
-      maxTitleLines = 3; maxExcerptLines = 3;
-      mediaHeight = 148;
+      width = 288; paddingX = 16; paddingY = 16; gap = 6;
+      titleFontSize = 18; titleLineHeight = 26; titleFontWeight = '500'; titleLetterSpacing = -0.1;
+      excerptFontSize = 15; excerptLineHeight = 23;
+      maxTitleLines = 3; maxExcerptLines = 4;
+      mediaHeight = 184;
       break;
     case 'prose':
     default:
-      width = 236; paddingX = 16; paddingY = 15; gap = 5;
-      titleFontSize = 17; titleLineHeight = 24; titleFontWeight = '600'; titleLetterSpacing = -0.1;
-      excerptFontSize = 14; excerptLineHeight = 21;
-      maxTitleLines = 3; maxExcerptLines = 4;
+      width = 272; paddingX = 16; paddingY = 16; gap = 8;
+      titleFontSize = 19; titleLineHeight = 27; titleFontWeight = '600'; titleLetterSpacing = -0.2;
+      excerptFontSize = 16; excerptLineHeight = 24;
+      maxTitleLines = 3; maxExcerptLines = 5;
       break;
   }
 
@@ -331,7 +332,7 @@ function buildComposition(note: NoteCompositionInput): NoteComposition {
   estimatedHeight = Math.max(40, Math.round(estimatedHeight));
 
   const compactHeight = estimatedHeight;
-  const radius = surface === 'paper' ? 8 : 4;
+  const radius = radiusTokens.note;
 
   return {
     kind,

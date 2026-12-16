@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Button } from '@/components/buttons';
 import { useTheme } from '@/design/theme';
-import { radius, spacing } from '@/design/tokens';
+import { layout, radius, spacing } from '@/design/tokens';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 
 export interface EditorBannersProps {
@@ -29,47 +29,51 @@ export function EditorBanners({ saveError, actionError, onRetry, onDismissAction
   return (
     <>
       {saveError ? (
-        <View
-          style={[styles.banner, stacked ? styles.bannerStacked : null, { borderColor: c.danger, backgroundColor: c.surface }]}
-          accessibilityRole="alert"
-          accessibilityLiveRegion="assertive"
-        >
-          <View style={[styles.bannerText, stacked ? styles.bannerTextStacked : null]}>
-            <Text style={[theme.typography.label, { color: c.danger }]}>No se guardó</Text>
-            <Text style={[theme.typography.metadata, { color: c.text, marginTop: spacing.xs }]}>
-              {saveError} Tu texto sigue en el editor.
-            </Text>
+        <View style={styles.wrap}>
+          <View
+            style={[styles.banner, stacked ? styles.bannerStacked : null, { borderColor: c.noteHairline, backgroundColor: c.surface }]}
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
+          >
+            <View style={[styles.bannerText, stacked ? styles.bannerTextStacked : null]}>
+              <Text style={[theme.typography.label, { color: c.danger }]}>No se guardó</Text>
+              <Text style={[theme.typography.metadata, { color: c.text, marginTop: spacing.xs }]}>
+                {saveError} Tu texto sigue en el editor.
+              </Text>
+            </View>
+            <Button
+              label="Reintentar"
+              onPress={onRetry}
+              style={stacked ? styles.stackedAction : undefined}
+              testID="editor-retry-save"
+            />
           </View>
-          <Button
-            label="Reintentar"
-            onPress={onRetry}
-            style={stacked ? styles.stackedAction : undefined}
-            testID="editor-retry-save"
-          />
         </View>
       ) : null}
       {actionError ? (
-        <View
-          style={[styles.banner, stacked ? styles.bannerStacked : null, { borderColor: c.danger, backgroundColor: c.surface }]}
-          accessibilityRole="alert"
-          accessibilityLiveRegion="assertive"
-        >
-          <Text
-            style={[
-              theme.typography.metadata,
-              { color: c.danger, flex: 1, minWidth: 0 },
-              stacked ? styles.bannerTextStacked : null,
-            ]}
+        <View style={styles.wrap}>
+          <View
+            style={[styles.banner, stacked ? styles.bannerStacked : null, { borderColor: c.noteHairline, backgroundColor: c.surface }]}
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
           >
-            {actionError}
-          </Text>
-          <Button
-            label="Cerrar"
-            variant="ghost"
-            onPress={onDismissAction}
-            style={stacked ? styles.stackedAction : undefined}
-            testID="editor-dismiss-action"
-          />
+            <Text
+              style={[
+                theme.typography.metadata,
+                { color: c.danger, flex: 1, minWidth: 0 },
+                stacked ? styles.bannerTextStacked : null,
+              ]}
+            >
+              {actionError}
+            </Text>
+            <Button
+              label="Cerrar"
+              variant="ghost"
+              onPress={onDismissAction}
+              style={stacked ? styles.stackedAction : undefined}
+              testID="editor-dismiss-action"
+            />
+          </View>
         </View>
       ) : null}
     </>
@@ -77,16 +81,22 @@ export function EditorBanners({ saveError, actionError, onRetry, onDismissAction
 }
 
 const styles = StyleSheet.create({
+  wrap: {
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
+  },
   banner: {
+    width: '100%',
+    maxWidth: layout.maxReadingColumn,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
     borderWidth: 1,
-    borderRadius: radius.lg,
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.md,
   },
   bannerStacked: {
     flexDirection: 'column',

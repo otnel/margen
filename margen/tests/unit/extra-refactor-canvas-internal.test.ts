@@ -45,7 +45,8 @@ const noteRow = (): NoteRow => ({
 describe('canvas/screen/constants', () => {
   test('mantiene los valores base de movimiento, ancho, detalle y presupuesto', () => {
     expect(MOVE_STEP).toBe(24);
-    expect(DEFAULT_NOTE_WIDTH).toBe(236);
+    // Design Excellence: ancho de prosa editorial (272 u).
+    expect(DEFAULT_NOTE_WIDTH).toBe(272);
     expect(DETAIL_MIN_ZOOM).toBe(0.68);
     expect(DETAIL_ENTRY_ZOOM).toBe(0.72);
     expect(MAX_RENDERED_NODES).toBe(140);

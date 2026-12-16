@@ -202,13 +202,30 @@ export const NoteNode = memo(function NoteNode({
 
   const a11yLabel = `${comp.displayTitle}${comp.displayExcerpt ? '. ' + truncate(comp.displayExcerpt, 120) : ''}. ${connections} ${connections === 1 ? 'conexión' : 'conexiones'}.${comp.metaText ? ' ' + comp.metaText + '.' : ''}`;
 
-  const compactFont = Math.max(comp.titleFontSize, 11 / Math.max(0.34, zoom));
+  const accentState = selected || targeted;
+  const frameBorderWidth = accentState ? 2 : 1;
+  // Screen-space minimum for compact titles: never below ~14 dp, bounded so a
+  // low zoom does not inflate text beyond its editorial scale.
+  const compactFont = Math.min(
+    comp.titleFontSize * 1.6,
+    Math.max(comp.titleFontSize, 14 / Math.max(0.34, zoom)),
+  );
   const compactLine = compactFont * 1.25;
-  const compactLines = Math.max(1, Math.min(3, Math.floor((noteHeight(note, level) - (comp.mediaHeight ?? 0) - comp.paddingY * 2) / compactLine)));
+  const compactAvailable = noteHeight(note, level) - (comp.mediaHeight ?? 0) - comp.paddingY * 2;
+  const compactLines = Math.max(1, Math.min(3, comp.maxTitleLines, Math.floor(compactAvailable / compactLine)));
+  const innerWidth = Math.max(1, comp.width - frameBorderWidth * 2);
+  const mediaInnerHeight = comp.mediaHeight != null ? Math.max(1, comp.mediaHeight - spacing.xs * 2) : 0;
   const visual = comp.mediaHeight != null ? (
     <View style={[styles.mediaBlock, { height: comp.mediaHeight }]}>
-      {note.imageUri ? <Image source={{ uri: note.imageUri }} style={styles.mediaImage} contentFit="contain" accessible={false} /> : note.sketchAttachmentId ? (
-        <CanvasSketchPreview attachmentId={note.sketchAttachmentId} version={note.sketchUpdatedAt ?? ''} width={comp.width} height={comp.mediaHeight} theme={theme} />
+      {note.imageUri ? (
+        <Image
+          source={{ uri: note.imageUri }}
+          style={[styles.mediaImage, { width: innerWidth, height: mediaInnerHeight }]}
+          contentFit="contain"
+          accessible={false}
+        />
+      ) : note.sketchAttachmentId ? (
+        <CanvasSketchPreview attachmentId={note.sketchAttachmentId} version={note.sketchUpdatedAt ?? ''} width={innerWidth} height={mediaInnerHeight} theme={theme} />
       ) : null}
     </View>
   ) : null;
@@ -231,8 +248,9 @@ export const NoteNode = memo(function NoteNode({
             top: note.placement.y - originY,
             width: comp.width,
             borderRadius: comp.radius,
-            backgroundColor: selected || targeted ? c.accentSoft : comp.surface === 'paper' ? c.noteSurface : c.canvas,
-            borderColor: selected || targeted ? c.accent : comp.surface === 'paper' ? c.noteHairline : 'transparent',
+            borderWidth: frameBorderWidth,
+            backgroundColor: accentState ? c.accentSoft : c.noteSurface,
+            borderColor: accentState ? c.accent : c.noteHairline,
           },
           level === 'compact' ? { height: noteHeight(note, level) } : null,
           animatedStyle,
@@ -262,16 +280,16 @@ export const NoteNode = memo(function NoteNode({
             pointerEvents="none"
             accessible={false}
             importantForAccessibility="no-hide-descendants"
-            style={[styles.selectionMark, { backgroundColor: c.accent, borderColor: c.accentSoft }]}
+            style={[styles.selectionMark, { backgroundColor: c.accent }]}
           >
-            <Icon name="check" size={10} color={c.onAccent} strokeWidth={2.6} />
+            <Icon name="check" size={12} color={c.onAccent} strokeWidth={2.8} />
           </View>
         ) : null}
 
         {visual}
         {level === 'compact' ? (
-          <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, overflow: 'hidden' }}>
-            {comp.showTitle ? <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines} maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}>{comp.displayTitle}{compactLines > 1 && comp.displayExcerpt ? ' ' + comp.displayExcerpt : ''}</Text> : null}
+          <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, paddingBottom: comp.paddingY, overflow: 'hidden' }}>
+            {comp.showTitle ? <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines} maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}>{comp.displayTitle}</Text> : null}
           </View>
         ) : (
           <>
@@ -313,16 +331,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
-  mediaBlock: { width: '100%', overflow: 'hidden' },
-  mediaImage: { width: '100%', height: '100%' },
+  mediaBlock: {
+    width: '100%',
+    paddingVertical: spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  mediaImage: { backgroundColor: 'transparent' },
   selectionMark: {
     position: 'absolute',
     top: spacing.xs,
     right: spacing.xs,
-    width: 16,
-    height: 16,
+    width: 20,
+    height: 20,
     borderRadius: radius.full,
-    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,

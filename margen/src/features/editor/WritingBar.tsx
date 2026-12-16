@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { IconButton } from '@/components/buttons';
 import { useTheme, type Theme } from '@/design/theme';
-import { layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { normalizeText } from '@/domain/text';
 import type { FormatResult } from '@/domain/markdown';
@@ -69,7 +69,7 @@ const OptionRow = React.memo(function OptionRow({ label, value, kind, hint, emoj
       android_ripple={{ color: c.accentSoft }}
       style={({ pressed }) => [styles.option, { backgroundColor: ios && pressed ? c.accentSoft : 'transparent' }]}
     >
-      <Text numberOfLines={2} style={[theme.typography.label, { color: c.text, fontSize: emojiMode ? 23 : 16 }]}>{label}</Text>
+      <Text numberOfLines={2} style={[emojiMode ? theme.typography.sheetTitle : theme.typography.rowLabel, { color: c.text }]}>{label}</Text>
       {hint ? <Text numberOfLines={2} style={[theme.typography.caption, { color: c.muted }]}>{hint}</Text> : null}
     </Pressable>
   );
@@ -194,21 +194,27 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
     ));
   }, [info, emojiMode, needsNotes, choices, matches, theme, pick, c.muted]);
 
-  return <View style={[styles.bar, { backgroundColor: c.canvas, borderColor: c.divider, paddingBottom: bottomInset }]}>
-    <ScrollView key={submenu ?? triggerKind} horizontal keyboardShouldPersistTaps="always" style={{ flex: 1 }}
-      contentContainerStyle={styles.items} accessibilityRole="list" accessibilityLabel="Opciones de escritura">
-      {items}
-    </ScrollView>
-    <IconButton icon={submenu ? 'chevron-left' : 'close'} label={submenu ? 'Volver a comandos' : 'Cerrar sugerencias'}
-      onPress={() => { if (submenu) { setSubmenu(null); setMessage(''); } else onDismiss(); }} />
-  </View>;
+  return (
+    <View style={[styles.wrap, { paddingBottom: bottomInset }]}>
+      <View style={[styles.pill, { backgroundColor: c.surface, borderColor: c.noteHairline }]}>
+        <ScrollView key={submenu ?? triggerKind} horizontal keyboardShouldPersistTaps="always" style={{ flex: 1 }}
+          contentContainerStyle={styles.items} accessibilityRole="list" accessibilityLabel="Opciones de escritura">
+          {items}
+        </ScrollView>
+        <IconButton icon={submenu ? 'chevron-left' : 'close'} label={submenu ? 'Volver a comandos' : 'Cerrar sugerencias'}
+          onPress={() => { if (submenu) { setSubmenu(null); setMessage(''); } else onDismiss(); }} />
+      </View>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-  bar: { width: '100%', maxWidth: layout.maxReadingColumn, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
-    paddingTop: spacing.xs, paddingHorizontal: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
-  items: { alignItems: 'center' },
+  wrap: { alignItems: 'center', paddingHorizontal: spacing.xs },
+  pill: { width: '100%', maxWidth: 420, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
+    minHeight: 52, paddingHorizontal: spacing.xs, paddingVertical: spacing.xs, borderRadius: 24,
+    borderWidth: 1, marginBottom: 10 },
+  items: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs },
   option: { minHeight: target, minWidth: target, maxWidth: 300, alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: ios ? radius.control : radius.lg,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.pill,
     borderCurve: 'continuous', overflow: 'hidden' },
 });

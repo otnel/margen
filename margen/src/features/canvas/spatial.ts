@@ -1,7 +1,7 @@
 import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
 import type { CanvasEdge } from '../../domain/knowledge';
 import type { NoteRenderLevel } from './composition';
-import { naturalGeometry, rectForNote, routeEdge, type Rect, type RoutedConnector } from './layout';
+import { DEFAULT_ROUTE_CLEARANCE, DEFAULT_ROUTE_CORNER_RADIUS, naturalGeometry, rectForNote, routeEdge, type Rect, type RoutedConnector } from './layout';
 
 export type DetailLevel = 'detail' | 'compact' | 'overview';
 export function detailLevel(zoom: number): DetailLevel {
@@ -209,6 +209,7 @@ export function nearestEdge(
   const rects = new Map<string, Rect>();
   for (const [id, n] of byId) rects.set(id, rectForNote(n, level));
   const grid = buildRectGrid(rects);
+  const offsets = allocateConnectorPorts(rects, edges);
   let best: Edge | null = null;
   let bestDistance = tolerance;
   for (const e of edges) {
@@ -217,7 +218,12 @@ export function nearestEdge(
     if (!a || !b) continue;
     const nearby = queryRectGrid(grid, routeObstacleArea(a, b));
     const obstacles = nearby.filter(entry => entry.id !== e.sourceId && entry.id !== e.targetId).map(entry => entry.rect);
-    const route = routeEdge(a, b, obstacles, { clearance: 10, cornerRadius: 10 });
+    const route = routeEdge(a, b, obstacles, {
+      clearance: DEFAULT_ROUTE_CLEARANCE,
+      cornerRadius: DEFAULT_ROUTE_CORNER_RADIUS,
+      sourceOffset: offsets.get(e.id + ':source'),
+      targetOffset: offsets.get(e.id + ':target'),
+    });
     const pts = route.samples;
     for (let i = 0; i < pts.length - 1; i += 1) {
       const d = segmentDistance(x, y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
@@ -259,9 +265,24 @@ export interface CanvasRoute {
   targetRect: Rect;
 }
 
-/** Allocate from the whole graph, independently of which notes happen to be mounted. */
+/** Margen mínimo desde las esquinas de la cara al repartir puertos (unidades de mundo). */
+export const PORT_CORNER_MARGIN = 18;
+/** Separación mínima entre puertos en una misma cara (unidades de mundo). */
+export const PORT_MIN_SPACING = 16;
+/** Separación máxima entre puertos en una misma cara (unidades de mundo). */
+export const PORT_MAX_SPACING = 32;
+/** A partir de este número de conexiones en una cara se usa todo el ancho útil. */
+export const PORT_FULL_SPAN_THRESHOLD = 6;
+
+/**
+ * Reparte los puertos de una cara completa: ordena por la posición natural del
+ * extremo opuesto (y/x) y distribuye los anclajes centrados en la cara con
+ * separación clamp(usable/n, 16..32) y margen 18 desde las esquinas.
+ * Con más de 6 conexiones en una cara se usa todo el espacio útil. El desempate
+ * por `edgeId` mantiene el resultado determinista al reordenar las aristas.
+ */
 export function allocateConnectorPorts(rects: ReadonlyMap<string, Rect>, edges: readonly Edge[]): Map<string, number> {
-  type Endpoint = { edgeId: string; end: 'source' | 'target'; preferred: number; span: number; center: number; natural: number };
+  type Endpoint = { edgeId: string; end: 'source' | 'target'; preferred: number; tie: string; span: number; center: number; natural: number };
   const buckets = new Map<string, Endpoint[]>();
   const offsets = new Map<string, number>();
   for (const edge of edges) {
@@ -272,8 +293,15 @@ export function allocateConnectorPorts(rects: ReadonlyMap<string, Rect>, edges: 
     const add = (id: string, end: Endpoint['end'], r: Rect, x: number, y: number, other: Rect) => {
       const side = horizontal ? (Math.abs(x-r.x)<0.01?'left':'right') : (Math.abs(y-r.y)<0.01?'top':'bottom');
       const key = id + ':' + side;
-      const entry = {edgeId:edge.id,end,preferred:horizontal?other.y+other.h/2:other.x+other.w/2,
-        span:horizontal?r.h:r.w, center:horizontal?r.y+r.h/2:r.x+r.w/2, natural:horizontal?y:x};
+      const entry: Endpoint = {
+        edgeId: edge.id,
+        end,
+        preferred: horizontal ? other.y + other.h / 2 : other.x + other.w / 2,
+        tie: edge.id + ':' + end,
+        span: horizontal ? r.h : r.w,
+        center: horizontal ? r.y + r.h / 2 : r.x + r.w / 2,
+        natural: horizontal ? y : x,
+      };
       const list = buckets.get(key);
       if (list) list.push(entry); else buckets.set(key,[entry]);
     };
@@ -282,11 +310,30 @@ export function allocateConnectorPorts(rects: ReadonlyMap<string, Rect>, edges: 
   }
   for (const endpoints of buckets.values()) {
     if (endpoints.length < 2) continue;
-    endpoints.sort((a,b)=>a.preferred-b.preferred || a.edgeId.localeCompare(b.edgeId));
-    const step = Math.min(12, Math.max(0,endpoints[0].span-16)/(endpoints.length-1));
-    endpoints.forEach((e,j)=>offsets.set(e.edgeId+':'+e.end,e.center+(j-(endpoints.length-1)/2)*step-e.natural));
+    endpoints.sort((a, b) => a.preferred - b.preferred || a.tie.localeCompare(b.tie));
+    const n = endpoints.length;
+    const span = endpoints[0].span;
+    const margin = span >= PORT_CORNER_MARGIN * 2 ? PORT_CORNER_MARGIN : span * 0.25;
+    const usable = Math.max(0, span - margin * 2);
+    const desired = Math.max(PORT_MIN_SPACING, Math.min(PORT_MAX_SPACING, usable / n));
+    const fit = usable / (n - 1);
+    // Con muchas conexiones se aprovecha todo el ancho útil disponible.
+    const spacing = n > PORT_FULL_SPAN_THRESHOLD ? fit : Math.min(desired, fit);
+    const center = endpoints[0].center;
+    endpoints.forEach((e, j) => {
+      const anchor = center + (j - (n - 1) / 2) * spacing;
+      offsets.set(e.edgeId + ':' + e.end, anchor - e.natural);
+    });
   }
   return offsets;
+}
+
+/** Ancho efectivo (diámetro) objetivo del área táctil de un conector en pantalla. */
+export const EDGE_HIT_TOLERANCE_SCREEN = 16;
+
+/** Convierte una tolerancia de pantalla (semiancho, px/dp) a unidades de mundo para el zoom dado. */
+export function screenToleranceToWorld(screenTolerance: number, zoom: number): number {
+  return screenTolerance / Math.max(0.15, zoom);
 }
 
 /** Margen extra alrededor de una ruta para consultar solo obstáculos potencialmente relevantes. */
@@ -406,8 +453,8 @@ export function routeCacheKey(
     rect(target),
     `so${cacheNumber(options.sourceOffset ?? 0)}`,
     `to${cacheNumber(options.targetOffset ?? 0)}`,
-    `c${cacheNumber(options.clearance ?? 10)}`,
-    `k${cacheNumber(options.cornerRadius ?? 10)}`,
+    `c${cacheNumber(options.clearance ?? 14)}`,
+    `k${cacheNumber(options.cornerRadius ?? 12)}`,
   ];
   if (options.revision !== undefined) parts.push(`rev:${String(options.revision)}`);
   if (options.level) parts.push(`lvl:${options.level}`);
@@ -518,7 +565,10 @@ export function buildCanvasRoutes(
   options: RouteBuildOptions = {},
 ): CanvasRoute[] {
   const rects = new Map(notes.map(n => [n.id, rectForNote(n, level)]));
-  const offsets = portOffsets ?? allocateConnectorPorts(rects, edges);
+  // Allocate ports across mounted and remote endpoint footprints so an edge
+  // keeps its anchor when its other end is offscreen.
+  const allocationRects = endpointRects ? new Map([...endpointRects, ...rects]) : rects;
+  const offsets = portOffsets ?? allocateConnectorPorts(allocationRects, edges);
   const grid = buildRectGrid(rects);
   const viewport = options.viewport;
   const fullBudget = Math.max(0, Math.floor(options.fullRouteBudget ?? FULL_ROUTE_BUDGET));
@@ -565,8 +615,8 @@ export function buildCanvasRoutes(
   for (const { edge, sourceRect, targetRect } of candidates) {
     if (!selection.selected.has(edge.id)) continue;
     const routeOptions = {
-      clearance: 10,
-      cornerRadius: 10,
+      clearance: DEFAULT_ROUTE_CLEARANCE,
+      cornerRadius: DEFAULT_ROUTE_CORNER_RADIUS,
       sourceOffset: offsets.get(edge.id + ':source'),
       targetOffset: offsets.get(edge.id + ':target'),
     };

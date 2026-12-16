@@ -16,7 +16,14 @@ import type { NoteRenderLevel } from './composition';
 import { useCameraMatrix } from './cameraMatrix';
 import {
   arrowPathFromBase,
+  CONNECTOR_DOT_STROKE_WIDTH,
+  connectorEndpoints,
+  connectorVisual,
   contradictionPath,
+  DEFAULT_ROUTE_CLEARANCE,
+  DEFAULT_ROUTE_CORNER_RADIUS,
+  DENSE_CONNECTOR_VISUAL_THRESHOLD,
+  dotPathD,
   edgeArrowD,
   edgeLabelPoint,
   edgePathD,
@@ -46,6 +53,7 @@ interface AnimatedEdgeProps extends EdgeDragProps {
   camZ: SharedValue<number>;
   color: string;
   strokeWidthBase: number;
+  opacity: number;
   routeD: string;
   markerX: number;
   markerY: number;
@@ -58,13 +66,14 @@ interface AnimatedEdgeProps extends EdgeDragProps {
 }
 
 function AnimatedArrow({
-  edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
+  edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase, opacity,
   arrowX, arrowY, arrowUx, arrowUy, reverseArrow,
 }: EdgeDragProps & {
   reverseArrow?: ArrowBase;
   camZ: SharedValue<number>;
   color: string;
   strokeWidthBase: number;
+  opacity: number;
   arrowX: number;
   arrowY: number;
   arrowUx: number;
@@ -91,6 +100,7 @@ function AnimatedArrow({
     <AnimatedPath
       animatedProps={arrowProps}
       stroke={color}
+      strokeOpacity={opacity}
       strokeWidth={strokeWidthBase}
       vectorEffect="non-scaling-stroke"
       fill="none"
@@ -101,12 +111,13 @@ function AnimatedArrow({
 }
 
 function AnimatedContradiction({
-  edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
+  edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase, opacity,
   markerX, markerY, markerUx, markerUy,
 }: EdgeDragProps & {
   camZ: SharedValue<number>;
   color: string;
   strokeWidthBase: number;
+  opacity: number;
   markerX: number;
   markerY: number;
   markerUx: number;
@@ -133,6 +144,7 @@ function AnimatedContradiction({
     <AnimatedPath
       animatedProps={contradictionProps}
       stroke={color}
+      strokeOpacity={opacity}
       strokeWidth={strokeWidthBase}
       vectorEffect="non-scaling-stroke"
       strokeLinecap="round"
@@ -143,7 +155,7 @@ function AnimatedContradiction({
 
 /** Solo las conexiones de la nota arrastrada mantienen worklets de movimiento. */
 const AnimatedEdge = memo(function AnimatedEdge({
-  edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
+  edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase, opacity,
   routeD, markerX, markerY, markerUx, markerUy, arrowX, arrowY, arrowUx, arrowUy, reverseArrow,
 }: AnimatedEdgeProps) {
   const pathProps = useAnimatedProps(() => {
@@ -165,6 +177,7 @@ const AnimatedEdge = memo(function AnimatedEdge({
       <AnimatedPath
         animatedProps={pathProps}
         stroke={color}
+        strokeOpacity={opacity}
         strokeWidth={strokeWidthBase}
         vectorEffect="non-scaling-stroke"
         fill="none"
@@ -176,6 +189,7 @@ const AnimatedEdge = memo(function AnimatedEdge({
           camZ={camZ}
           color={color}
           strokeWidthBase={strokeWidthBase}
+          opacity={opacity}
           markerX={markerX}
           markerY={markerY}
           markerUx={markerUx}
@@ -188,6 +202,7 @@ const AnimatedEdge = memo(function AnimatedEdge({
           camZ={camZ}
           color={color}
           strokeWidthBase={strokeWidthBase}
+          opacity={opacity}
           arrowX={arrowX}
           arrowY={arrowY}
           arrowUx={arrowUx}
@@ -245,6 +260,7 @@ interface MarkerBatch {
   key: string;
   color: string;
   width: number;
+  opacity: number;
   markers: MarkerBase[];
 }
 
@@ -252,6 +268,14 @@ interface LineBatch {
   key: string;
   color: string;
   width: number;
+  opacity: number;
+  d: string;
+}
+
+interface DotBatch {
+  key: string;
+  color: string;
+  opacity: number;
   d: string;
 }
 
@@ -260,11 +284,13 @@ type StyledRoute = {
   animated: boolean;
   color: string;
   width: number;
+  opacity: number;
 };
 
 interface StaticBatches {
   lineBatches: LineBatch[];
   markerBatches: MarkerBatch[];
+  dotBatches: DotBatch[];
   animatedRoutes: StyledRoute[];
 }
 
@@ -277,12 +303,13 @@ const MARKER_ZOOM_STEPS = 40;
  * cambia el bucket de zoom, sin re-renderizar la capa en cada frame.
  */
 const AnimatedMarkerBatch = memo(function AnimatedMarkerBatch({
-  markers, zoom, color, strokeWidthBase,
+  markers, zoom, color, strokeWidthBase, opacity,
 }: {
   markers: MarkerBase[];
   zoom: SharedValue<number>;
   color: string;
   strokeWidthBase: number;
+  opacity: number;
 }) {
   const markerProps = useAnimatedProps(() => {
     'worklet';
@@ -301,6 +328,7 @@ const AnimatedMarkerBatch = memo(function AnimatedMarkerBatch({
     <AnimatedPath
       animatedProps={markerProps}
       stroke={color}
+      strokeOpacity={opacity}
       strokeWidth={strokeWidthBase}
       vectorEffect="non-scaling-stroke"
       fill="none"
@@ -447,7 +475,7 @@ export const EdgesLayer = memo(function EdgesLayer({
     for (const [id, rect] of rectMap) {
       if (id !== suggestionSourceId && id !== suggestionTargetId) obstacles.push(rect);
     }
-    return routeEdge(a, b, obstacles, { clearance: 10, cornerRadius: 10 });
+    return routeEdge(a, b, obstacles, { clearance: DEFAULT_ROUTE_CLEARANCE, cornerRadius: DEFAULT_ROUTE_CORNER_RADIUS });
   }, [rectMap, suggestionSourceId, suggestionTargetId]);
 
   const preview = useMemo(() => {
@@ -462,19 +490,21 @@ export const EdgesLayer = memo(function EdgesLayer({
   const sharedPreviewRect = sharedPreviewSourceId ? rectMap.get(sharedPreviewSourceId) ?? null : null;
   const useSharedPreview = !!sharedPreviewRect && !!previewX && !!previewY;
 
+  const denseRoutes = routes.length >= DENSE_CONNECTOR_VISUAL_THRESHOLD;
   const styledRoutes = useMemo(() => routes.map((item) => {
     const { edge } = item;
     const highlighted = edge.id === focusedEdgeId || !!highlightIds?.has(edge.sourceId) || !!highlightIds?.has(edge.targetId);
     const animated = draggingId != null && (edge.sourceId === draggingId || edge.targetId === draggingId);
-    return { item, animated, color: highlighted ? c.accent : c.connector, width: highlighted ? 1.7 : 1.15 };
-  }), [routes, focusedEdgeId, highlightIds, draggingId, c.accent, c.connector]);
+    const visual = connectorVisual({ highlighted, level, dense: denseRoutes });
+    return { item, animated, color: highlighted ? c.accent : c.connector, width: visual.width, opacity: visual.opacity };
+  }), [routes, focusedEdgeId, highlightIds, draggingId, level, denseRoutes, c.accent, c.connector]);
 
   const batchCacheRef = useRef<{ byEdgeId: Map<string, StyledRoute>; count: number; result: StaticBatches } | null>(null);
 
   // Líneas del mundo y geometría base de puntas/barras: independientes del zoom
   // y del paneo. Si las rutas cacheadas son las mismas (mismo objeto `route`),
   // se reutilizan los lotes aunque el viewport haya cambiado de bucket.
-  const { lineBatches, markerBatches, animatedRoutes } = useMemo<StaticBatches>(() => {
+  const { lineBatches, markerBatches, dotBatches, animatedRoutes } = useMemo<StaticBatches>(() => {
     const previous = batchCacheRef.current;
     if (previous && previous.count === styledRoutes.length && styledRoutes.every((styled) => {
       const prev = previous.byEdgeId.get(styled.item.edge.id);
@@ -483,32 +513,45 @@ export const EdgesLayer = memo(function EdgesLayer({
         && prev.item.edge === styled.item.edge
         && prev.animated === styled.animated
         && prev.color === styled.color
-        && prev.width === styled.width;
+        && prev.width === styled.width
+        && prev.opacity === styled.opacity;
     })) {
       return previous.result;
     }
 
-    const lines = new Map<string, { key: string; color: string; width: number; parts: string[] }>();
+    const lines = new Map<string, { key: string; color: string; width: number; opacity: number; parts: string[] }>();
     const markers = new Map<string, MarkerBatch>();
+    const dots = new Map<string, { key: string; color: string; opacity: number; parts: string[] }>();
     const animated: StyledRoute[] = [];
     for (const styled of styledRoutes) {
       if (styled.animated) {
         animated.push(styled);
         continue;
       }
-      const key = styled.color + '|' + styled.width;
+      const key = styled.color + '|' + styled.width + '|' + styled.opacity;
       let lineBatch = lines.get(key);
       if (!lineBatch) {
-        lineBatch = { key, color: styled.color, width: styled.width, parts: [] };
+        lineBatch = { key, color: styled.color, width: styled.width, opacity: styled.opacity, parts: [] };
         lines.set(key, lineBatch);
       }
       lineBatch.parts.push(styled.item.route.d);
 
       const { edge, route } = styled.item;
+      // Port dots on each note edge, batched by color/opacity. Suggestion and
+      // connect previews are drawn outside `routes` so they never get dots.
+      const dotKey = styled.color + '|' + styled.opacity;
+      let dotBatch = dots.get(dotKey);
+      if (!dotBatch) {
+        dotBatch = { key: dotKey, color: styled.color, opacity: styled.opacity, parts: [] };
+        dots.set(dotKey, dotBatch);
+      }
+      const [startPoint, endPoint] = connectorEndpoints(route);
+      dotBatch.parts.push(dotPathD(startPoint.x, startPoint.y), dotPathD(endPoint.x, endPoint.y));
+
       if (edge.type !== 'contradiccion' && !edge.directed) continue;
       let markerBatch = markers.get(key);
       if (!markerBatch) {
-        markerBatch = { key, color: styled.color, width: styled.width, markers: [] };
+        markerBatch = { key, color: styled.color, width: styled.width, opacity: styled.opacity, markers: [] };
         markers.set(key, markerBatch);
       }
       if (edge.type === 'contradiccion') {
@@ -535,8 +578,9 @@ export const EdgesLayer = memo(function EdgesLayer({
       }
     }
     const result: StaticBatches = {
-      lineBatches: [...lines.values()].map(({ key, color, width, parts }) => ({ key, color, width, d: parts.join(' ') })),
+      lineBatches: [...lines.values()].map(({ key, color, width, opacity, parts }) => ({ key, color, width, opacity, d: parts.join(' ') })),
       markerBatches: [...markers.values()],
+      dotBatches: [...dots.values()].map(({ key, color, opacity, parts }) => ({ key, color, opacity, d: parts.join(' ') })),
       animatedRoutes: animated,
     };
     batchCacheRef.current = {
@@ -564,11 +608,23 @@ export const EdgesLayer = memo(function EdgesLayer({
               key={batch.key}
               d={batch.d}
               stroke={batch.color}
+              strokeOpacity={batch.opacity}
               strokeWidth={batch.width}
               vectorEffect="non-scaling-stroke"
               fill="none"
               strokeLinecap="round"
               strokeLinejoin="round"
+            />
+          ))}
+          {dotBatches.map((batch) => (
+            <SvgPath
+              key={'d-' + batch.key}
+              d={batch.d}
+              fill={c.surface}
+              stroke={batch.color}
+              strokeOpacity={batch.opacity}
+              strokeWidth={CONNECTOR_DOT_STROKE_WIDTH}
+              vectorEffect="non-scaling-stroke"
             />
           ))}
           {markerBatches.map((batch) => (
@@ -578,9 +634,10 @@ export const EdgesLayer = memo(function EdgesLayer({
               zoom={markerZoom}
               color={batch.color}
               strokeWidthBase={batch.width}
+              opacity={batch.opacity}
             />
           ))}
-          {animatedRoutes.map(({ item: { edge, route, sourceRect, targetRect }, color, width }) => (
+          {animatedRoutes.map(({ item: { edge, route, sourceRect, targetRect }, color, width, opacity }) => (
             <AnimatedEdge
               key={edge.id}
               edge={edge}
@@ -592,6 +649,7 @@ export const EdgesLayer = memo(function EdgesLayer({
               camZ={camZ}
               color={color}
               strokeWidthBase={width}
+              opacity={opacity}
               routeD={route.d}
               markerX={route.labelPoint.x}
               markerY={route.labelPoint.y}
@@ -629,10 +687,10 @@ export const EdgesLayer = memo(function EdgesLayer({
             <SvgPath
               d={suggestionRoute.d}
               stroke={c.accent}
-              strokeWidth={1.4 / z}
-              strokeDasharray={`${5 / z} ${6 / z}`}
+              strokeWidth={1.5 / z}
+              strokeDasharray={`${6 / z} ${6 / z}`}
               fill="none"
-              strokeLinecap="round"
+              strokeLinecap="butt"
             />
           ) : null}
         </AnimatedG>

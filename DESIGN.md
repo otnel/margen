@@ -3,12 +3,12 @@ version: "alpha"
 name: Margen
 description: "Bloc de notas espacial, local-first, con dictado, bocetos y conexiones asistidas por IA."
 colors:
-  canvas: "#FFFFFF"
+  canvas: "#FCFCFC"
   surface: "#FFFFFF"
-  subtle: "#F5F5F5"
+  subtle: "#F4F4F4"
   text: "#171717"
   muted: "#666666"
-  divider: "#E5E5E5"
+  divider: "#E6E6E6"
   control-border: "#767676"
   connector: "#767676"
   accent: "#0066CC"
@@ -17,8 +17,10 @@ colors:
   on-accent: "#FFFFFF"
   danger: "#B42318"
   success: "#146C43"
-  note-surface: "#F7F7F7"
-  note-hairline: "#E8E8E8"
+  note-surface: "#FFFFFF"
+  note-hairline: "#E2E2E2"
+  disabled-text: "#6B6B6B"
+  disabled-icon: "#858585"
   dark:
     canvas: "#101010"
     surface: "#171717"
@@ -34,8 +36,10 @@ colors:
     on-accent: "#101010"
     danger: "#FFB4AB"
     success: "#83D6A4"
-    note-surface: "#1B1B1B"
-    note-hairline: "#2C2C2C"
+    note-surface: "#1A1A1A"
+    note-hairline: "#2E2E2E"
+    disabled-text: "#909090"
+    disabled-icon: "#7A7A7A"
 typography:
   note-body:
     fontFamily: "system-ui"
@@ -44,14 +48,29 @@ typography:
     lineHeight: 26px
   note-heading:
     fontFamily: "system-ui"
-    fontSize: 26px
+    fontSize: 28px
     fontWeight: 600
-    lineHeight: 34px
+    lineHeight: 36px
+  node-title:
+    fontFamily: "system-ui"
+    fontSize: 19px
+    fontWeight: 600
+    lineHeight: 26px
+  node-title-compact:
+    fontFamily: "system-ui"
+    fontSize: 17px
+    fontWeight: 600
+    lineHeight: 24px
   node-text:
+    fontFamily: "system-ui"
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 23px
+  node-excerpt:
     fontFamily: "system-ui"
     fontSize: 15px
     fontWeight: 400
-    lineHeight: 21px
+    lineHeight: 22px
   label:
     fontFamily: "system-ui"
     fontSize: 14px
@@ -61,7 +80,17 @@ typography:
     fontFamily: "system-ui"
     fontSize: 13px
     fontWeight: 400
-    lineHeight: 18px
+    lineHeight: 19px
+  caption:
+    fontFamily: "system-ui"
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 16px
+  sheet-title:
+    fontFamily: "system-ui"
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 26px
   code:
     fontFamily: "monospace"
     fontSize: 14px
@@ -72,7 +101,10 @@ rounded:
   sm: 6px
   md: 8px
   lg: 12px
+  card: 12px
+  note: 14px
   sheet: 20px
+  pill: 999px
 spacing:
   xs: 4px
   sm: 8px
@@ -88,19 +120,37 @@ motion:
   transition:
     duration: 200ms
     timingFunction: ease-out
+  slow:
+    duration: 280ms
+    timingFunction: ease-out
 components:
   note-node:
     backgroundColor: "{colors.note-surface}"
     borderColor: "{colors.note-hairline}"
+    borderWidth: 1px
     textColor: "{colors.text}"
-    rounded: "{rounded.md}"
-    padding: "12–17px según composición editorial"
+    typography: "{typography.node-title}"
+    rounded: "{rounded.note}"
+    padding: 16px
   note-node-selected:
     backgroundColor: "{colors.accent-soft}"
     borderColor: "{colors.accent}"
+    borderWidth: 2px
     textColor: "{colors.text}"
-    rounded: "{rounded.md}"
-    padding: "12–17px según composición editorial"
+    rounded: "{rounded.note}"
+    padding: 16px
+  connector:
+    color: "{colors.connector}"
+    width: 1.25px
+    selectedWidth: 2px
+    hitArea: "24–32dp"
+  context-pill:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.note-hairline}"
+    textColor: "{colors.text}"
+    rounded: 28px
+    height: 52px
+    maxWidth: 420px
   action-primary:
     backgroundColor: "{colors.accent}"
     textColor: "{colors.on-accent}"
@@ -236,6 +286,8 @@ Texto corto y descriptivo: «Nueva nota», «Volver al lienzo», «Guardar», «
 - **No:** interpretar «sin opciones» como ausencia de salida, ayuda, foco, búsqueda o alternativa a gestos.
 
 ## Composición espacial, conectores, zoom semántico, manipulación directa y documento nativo (v0.3)
+
+> **Nota v0.6:** donde esta sección difiera, prevalecen los tokens de `margen/src/design/tokens.ts` y la especificación «Design Excellence — hoja en blanco y precisión espacial» al final de este documento (lienzo `#FCFCFC`, nota `#FFFFFF` con borde `#E2E2E2`, radio 14, padding 16, conectores 1.25/2 px, área táctil de conexión 24–32 dp).
 
 Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no como un editor de diagramas genérico:
 
@@ -786,3 +838,89 @@ Objetivos iniciales de ingeniería, **no resultados medidos**:
 ### Protocolo de revisión
 
 Antes de fusionar una mejora visual: (1) comparar captura **antes/después** en iPhone y Android, (2) inspeccionar estados y modo oscuro, (3) probar teclado y lector de pantalla, (4) ejecutar lint, typecheck y pruebas aplicables, (5) registrar diferencias entre especificación e implementación. Si una prueba no pudo ejecutarse, dejarlo explícito en el PR. La estética no sustituye evidencia de funcionamiento.
+
+## Design Excellence — hoja en blanco y precisión espacial (v0.6)
+
+**Filosofía:** *hoja en blanco + computación espacial.* Margen se comporta como papel: silencio visual, superficies planas, tipografía protagonista y controles que aparecen solo cuando hacen falta. Y se comporta como un espacio físico: las notas conservan su sitio, la cámara no se mueve sin permiso y cada trazo, puerto y toque responde con precisión geométrica. **La interfaz desaparece; el espacio permanece.** El rendimiento, la accesibilidad y la estabilidad son parte del diseño, no una capa posterior.
+
+Donde esta sección difiera de valores anteriores (v0.3/v0.4), prevalece esta especificación y `margen/src/design/tokens.ts`.
+
+### Sistema visual implementado
+
+| Ámbito | Especificación | Tokens |
+|---|---|---|
+| Lienzo y superficies | Lienzo `#FCFCFC`; nota `#FFFFFF`; borde de nota `#E2E2E2` de 1 px; selección `accent-soft` `#EAF3FF` con contorno `accent` `#0066CC` de 2 px; sin sombras, gradientes, cristal ni 3D. Oscuro: lienzo `#101010`, nota `#1A1A1A`, borde `#2E2E2E`, azul `#80BFFF`. | `colors`, `note-surface`, `note-hairline` |
+| Texto | Texto `#171717`; atenuado `#666666`; deshabilitado `#6B6B6B` / `#858585` sin opacidad global. | `colors`, `disabled-text`, `disabled-icon` |
+| Tipografía | Cuerpo de nota 17/26; encabezado 28/36; título de nodo 18–22 con interlineado ≈1.4 (fragmento 20/28, prosa 19/27, encabezado 22/30, medio 18/26; código 15/23 monoespaciada); extracto 14–16 con interlineado 1.45–1.5; etiqueta 14/20; metadatos 13/19; leyenda 12/16. | `typography` |
+| Forma | Radio de nota 14, esquinas continuas; padding 16 y gap 6–8; controles 8; tarjetas/paneles 12; hojas 20; chips y opciones 999; píldora contextual flotante 28 (barra de escritura 24). Retícula base 4. | `radius`, `spacing`, `nodeMetrics` |
+| Conectores | Trazo gris `#767676` de 1.25 px constante en pantalla (`non-scaling-stroke`); 2 px y azul al seleccionar o enfocar; puntas abiertas (chevron 8 px) solo en relaciones dirigidas; puntos pequeños en los bordes de la nota (radio 3 u, contorno 1.25) en los puertos de salida y llegada; área táctil de 24–32 dp en espacio de pantalla; punto de conexión con caja táctil 44/48 y punto visible de 12. | `connector`, `hitArea` |
+| Objetivos táctiles | 44×44 pt iOS/iPadOS, 48×48 dp Android; separación suficiente; ninguna acción central solo por gesto complejo. | `touchTarget`, `touchTargetAndroid` |
+| Contraste | WCAG 2.2 AA: texto ≥4.5:1, texto grande ≥3:1, controles, conectores y estados interactivos ≥3:1; verificado en claro y oscuro por `tests/unit/design-contrast.test.ts`. | `design-contrast.test.ts` |
+| Movimiento | 120 ms feedback, 200 ms transición, 280 ms énfasis; solo cambios de estado y continuidad espacial; Reduce Motion desactiva animaciones y fades. | `motion`, `useReducedMotion` |
+
+Las clases editoriales (`fragment`, `prose`, `heading`, `code`, `media`) siguen siendo deterministas en `composition.ts`: el contenido decide el ancho y la altura; los fragmentos y medios sueltos se apoyan sobre la página y la prosa conserva superficie de papel. Los valores de la sección «Composición de notas» de v0.3 quedan actualizados por esta tabla.
+
+### Editor — página en blanco
+
+- **Encabezado:** solo regreso, estado de guardado discreto (se anuncia «Guardado» y se desvanece tras ~1.8 s), deshacer/rehacer cuando caben y menú «···». En anchos <360 dp o texto ≥1.75×, el historial se pliega al menú.
+- **Página:** columna de 720 con margen 24; cuerpo 17/26; encabezado H1 28/36 peso 700, H2 22/30, H3 19/26, H4–H6 17/24; párrafos con 16 de aire; sin campo de título obligatorio.
+- **Boceto inline:** sin fondo, marco ni tarjeta; trazo mínimo 1.5 y proporción original; selección como superposición de 2 px con radio de tarjeta.
+- **Enlace contextual:** «Relacionar pensamientos →» en azul al final del contenido con texto, solo en edición en vivo; área táctil 44/48.
+- **Fila contextual flotante:** píldora blanca (`surface`), borde `noteHairline`, altura 52, ancho máximo 420, radio 28 en herramientas y 24 en sugerencias, controles 44/48; el inset inferior queda fuera de la píldora. Al leer o sin foco de escritura no se muestra.
+- **Errores:** banda persistente con «No se guardó» y «Reintentar»; nunca se finge éxito.
+
+### Inteligencia espacial
+
+- **Asignación de puertos:** `allocateConnectorPorts` reparte los extremos que comparten cara a partir del grafo completo, incluidos extremos remotos (no solo lo montado), en orden determinista por posición natural del extremo opuesto e ID. Los anclajes se centran en la cara con separación 16–32 u y margen de 18 u desde las esquinas; con más de 6 conexiones en una cara se usa todo el ancho útil. Las conexiones paralelas no comparten punto de salida.
+- **Esquiva de obstáculos:** la ruta natural es recta en la banda compartida o curva corta con tangentes perpendiculares a las caras (controles 18–88 u). Si cruza una nota visible, `routeEdge` rodea por un pasillo superior/inferior o izquierdo/derecho con polilínea ortogonal, radio 12 u y holgura 14 u, y vuelve a la cara enfrentada cuando es posible. Presupuestos: 180 rutas con esquiva en detalle, presupuesto denso de 300 y total de 420, con prioridad para selección, foco, conexión en curso y sugerencias; el resto degrada a geometría natural. Caché acotada (2048) invalidada por geometría, obstáculos y revisión. En zoom compacto o con más de 80 rutas visibles, el trazo normal reduce su opacidad (0.82/0.86) para no competir con el contenido.
+- **Separación de aristas:** sin duplicados por par; referencias mutuas comparten una línea con punta en cada extremo; la relación manual prevalece sobre la referencia; las flechas apuntan al destino real y tocar una punta abre esa nota.
+- **Zoom semántico:** detalle ≥65%, compacto 30–65%, resumen <34%, con histéresis 60–70% y 30–38% para evitar parpadeo. Compacto conserva la huella medida y la identidad del nodo; retira extracto y metadatos. Selección, movimiento, conexión y sugerencias fuerzan detalle (entrada ≥0.72) sin montar nodos ilimitados.
+- **Agregación:** en resumen, celdas estables de 768 u se dibujan como pilas de hojas con conteo y título representativo; las conexiones entre regiones se agregan sin dirección y se ponderan por volumen; tocar una pila acerca la cámara a 65%. No se reorganizan posiciones.
+- **Hit testing espacial:** índice de rejilla de 512 u y consulta por viewport con margen de 320 u; el toque sobre una conexión prueba la polilínea ruteada real, no la caja de los extremos; soltar una conexión acepta 16 px de tolerancia en pantalla; un toque libre crea la nota en el punto más cercano libre (`findFreeSpot`, separación 24 u) sin mover notas existentes.
+- **Revelación progresiva:** lienzo vacío con «Toca para escribir», búsqueda y menú; mapa con notas y líneas; escritura con regreso, título y fila contextual; selección, movimiento y conexión solo con paneles contextuales; acciones generales en hojas nativas. Sin barras permanentes.
+- **Rendimiento como diseño:** presupuesto de nodos visibles (140) y rutas; trabajo de arrastre, zoom y vista previa de conexión en el hilo de UI; SVG agrupado por color/grosor; sin consultas SQLite ni recorridos completos por frame; degradar detalle antes que bloquear.
+
+### Contratos de interacción
+
+| Entrada | Comportamiento | Alternativa accesible |
+|---|---|---|
+| Tocar una nota | Abre el editor en el documento; no mueve la cámara. | Activar/Enter sobre la nota enfocada; lista de notas. |
+| Pulsación larga en nota | Tras 420 ms y ≤10 px abre el menú anclado (Conectar, Seleccionar, Más…). | Acción accesible «Acciones de nota»; menú desde la lista. |
+| Arrastrar nota | Un puntero, umbral 8 px; mueve en coordenadas del mundo, háptica ligera al iniciar/terminar y persiste al soltar; si falla el guardado revierte a la posición confirmada. | Modo Mover con cruceta de 24 u; acciones de movimiento en la lista. |
+| Pellizcar | Zoom anclado al foco entre 15% y 250%; el pan de fondo con un dedo no mueve notas. | Controles acercar/alejar, restablecer y encuadrar; «Localizar». |
+| Tocar vacío | Crea una nota en el punto libre más cercano; con selección o menú activo primero cierra o deselecciona; en resumen no crea notas. | «Nueva nota» en el menú; no iniciar nota mientras se desplaza o selecciona. |
+| Tocar una conexión | La enfoca: resalta en azul, muestra el tipo junto a la línea y abre el control contextual (tipo, invertir dirección si procede, quitar). Las referencias abren la nota destino. | Lista de conexiones con tipo, dirección y quitar (con confirmación). |
+| Arrastrar conector | Desde el punto azul del borde derecho: vista previa discontinua azul en el hilo de UI; soltar sobre otra nota crea la relación (o enfoca la existente); soltar fuera conserva el origen en modo conectar. | Tocar el punto y luego la nota destino; hoja «Conectar» con búsqueda. |
+| Selección múltiple | Desde el menú o pulsación larga: tocar alterna; panel con seleccionar/deseleccionar todo, mover, conectar (2), exportar y listo. | Casillas en «Lista de notas»; acciones equivalentes. |
+| Lector de pantalla | Cada nota anuncia título, extracto, número de conexiones y estado; los grupos anuncian «N notas en esta región. Acercar»; las sugerencias IA se anuncian con motivo; el foco se restaura al cerrar menús. | Lista lineal paginada de notas y conexiones, con abrir, localizar, seleccionar y quitar. |
+| Reduce Motion | Sustituye transiciones de cámara y ruta por cambios inmediatos; sin parallax ni animación automática. | Preferencia del sistema. |
+
+### Rúbrica de excelencia (8 dimensiones, pesos propuestos)
+
+Puntuar cada dimensión de 0 a 5; nota final = Σ(peso × puntuación / 5) sobre 100. Los pesos son una propuesta de evaluación, no resultados medidos.
+
+| Dimensión | Peso | Qué se evalúa |
+|---|---:|---|
+| Usabilidad | 20 | Éxito en tareas críticas en un gesto, claridad de acciones, alternativas a gestos, recuperación de errores, carga cognitiva mínima. |
+| Accesibilidad | 20 | WCAG 2.2 AA, VoiceOver/TalkBack, foco, teclado, texto ampliado, 44/48, Reduce Motion, alternativas a arrastre. |
+| Rendimiento y estabilidad | 20 | Respuesta ≤100 ms, pan/zoom fluido, sin jank ni pérdidas de datos; grafos densos sin degradación; recuperación ante errores. |
+| Precisión visual | 10 | Retícula, tipografía, contraste, radios, alineación óptica, ausencia de decoración no funcional. |
+| Calidad de interacción | 10 | Gestos predecibles, sin conflictos, feedback inmediato y proporcionado, prevención de acciones accidentales. |
+| Coherencia espacial | 10 | Niveles de zoom, conectores, puertos, agregación y orientación consistentes; el mapa se comporta como espacio. |
+| Comportamiento nativo | 5 | Convenciones iOS/Android, teclado, back, menús, permisos, selección de texto y hápticas del sistema. |
+| Continuidad y movimiento | 5 | Cámara y selección restauradas, transiciones reversibles, sin parpadeo ni saltos, Reduce Motion respetado. |
+
+**Puerta de aprobación:** cualquier fallo crítico de accesibilidad (bloqueo con lector de pantalla o teclado, contraste insuficiente en una función esencial), de estabilidad (crash, cuelgue, pérdida de datos o persistencia rota) o de integridad (borrado o sobrescritura silenciosa, fuga entre espacios, exportación fuera de alcance) **bloquea la aprobación**, con independencia de la puntuación estética. El resto se evalúa con evidencia de dispositivo, capturas y pruebas; la ausencia de evidencia se registra como riesgo.
+
+### Obsesión por el detalle — lista verificable
+
+- [ ] **Alineación óptica:** iconos, títulos y líneas sobre la retícula de 4; centrado visual, no solo aritmético; sin bordes borrosos por fracciones.
+- [ ] **Consistencia de radios:** radios desde `tokens.ts` (nota 14, control 8, tarjeta 12, hoja 20, píldora 999); sin 10/16/22 ad hoc.
+- [ ] **Sin saltos de posición:** la nota mantiene la posición soltada mientras se confirma el guardado y revierte si falla; la altura medida no desplaza el contenido.
+- [ ] **Hápticas con significado:** tick de selección, impacto ligero al iniciar o terminar un arrastre o conexión, éxito al guardar una relación; nunca la única señal; respetan el ajuste del sistema.
+- [ ] **Cámara y selección restauradas:** al volver del editor se conserva encuadre y selección; «Localizar» ofrece volver al encuadre anterior; abrir una nota no mueve la cámara.
+- [ ] **Anclas estables al arrastrar:** menús y controles anclados siguen a su nota o ruta; el punto de conexión permanece en el borde; la vista previa nace del puerto real; la ruta se recalcula al soltar.
+- [ ] **Sin parpadeo de zoom:** histéresis en umbrales, misma identidad de nodo, cambio de nivel sin remontar, marcadores en bucket de zoom, sin reconstruir rutas por frame.
+- [ ] **Prevención de accidentes:** umbral de arrastre 8 px, margen de toque junto a nota 4 u, pulsación larga 420 ms, la pinza no mueve nodos, borrados con confirmación o recuperación, sin gestos complejos como única vía.
+- [ ] **Estabilidad en grafos densos:** presupuestos de nodos y rutas, cachés acotadas, lotes SVG, caída controlada a geometría natural y pruebas con 20+ vecinos, obstáculos y >300 conexiones.
+- [ ] **Texto ampliado y pantallas pequeñas:** 320/360 dp sin desbordes, 200% de texto sin recortes, áreas seguras, modo oscuro con contraste AA; comprobar en dispositivo real.

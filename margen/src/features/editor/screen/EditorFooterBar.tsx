@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
 import type { Theme } from '@/design/theme';
+import { spacing } from '@/design/tokens';
 import { EditorToolbar } from '@/features/editor/EditorToolbar';
 import { WritingBar } from '@/features/editor/WritingBar';
 import type { Trigger } from '@/features/editor/commands';
@@ -56,40 +58,54 @@ export function EditorFooterBar({
 
   if (trigger) {
     return (
-      <WritingBar
-        key={writingBarKey(noteId, trigger)}
-        trigger={trigger}
-        body={doc.body}
-        workspaceId={doc.workspaceId}
-        noteId={noteId}
-        bottomInset={bottomInset}
-        onDismiss={onDismissTrigger}
-        onApply={actions.applyWritingEdit}
-      />
+      <View style={[styles.footer, { paddingBottom: bottomInset }]}>
+        <WritingBar
+          key={writingBarKey(noteId, trigger)}
+          trigger={trigger}
+          body={doc.body}
+          workspaceId={doc.workspaceId}
+          noteId={noteId}
+          bottomInset={0}
+          onDismiss={onDismissTrigger}
+          onApply={actions.applyWritingEdit}
+        />
+      </View>
     );
   }
   if (toolbarMode === 'hidden' || ui.sheet) return null;
   return (
-    <EditorToolbar
-      mode={toolbarMode}
-      theme={theme}
-      bottomInset={bottomInset}
-      onToggleFormat={actions.toggleFormat}
-      onFormat={actions.applyFormat}
-      onImage={() => void media.handleAttachImage()}
-      onFile={() => void media.handleAttachFile()}
-      onSketch={() => void media.openNewSketch()}
-      onConnect={() => void actions.openConnect()}
-      onDone={actions.handleToolbarDone}
-      media={selected ? {
-        kind: selected.kind,
-        canMoveUp: canMoveMedia.up,
-        canMoveDown: canMoveMedia.down,
-        onOpen: () => media.openAttachment(selected),
-        onMove: (direction) => media.moveMedia(selected.id, direction),
-        onContinue: () => media.continueAfterMedia(selected.id),
-        onRemove: () => media.detachMedia(selected),
-      } : undefined}
-    />
+    <View style={[styles.footer, { paddingBottom: bottomInset }]}>
+      <EditorToolbar
+        mode={toolbarMode}
+        theme={theme}
+        bottomInset={0}
+        onToggleFormat={actions.toggleFormat}
+        onFormat={actions.applyFormat}
+        onImage={() => void media.handleAttachImage()}
+        onFile={() => void media.handleAttachFile()}
+        onSketch={() => void media.openNewSketch()}
+        onConnect={() => void actions.openConnect()}
+        onDone={actions.handleToolbarDone}
+        media={selected ? {
+          kind: selected.kind,
+          canMoveUp: canMoveMedia.up,
+          canMoveDown: canMoveMedia.down,
+          onOpen: () => media.openAttachment(selected),
+          onMove: (direction) => media.moveMedia(selected.id, direction),
+          onContinue: () => media.continueAfterMedia(selected.id),
+          onRemove: () => media.detachMedia(selected),
+        } : undefined}
+      />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  // La barra flotante se apoya sobre el lienzo; el inset inferior se aplica
+  // aquí para que la píldora no incluya el área segura en su superficie.
+  footer: {
+    backgroundColor: 'transparent',
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.xs,
+  },
+});
