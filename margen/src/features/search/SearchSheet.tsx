@@ -84,7 +84,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
   };
 
   const loadMore=()=>{
-    if(loadingRef.current||!results.hasMore||!query.trim())return;
+    if(loadingRef.current||results.error||!results.hasMore||!query.trim())return;
     loadingRef.current=true;
     const request=++requestRef.current;
     setResults(prev=>({...prev,loading:true,error:null}));
@@ -128,7 +128,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
         </View>;
       })}
     </View>:null}
-    {results.hasMore?<Button label={results.loading?'Cargando…':'Cargar más resultados'} variant="secondary" disabled={results.loading} loading={results.loading} onPress={loadMore}/>:null}
+    {results.hasMore&&!results.error?<Button label={results.loading?'Cargando…':'Cargar más resultados'} variant="secondary" disabled={results.loading} loading={results.loading} onPress={loadMore}/>:null}
   </Sheet>;
 }
 const styles=StyleSheet.create({
