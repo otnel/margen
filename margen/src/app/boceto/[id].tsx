@@ -3,9 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,9 +20,9 @@ import { captureRef } from 'react-native-view-shot';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, type Theme } from '@/design/theme';
-import { Button, IconButton, RowAction } from '@/components/buttons';
-import { Icon, type IconName } from '@/components/Icon';
-import { Sheet } from '@/components/Sheet';
+import { Button, IconButton } from '@/components/buttons';
+import { SketchToolStrip } from '@/features/sketch/SketchToolStrip';
+import { fitSketchViewport, zoomSketchViewport, type SketchTool, type SketchViewState } from '@/features/sketch/sketchPresentation';
 import { useToast } from '@/components/Toast';
 import { newId } from '@/domain/ids';
 import {
@@ -75,22 +75,13 @@ import {
 } from '@/application/attachments';
 import { SketchPreview } from '@/features/sketch/SketchPreview';
 
-type Tool = 'pen' | 'eraser' | 'ruler' | 'compass' | 'select' | 'hand';
+type Tool = SketchTool;
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+type ViewState = SketchViewState;
 
 const INK = '#171717';
 const MAX_HISTORY = 40;
 
-const TOOL_META: Record<Tool, { label: string; icon: IconName; description: string }> = {
-  hand: { label: 'Mover lienzo', icon: 'hand', description: 'Desplaza la hoja con un dedo sin modificar el dibujo.' },
-  pen: { label: 'Lápiz', icon: 'pen', description: 'Trazo libre con presión si el dispositivo la reporta.' },
-  eraser: { label: 'Borrador', icon: 'eraser', description: 'Borra trazos u objetos geométricos completos.' },
-  ruler: { label: 'Regla', icon: 'ruler', description: 'Guía recta: traza segmentos alineados o ajusta longitud y ángulo.' },
-  compass: { label: 'Compás', icon: 'compass', description: 'Círculos y arcos con centro, radio y apertura ajustables.' },
-  select: { label: 'Seleccionar', icon: 'check-square', description: 'Elige un objeto geométrico para editarlo con valores exactos.' },
-};
-
-interface ViewState { scale: number; tx: number; ty: number }
 interface RulerForm { x: string; y: string; length: string; angle: string }
 interface CompassForm { x: string; y: string; r: string; start: string; sweep: string }
 interface ElementForm { kind: 'segment' | 'circle' | 'arc'; x1?: string; y1?: string; x2?: string; y2?: string; cx?: string; cy?: string; r?: string; start?: string; sweep?: string }
@@ -160,7 +151,6 @@ export default function SketchEditorScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [doc, setDoc] = useState<SketchDocument>(() => createEmptySketch());
   const [tool, setTool] = useState<Tool>('pen');
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
@@ -216,14 +206,8 @@ export default function SketchEditorScreen() {
   const fitView = useCallback(() => {
     const { w, h } = canvasSizeRef.current;
     if (!w || !h) return;
-    const top = insets.top + 62;
-    const availW = Math.max(80, w - 24);
-    const availH = Math.max(80, h - top - 12);
-    const scale = clamp(Math.min(availW / docRef.current.width, availH / docRef.current.height), 0.3, 4);
-    const tx = (w - docRef.current.width * scale) / 2;
-    const ty = top + (availH - docRef.current.height * scale) / 2;
-    applyView({ scale, tx, ty });
-  }, [applyView, insets.top]);
+    applyView(fitSketchViewport(w, h, docRef.current.width, docRef.current.height));
+  }, [applyView]);
 
   // -------------------------------------------------------------------------
   // Carga inicial
@@ -449,7 +433,8 @@ export default function SketchEditorScreen() {
   }, [syncCompassForm]);
 
   const selectTool = useCallback((next: Tool) => {
-    setToolsOpen(false);
+    if (toolRef.current === next || gestureRef.current || twoFingerRef.current) return;
+    Keyboard.dismiss();
     setPrecisionOpen(false);
     toolRef.current = next;
     setTool(next);
@@ -916,12 +901,8 @@ export default function SketchEditorScreen() {
 
   const zoomBy = (factor: number) => {
     const { w, h } = canvasSizeRef.current;
-    const v = viewRef.current;
-    const cx = w / 2;
-    const cy = (insets.top + 62 + h) / 2;
-    const nextScale = clamp(v.scale * factor, 0.3, 8);
-    const k = nextScale / v.scale;
-    applyView({ scale: nextScale, tx: cx - (cx - v.tx) * k, ty: cy - (cy - v.ty) * k });
+    if (!w || !h) return;
+    applyView(zoomSketchViewport(viewRef.current, w, h, factor));
   };
 
   // Derivados de render
@@ -929,9 +910,16 @@ export default function SketchEditorScreen() {
     () => (selectedElementId ? doc.elements.find((el) => el.id === selectedElementId) ?? null : null),
     [doc.elements, selectedElementId],
   );
+  const committedInk = useMemo(() => doc.strokes.map(stroke => ({ id: stroke.id, path: buildStrokePath(stroke.points), color: stroke.color, width: strokeRenderWidth(stroke) })), [doc.strokes]);
+  const committedGeometry = useMemo(() => doc.elements.map(element => ({ id: element.id, path: elementPath(element) })), [doc.elements]);
   const guideColor = c.accent;
-  const handleRadius = 9 / view.scale;
-  const handleStroke = 2 / view.scale;
+  // Visual handles are smaller than the existing 26/28dp gesture hit radius.
+  const handleRadius = 6 / view.scale;
+  const handleStroke = 1.5 / view.scale;
+  const togglePrecision = () => {
+    if (precisionOpen) Keyboard.dismiss();
+    setPrecisionOpen(v => !v);
+  };
 
   const renderGuides = () => {
     const parts: React.ReactNode[] = [];
@@ -986,7 +974,7 @@ export default function SketchEditorScreen() {
     return parts;
   };
 
-  const guidesVisible = (tool === 'ruler' || tool === 'compass') && !sketchIsEmpty(doc) ? true : tool === 'ruler' || tool === 'compass';
+  const guidesVisible = tool === 'ruler' || tool === 'compass';
 
   if (!loaded) {
     return (
@@ -1008,6 +996,25 @@ export default function SketchEditorScreen() {
 
   return (
     <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={[styles.header, { paddingTop: insets.top + 6, paddingLeft: Math.max(insets.left, 8), paddingRight: Math.max(insets.right, 8) }]}>
+        <IconButton icon="chevron-down" label="Volver a la nota" onPress={() => void handleBack()} testID="sketch-back" />
+        <View style={styles.headerTitle}>
+          <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={1}>Boceto</Text>
+          {savedLabel ? <Text style={[theme.typography.caption, { color: saveState === 'error' ? c.danger : c.muted }]} accessibilityLiveRegion="polite">{savedLabel}</Text> : null}
+        </View>
+        <IconButton icon="undo" label="Deshacer" iconSize={20} onPress={performUndo} disabled={!canUndo} testID="sketch-undo" />
+        <IconButton icon="redo" label="Rehacer" iconSize={20} onPress={performRedo} disabled={!canRedo} testID="sketch-redo" />
+        <IconButton icon="share" label="Exportar boceto como PNG" iconSize={20} onPress={() => void exportPng()} testID="sketch-export" />
+      </View>
+      {saveError ? (
+        <View style={[styles.errorBanner, { backgroundColor: c.surface, borderColor: c.danger }]} accessibilityLiveRegion="assertive">
+          <Text style={[theme.typography.metadata, { color: c.danger, flex: 1 }]}>{saveError}</Text>
+          <Button label="Reintentar" onPress={() => {
+            persistDesiredRef.current = persistDesiredRef.current ?? docRef.current;
+            void kickPersist();
+          }} />
+        </View>
+      ) : null}
       <View
         ref={canvasRef}
         style={[styles.canvasArea, { backgroundColor: c.canvas }]}
@@ -1025,12 +1032,12 @@ export default function SketchEditorScreen() {
           <Svg width={canvasSize.w} height={canvasSize.h} pointerEvents="none">
             <G transform={`translate(${view.tx}, ${view.ty}) scale(${view.scale})`}>
               <Rect x={0} y={0} width={doc.width} height={doc.height} fill={c.canvas} stroke={c.divider} strokeWidth={1 / view.scale} />
-              {doc.strokes.map((stroke) => (
+              {committedInk.map((stroke) => (
                 <SvgPath
                   key={stroke.id}
-                  d={buildStrokePath(stroke.points)}
+                  d={stroke.path}
                   stroke={displayInkColor(stroke.color, c.text)}
-                  strokeWidth={strokeRenderWidth(stroke)}
+                  strokeWidth={stroke.width}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   fill="none"
@@ -1046,12 +1053,12 @@ export default function SketchEditorScreen() {
                   fill="none"
                 />
               ) : null}
-              {doc.elements.map((el) => {
+              {committedGeometry.map((el) => {
                 const isSelected = selectedElementId === el.id;
                 return (
                   <SvgPath
                     key={el.id}
-                    d={elementPath(el)}
+                    d={el.path}
                     stroke={isSelected ? c.accent : c.text}
                     strokeWidth={isSelected ? 3 : 2}
                     strokeLinecap="round"
@@ -1075,127 +1082,75 @@ export default function SketchEditorScreen() {
           </Svg>
         ) : null}
 
-        {/* Barra superior flotante */}
-        <View style={[styles.header, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
-          <IconButton icon="chevron-down" label="Volver a la nota" variant="outlined" onPress={() => void handleBack()} style={{ backgroundColor: c.surface }} testID="sketch-back" />
-          <View style={{ flex: 1, alignItems: 'center' }}>
-            <Text style={[theme.typography.metadata, { color: c.text, fontWeight: '600' }]}>Boceto</Text>
-            <Text style={[theme.typography.caption, { color: saveState === 'error' ? c.danger : c.muted }]} accessibilityLiveRegion="polite">
-              {savedLabel}
-            </Text>
-          </View>
-          <IconButton icon="undo" label="Deshacer" variant="outlined" onPress={performUndo} disabled={!canUndo} style={{ backgroundColor: c.surface }} testID="sketch-undo" />
-          <IconButton icon="redo" label="Rehacer" variant="outlined" onPress={performRedo} disabled={!canRedo} style={{ backgroundColor: c.surface }} testID="sketch-redo" />
-          <IconButton icon="share" label="Exportar boceto como PNG" variant="outlined" onPress={() => void exportPng()} style={{ backgroundColor: c.surface }} testID="sketch-export" />
-        </View>
 
-        {saveError ? (
-          <View style={[styles.errorBanner, { top: insets.top + 64, backgroundColor: c.surface, borderColor: c.danger }]} accessibilityLiveRegion="assertive">
-            <Text style={[theme.typography.metadata, { color: c.danger, flex: 1 }]}>{saveError}</Text>
-            <Button
-              label="Reintentar"
-              onPress={() => {
-                persistDesiredRef.current = persistDesiredRef.current ?? docRef.current;
-                void kickPersist();
-              }}
-            />
-          </View>
-        ) : null}
       </View>
 
       {/* Panel contextual de instrumentos geométricos */}
       {tool === 'ruler' && rulerGuide ? (
         <View style={[styles.panelWrap, { borderTopColor: c.divider, backgroundColor: c.canvas }]}>
           <View style={styles.panelTitleRow}>
-            <Text style={[theme.typography.label, { color: c.text, flex: 1 }]}>Regla · {fmt(rulerParams(rulerGuide).length)} u · {fmt(rulerParams(rulerGuide).angleDeg)}°</Text>
-            <Button label={precisionOpen ? "Ocultar valores" : "Valores"} variant="ghost" onPress={() => setPrecisionOpen(v => !v)} />
+            <View style={styles.panelSummary}>
+              <Text style={[theme.typography.label, { color: c.text }]}>Regla</Text>
+              <Text style={[theme.typography.metadata, { color: c.muted, fontVariant: ['tabular-nums'] }]}>{fmt(rulerParams(rulerGuide).length)} u · {fmt(rulerParams(rulerGuide).angleDeg)}°</Text>
+            </View>
+            <Button label={precisionOpen ? 'Cerrar' : 'Valores'} variant="ghost" onPress={togglePrecision} />
+            <IconButton icon="plus" label="Añadir segmento" color={c.accent} onPress={addRulerSegment} disabled={!!rulerError} testID="ruler-add" />
           </View>
-          <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 6 }]}>
-            Mueve el centro, ajusta los extremos o traza sobre la guía. Las medidas son unidades del documento.
-          </Text>
           {precisionOpen ? <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
+            <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 8 }]}>Medidas en unidades del documento. Mueve el centro o los extremos para ajustar la guía.</Text>
             <View style={styles.fieldsRow}>
               <NumField label="X" value={rulerForm.x} onChange={(v) => updateRulerField('x', v)} theme={theme} />
               <NumField label="Y" value={rulerForm.y} onChange={(v) => updateRulerField('y', v)} theme={theme} />
               <NumField label="Longitud" value={rulerForm.length} onChange={(v) => updateRulerField('length', v)} theme={theme} />
               <NumField label="Ángulo (°)" value={rulerForm.angle} onChange={(v) => updateRulerField('angle', v)} theme={theme} />
             </View>
-            {rulerError ? <Text style={[theme.typography.caption, { color: c.danger, marginTop: 6 }]} accessibilityLiveRegion="polite">{rulerError}</Text> : null}
-            <View style={styles.panelActions}>
-              <Button label="Añadir segmento" icon="plus" variant="primary" onPress={addRulerSegment} disabled={!!rulerError} testID="ruler-add" />
-            </View>
           </ScrollView> : null}
-          {!precisionOpen && rulerError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{rulerError}</Text> : null}
-          {!precisionOpen ? <Button label="Añadir segmento" variant="secondary" onPress={addRulerSegment} disabled={!!rulerError} /> : null}
+          {rulerError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{rulerError}</Text> : null}
         </View>
       ) : null}
 
       {tool === 'compass' && compassGuide ? (
         <View style={[styles.panelWrap, { borderTopColor: c.divider, backgroundColor: c.canvas }]}>
           <View style={styles.panelTitleRow}>
-            <Text style={[theme.typography.label, { color: c.text }]}>Compás</Text>
-            <View style={[styles.segment, { borderColor: c.divider }]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: !compassGuide.arc }}
-                onPress={() => setCompassArcMode(false)}
-                style={[styles.segmentBtn, { backgroundColor: !compassGuide.arc ? c.accentSoft : 'transparent' }]}
-              >
-                <Text style={[theme.typography.metadata, { color: !compassGuide.arc ? c.accent : c.text, fontWeight: '600' }]}>Círculo</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: compassGuide.arc }}
-                onPress={() => setCompassArcMode(true)}
-                style={[styles.segmentBtn, { backgroundColor: compassGuide.arc ? c.accentSoft : 'transparent' }]}
-              >
-                <Text style={[theme.typography.metadata, { color: compassGuide.arc ? c.accent : c.text, fontWeight: '600' }]}>Arco</Text>
-              </Pressable>
+            <View style={styles.panelSummary}>
+              <Text style={[theme.typography.label, { color: c.text }]}>{compassGuide.arc ? 'Arco' : 'Círculo'}</Text>
+              <Text style={[theme.typography.metadata, { color: c.muted, fontVariant: ['tabular-nums'] }]}>r {fmt(compassGuide.r)} u{compassGuide.arc ? ` · ${fmt(compassGuide.sweepDeg)}°` : ''}</Text>
             </View>
-          </View>
-          <View style={styles.panelTitleRow}>
-            <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}>Radio {fmt(compassGuide.r)} u{compassGuide.arc ? ` · ${fmt(compassGuide.sweepDeg)}°` : ""}</Text>
-            <Button label={precisionOpen ? "Ocultar valores" : "Valores"} variant="ghost" onPress={() => setPrecisionOpen(v => !v)} />
+            <Button label={compassGuide.arc ? 'Círculo' : 'Arco'} variant="ghost" onPress={() => setCompassArcMode(!compassGuide.arc)} />
+            <Button label={precisionOpen ? 'Cerrar' : 'Valores'} variant="ghost" onPress={togglePrecision} />
+            <IconButton icon="check" label={compassGuide.arc ? 'Añadir arco' : 'Añadir círculo'} color={c.accent} onPress={confirmCompass} disabled={!!compassError} testID="compass-confirm" />
           </View>
           {precisionOpen ? <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="handled">
             <View style={styles.fieldsRow}>
               <NumField label="Centro X" value={compassForm.x} onChange={(v) => updateCompassField('x', v)} theme={theme} />
               <NumField label="Centro Y" value={compassForm.y} onChange={(v) => updateCompassField('y', v)} theme={theme} />
               <NumField label="Radio" value={compassForm.r} onChange={(v) => updateCompassField('r', v)} theme={theme} />
-              {compassGuide.arc ? (
-                <>
-                  <NumField label="Ángulo inicial (°)" value={compassForm.start} onChange={(v) => updateCompassField('start', v)} theme={theme} />
-                  <NumField label="Apertura (°)" value={compassForm.sweep} onChange={(v) => updateCompassField('sweep', v)} theme={theme} />
-                </>
-              ) : null}
+              {compassGuide.arc ? <>
+                <NumField label="Ángulo inicial (°)" value={compassForm.start} onChange={(v) => updateCompassField('start', v)} theme={theme} />
+                <NumField label="Apertura (°)" value={compassForm.sweep} onChange={(v) => updateCompassField('sweep', v)} theme={theme} />
+              </> : null}
             </View>
-            {compassError ? <Text style={[theme.typography.caption, { color: c.danger, marginTop: 6 }]} accessibilityLiveRegion="polite">{compassError}</Text> : null}
             <View style={styles.panelActions}>
-              <Button
-                label="Descartar"
-                onPress={() => {
-                  const g = defaultCompassGuide(docRef.current.width, docRef.current.height);
-                  updateCompassGuide(g);
-                  setCompassError(null);
-                }}
-              />
-              <Button label="Confirmar" icon="check" variant="primary" onPress={confirmCompass} disabled={!!compassError} testID="compass-confirm" />
+              <Button label="Restablecer guía" variant="ghost" onPress={() => {
+                updateCompassGuide(defaultCompassGuide(docRef.current.width, docRef.current.height));
+                setCompassError(null);
+              }} />
             </View>
           </ScrollView> : null}
-          {!precisionOpen && compassError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{compassError}</Text> : null}
-          {!precisionOpen ? <View style={styles.panelActions}>
-            <Button label="Confirmar" icon="check" variant="primary" onPress={confirmCompass} disabled={!!compassError} />
-          </View> : null}
+          {compassError ? <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">{compassError}</Text> : null}
         </View>
       ) : null}
 
       {tool === 'select' ? (
         <View style={[styles.panelWrap, { borderTopColor: c.divider, backgroundColor: c.canvas }]}>
-          <Text style={[theme.typography.label, { color: c.text }]}>Seleccionar objeto</Text>
-          <Text style={[theme.typography.caption, { color: c.muted, marginBottom: 6 }]}>
-            {selectedElement ? elementLabel(selectedElement) : 'Toca un segmento, círculo o arco del boceto para editarlo con valores exactos.'}
-          </Text>
-          {selectedElement && elementForm ? (
+          <View style={styles.panelTitleRow}>
+            <View style={styles.panelSummary}>
+              <Text style={[theme.typography.label, { color: c.text }]}>{selectedElement ? elementLabel(selectedElement) : 'Seleccionar objeto'}</Text>
+              {!selectedElement ? <Text style={[theme.typography.caption, { color: c.muted }]}>Toca un segmento, círculo o arco.</Text> : null}
+            </View>
+            {selectedElement && elementForm ? <Button label={precisionOpen ? 'Cerrar' : 'Valores'} variant="ghost" onPress={togglePrecision} /> : null}
+          </View>
+          {selectedElement && elementForm && precisionOpen ? (
             <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <View style={styles.fieldsRow}>
                 {elementForm.kind === 'segment' ? (
@@ -1229,33 +1184,12 @@ export default function SketchEditorScreen() {
         </View>
       ) : null}
 
-      {/* Barra inferior: herramienta activa y zoom */}
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 10) + 4, borderTopColor: c.divider }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Herramienta activa: ${TOOL_META[tool].label}. Abrir paleta de herramientas`}
-          onPress={() => setToolsOpen(true)}
-          testID="open-tools"
-          style={({ pressed }) => [styles.activeTool, { borderColor: c.divider, backgroundColor: pressed ? c.subtle : c.surface }]}
-        >
-          <Icon name={TOOL_META[tool].icon} size={20} color={c.text} />
-          <Text style={[theme.typography.label, { color: c.text }]}>{TOOL_META[tool].label}</Text>
-          <Icon name="chevron-down" size={16} color={c.muted} />
-        </Pressable>
-        <View style={{ flex: 1 }} />
-        <View style={[styles.zoomGroup, { borderColor: c.divider, backgroundColor: c.surface }]}>
-          <IconButton icon="minus" label="Alejar boceto" onPress={() => zoomBy(0.8)} size={40} iconSize={18} color={c.text} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Zoom ${Math.round(view.scale * 100)} por ciento del documento. Ajustar vista`}
-            onPress={fitView}
-            style={styles.zoomLabelButton}
-          >
-            <Text style={[theme.typography.metadata, { color: c.text, fontWeight: '600' }]}>{Math.round(view.scale * 100)}%</Text>
-          </Pressable>
-          <IconButton icon="plus" label="Acercar boceto" onPress={() => zoomBy(1.25)} size={40} iconSize={18} color={c.text} />
-        </View>
-      </View>
+      <SketchToolStrip
+        theme={theme} tool={tool} onTool={selectTool}
+        scale={view.scale} onZoom={zoomBy} onFit={fitView}
+        bottomInset={Math.max(insets.bottom, 8)}
+        leftInset={insets.left} rightInset={insets.right}
+      />
 
       {/* Vista fuera de pantalla usada solo para exportar PNG sin controles */}
       {exporting ? (
@@ -1264,27 +1198,7 @@ export default function SketchEditorScreen() {
         </View>
       ) : null}
 
-      <Sheet visible={toolsOpen} title="Herramientas" onClose={() => setToolsOpen(false)} testID="tools-sheet">
-        <View>
-          {(Object.keys(TOOL_META) as Tool[]).map((key) => {
-            const meta = TOOL_META[key];
-            const active = key === tool;
-            return (
-              <RowAction
-                key={key}
-                icon={meta.icon}
-                label={meta.label}
-                description={meta.description}
-                onPress={() => selectTool(key)}
-                trailing={active ? <Icon name="check" size={20} color={c.accent} /> : null}
-              />
-            );
-          })}
-          <Text style={[theme.typography.metadata, { color: c.muted, marginTop: 12 }]}>
-            Solo la herramienta activa permanece visible. Con dos dedos puedes mover y ampliar la vista sin alterar las medidas del documento.
-          </Text>
-        </View>
-      </Sheet>
+
     </KeyboardAvoidingView>
   );
 }
@@ -1314,30 +1228,15 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   canvasArea: { flex: 1, overflow: 'hidden' },
-  header: {
-    position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 12, gap: 6,
-  },
-  errorBanner: {
-    position: 'absolute', left: 12, right: 12, borderWidth: 1, borderRadius: 10, padding: 10,
-    flexDirection: 'row', alignItems: 'center', gap: 10, zIndex: 5,
-  },
-  panelWrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
-  panelTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-  segment: { flexDirection: 'row', borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
-  segmentBtn: { minHeight: 48, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 2, paddingBottom: 4 },
+  headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: 6 },
+  errorBanner: { marginHorizontal: 12, marginBottom: 8, borderWidth: 1, borderRadius: 8, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  panelWrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 4 },
+  panelTitleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 2 },
+  panelSummary: { flex: 1, minWidth: 72, paddingVertical: 4 },
   fieldsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   field: { minWidth: 88, flexGrow: 1, flexBasis: '28%' },
   fieldInput: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15 },
   panelActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 10 },
-  bottomBar: {
-    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  activeTool: {
-    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1,
-  },
-  zoomGroup: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 24, paddingHorizontal: 2 },
-  zoomLabelButton: { minWidth: 56, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   exportHidden: { position: 'absolute', left: -3000, top: 0, width: 1000, height: 1000 },
 });

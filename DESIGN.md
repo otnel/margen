@@ -277,8 +277,8 @@ Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no
 - El documento es una secuencia ordenada de bloques de texto Markdown y medios (imagen, boceto, archivo) dentro del mismo flujo; no existe una sección «Adjuntos» separada.
 - Los medios se serializan en el cuerpo con tokens internos `![margen](adjunto://<id>?w=0.75)` (ancho opcional 35–100 %). Los adjuntos heredados sin token se migran de forma perezosa añadiéndolos al final del flujo en orden de creación.
 - **Imágenes** a proporción original (`contain`), sin contenedor gris ni recorte; **bocetos** SVG editables que se funden con el papel blanco; **archivos** como fila discreta con su nombre. Sin nombres de imagen, tamaños, tipos ni iconos permanentes.
-- **Tocar** un medio lo selecciona y revela una fila de acciones contextuales debajo (Ampliar/Editar boceto, Reducir/Ampliar tamaño preservando proporción, Quitar). **Doble toque** abre el visor de imagen o el editor de boceto. **Insertar imagen/archivo** lo coloca en la posición del cursor; los bocetos nuevos se añaden al flujo al volver.
-- Quitar un medio elimina su token y su archivo; el texto nunca se pierde. En la exportación, los tokens se convierten a referencias Markdown legibles (`![Imagen: nombre](adjuntos/…)`, `![Boceto: nombre](sketches/….svg)`); títulos, extractos y FTS ignoran los tokens. La edición Markdown completa y la vista previa siguen disponibles.
+- **Tocar** un medio lo selecciona y revela las acciones en la barra contextual del editor, sin desplazar los demás bloques. El manejador sobre el objeto permite redimensionarlo. **Doble toque** abre el visor de imagen o el editor de boceto. **Insertar imagen/archivo** lo coloca en la posición del cursor; los bocetos nuevos se añaden al flujo al volver.
+- Retirar un medio elimina su token, conserva sus bytes y permite deshacer durante la sesión o recuperarlo después. La eliminación definitiva se confirma por separado. En la exportación, los tokens se convierten a referencias Markdown legibles (`![Imagen: nombre](adjuntos/…)`, `![Boceto: nombre](sketches/….svg)`); títulos, extractos y FTS ignoran los tokens. La edición Markdown completa y la vista previa siguen disponibles.
 
 ## Prototipo existente — inventario verificado
 
@@ -528,7 +528,7 @@ Guardar fuente editable, PNG de vista previa y descripción opcional. PencilKit 
 
 #### Interacción y presentación
 
-- Abrir un sketch desde la nota o la acción contextual del lienzo. Mostrar solo la herramienta activa, deshacer y salir; la paleta completa se abre a petición. Al volver, guardar y ocultar instrumentos.
+- Abrir un sketch desde la nota o la acción contextual del lienzo. Dentro del modo de dibujo, una fila compacta de instrumentos permite cambiar directamente entre lápiz, borrador, regla, compás, selección y mano; los controles de zoom son accesibles al deslizar la fila y ajustar vista permanece fijo. El encabezado está fuera del área de tinta. Al volver, guardar y ocultar instrumentos. No añadir esa paleta al mapa ni al editor de texto.
 - La regla y el compás son guías temporales, sin textura de madera, efectos 3D ni adornos. Línea fina de alto contraste, manejadores reconocibles y etiquetas de medida cuando sean necesarias. Las guías no deben tapar contenido relevante.
 - Regla: elegir origen y dirección; deslizar el lápiz sobre su borde o fijar extremos numéricamente. Compás: fijar centro, apertura y recorrido; confirmar el círculo/arco como entidad editable. Cancelar devuelve al estado previo. Mostrar vista previa antes del commit.
 - En modo stylus, reservar el lápiz para dibujar y los gestos de dedos para pan/zoom cuando sea viable; ofrecer alternativa para dibujar con dedo sin lápiz. Evitar que mover una guía cree tinta accidental. Ajustar a safe areas y al tamaño de pantalla.
