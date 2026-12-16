@@ -12,6 +12,7 @@ import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
 import { DocumentOperationHistory, type DocumentSelection } from '@/domain/documentOperations';
 import { referencedAttachmentIds } from '@/domain/mediaTokens';
 import { shouldDiscardDraft } from '@/features/editor/draftPolicy';
+import { caretAfterTextChange } from '@/features/editor/caretTracking';
 import { useHardwareBack } from '@/hooks/useHardwareBack';
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
@@ -375,6 +376,11 @@ export function useNoteDocument({
     historyRef.current.record(prev, text, selRef.current, undefined, 'typing', Date.now());
     updateHistoryFlags();
     rememberMedia(text);
+    // El cursor debe seguir al texto aunque Android no emita onSelectionChange por
+    // cada pulsación; si lo emite, su posición exacta reemplaza a esta estimación.
+    const caret = caretAfterTextChange(prev, text);
+    selRef.current = caret;
+    setCursor(caret);
     bodyRef.current = text;
     setBody(text);
     scheduleSave(text);
