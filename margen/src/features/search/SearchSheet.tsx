@@ -124,7 +124,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
             <Text numberOfLines={2} style={[theme.typography.noteBody,{fontWeight:'600',color:c.text}]}>{summary.title}</Text>
             {excerpt&&excerpt!==summary.title?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted,lineHeight:20}]}>{excerpt}</Text>:null}
           </Pressable>
-          <IconButton icon="fit" iconSize={20} label={`Localizar ${summary.title} en el lienzo`} onPress={()=>onLocate(note)}/>
+          <Button label="Localizar" variant="ghost" onPress={()=>onLocate(note)}/>
         </View>;
       })}
     </View>:null}
