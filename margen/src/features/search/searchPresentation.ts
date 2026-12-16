@@ -1,4 +1,4 @@
-import { deriveSummary, normalizeText, stripMarkdownInline, truncate } from '../../domain/text';
+import { normalizeText, stripMarkdownInline, truncate } from '../../domain/text';
 import { stripMediaTokens } from '../../domain/mediaTokens';
 
 /** Keep server offset independent of de-duplicated visible results. */
@@ -23,9 +23,9 @@ export function searchExcerpt(body:string, query:string, max=136):string {
   if (!source || max < 1) return '';
   const terms = normalizeText(query).match(/[a-z0-9]+/g) ?? [];
   const match = [...source.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].find(word=>terms.some(term=>normalizeText(word[0]).startsWith(term)));
-  if (!match || match.index === undefined || match.index < 32) {
-    return deriveSummary(body,120,max).excerpt || truncate(source,max);
-  }
+  if (!match || match.index === undefined) return truncate(source,max);
+  // Show the actual hit even when it appears in the first line of the note.
+  // Falling back to the derived summary here can hide the searched term.
   const at = match.index;
   let start = Math.max(0,at-38);
   const boundary = source.indexOf(' ',start);
