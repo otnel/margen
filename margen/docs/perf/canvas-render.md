@@ -1,0 +1,70 @@
+# Render del lienzo — auditoría de rendimiento (2026-12-16)
+
+**Alcance:** lectura de solo lectura sobre `src/` del lienzo (`useCanvasScene`, `CanvasStage`, `CanvasScreen`, `NoteNode`, `EdgesLayer`, `layout`, `spatial`, `composition`, `useCanvasState` y hooks de cámara/gestos/conexiones/sesión). Sin editar código ni pruebas.
+**Contexto:** `docs/PERFORMANCE_AUDIT.md`, `docs/BENCHMARKS.md`, `docs/RESEARCH_GUIDELINES.md` §1/§3/§4 y `DESIGN.md` (F14, «sin reconstruir rutas por frame»). Lo que ya está bien: `connectDrag` mueve la vista previa con `previewX/Y` en UI thread y solo hace `setState` al cambiar de destino (`useCanvasConnections.ts:169-175`, `CanvasOverlays.tsx:179-222`); `NoteNode`/`EdgesLayer` están memorizados; los marcadores usan bucket de zoom; rutas tienen presupuestos y `RouteCache` (2048); `indexNotes` cachea rects por objeto.
+**Método:** micro-benchmarks propios con Bun 1.4.4 en escritorio (dominio puro, corpus sintético en rejilla, 2 aristas/nota, 20 % de notas con enlace `nota://`, warmup y p50/p95). No miden SVG, render nativo, SQLite ni JIT de proceso limpio; algunos p95 tienen ruido por procesos concurrentes. «10k/20k» significa 10k notas y 20k aristas.
+
+## Medidas
+
+| Escenario | Observado |
+|---|---|
+| Cadena derivada en cada cambio de `notes` a 10k/20k | `indexNotes` caliente 5.5/23.1 ms · `canvasEdges` 15.9/34.9 ms · `allocateConnectorPorts` 41.9/78.3 ms · `evaluateLens('explorar')` 22.3/27.1 ms · `edgeIndex`+`visibleEdges` 6.2/10.6 ms → **≈92 ms p50** antes de rutas |
+| Misma cadena a 3k/6k · 300/600 | ≈25 ms · ≈2.2 ms (puertos 10.4 · 0.86 ms) |
+| `visibleEdges` con un recorrido sobre `drawnEdges` (21.8k aristas, 110 visibles) | **0.47 ms** frente a 6.18 ms actuales (mismo resultado: 266 aristas) |
+| `buildCanvasRoutes` dense-300 con `RouteCache` caliente | 4.7/15.4 ms p50/p95; sin caché 10.6/25.0 ms (BENCHMARKS: 9.3/11.2 y 15.3/26.1 ms) |
+| `overviewRoutes` sintético (`routeEdge` con todos los grupos como obstáculos) | 300 aristas × 100 grupos 62.3 ms · 1000 × 500 **850.8 ms** · con filtro de corredor 178.1 ms · sin obstáculos 0.9 ms/1000 |
+| Otros | `edgeBounds` 300 notas 0.009 ms · `routeRevision` 10k 0.05 ms · `priorityEdgeIds` 21.8k 0.54 ms · 5×`isConnected` 20k aristas 0.70 ms |
+| `docs/BENCHMARKS.md` (referencia) | `indexNotes` caliente 10k 4.88/7.61 ms, 100k 79.7/85.9 ms; `groupNotes`/`groupConnections` 100k 36.96/135.76 ms |
+
+## Hallazgos priorizados
+
+### P0 — trabajo bloqueante por interacción/render
+
+1. **Toda la cadena derivada se recalcula ante cualquier cambio de identidad de `notes`** (`useCanvasScene.ts:54-59,62-65,92-111,131-162,255`). Disparadores: fin de arrastre (`useCanvasGestures.ts:139-166`), `moveNoteBy` (`useCanvasActions.ts:388-400`), flush de alturas (`useCanvasGestures.ts:71-88`, inmediato para nota seleccionada en `:175-178`) y `refreshGraph` al enfocar (`useCanvasSession.ts:167-216,245-248`). Cada uno crea array nuevo y nota nueva → `indexNotes`, `canvasEdges`, `evaluateLens`, `allocateConnectorPorts`, `edgeIndex`/`visibleEdges`, hash de `routeRevision`, `routes` (la caché solo evita `routeEdge`) y `counts`. **Medido:** ≈92 ms a 10k/20k, ≈25 ms a 3k/6k (≈2 ms a 300). **Arreglo mínimo:** encadenar derivados por firma estructural: índice incremental o reutilizado si solo cambia placement de una nota; `canvasEdges` incremental por nota; memo de `noteLinks(body)`; saltar lente en explorar; un solo recorrido en `visibleEdges`; `refreshGraph` diferencial. **Impacto:** evita 5–6 frames perdidos por gesto a 10k y >1 frame a 3k; mantiene 60 Hz en espacios medianos. **Riesgo:** medio (invalidación de cachés; cubrir arrastre, altura, undo, refresco, puertos).
+
+2. **`evaluateLens` duplica `canvasEdges` y evalúa de más** (`lensPresentation.ts:141-160`; `useCanvasScene.ts:62-65`). `useCanvasScene` ya calcula `drawnEdges` y lo pasa como `edges`; dentro, `evaluateLens` llama `canvasEdges(notes, drawnEdges)` otra vez: reconstruye mapas y vuelve a parsear con `parseMarkdown` cada nota con `nota://`. **Medido a 10k/20k:** `explorar` 22.3 ms, con ~15.9 ms de coste equivalente a `canvasEdges` (medido aparte en el mismo corpus); las lentes activas también pagan el duplicado. Además `selectedIds` en deps re-ejecuta la evaluación al seleccionar aunque explorar/preguntar/relacionar/recordar no usan selección (solo `enfocar`). **Arreglo:** en `useCanvasScene`, si `lens==='explorar'` devolver resultado estable (`highlightedCount=totalCount=notes.length`, sets vacíos) y quitar `selectedIds` de deps salvo en `enfocar`; opcional, añadir `drawnEdges` a `LensInput` para no recalcular. **Impacto:** −22 ms en explorar y −16 ms en lentes activas a 10k. **Riesgo:** bajo (en explorar `lensActive=false` y los consumidores solo usan contadores).
+
+3. **`allocateConnectorPorts` recorre y ordena todo el grafo en cada cambio** (`useCanvasScene.ts:111`; `spatial.ts:284-329`). Asigna un `Endpoint` por extremo, calcula `naturalGeometry` por arista y ordena cada cara, aunque solo se dibujan ≤420 rutas. **Medido:** 41.9/78.3 ms a 10k/20k; 10.4/21.7 ms a 3k/6k; 0.86 ms a 300/600. **Arreglo:** caché por nota/cara (clave: rect redondeado + extremos incidentes ordenados) e invalidar solo caras de notas movidas/creadas/borradas; alternativa: calcular offsets solo para aristas seleccionadas manteniendo el orden determinista de la cara. **Impacto:** elimina el ítem más grande de la cadena (−42 ms a 10k, −10 ms a 3k). **Riesgo:** medio (determinismo de puertos; validar con `tests/unit/port-allocation.test.ts`).
+
+### P1 — latencia de interacción y paneo
+
+4. **Cada snapshot de cámara reconstruye rutas y puede cambiar el origen de todos los nodos** (`useCanvasCamera.ts:56-66`; `useCanvasScene.ts:86-109,152-162,175-187`; `CanvasStage.tsx:94-116,152-179`). Cada 128 u de paneo cambia `renderCamera`/`viewRect`; `queryNotes` devuelve array nuevo aunque sean las mismas notas → `visibleNotes`/`visibleIds`/`visibleEdges` nuevos → corre `buildCanvasRoutes` (cacheada 4.7–15.4 ms) + `styledRoutes`/chequeo de lotes O(E) + rerender de `EdgesLayer`. Además `worldBounds` une `viewRect`; cuando domina `viewRect` (zonas dispersas/vacías o al entrar/salir notas), `originX/Y` cambia y todas las ~30–140 `NoteNode` reciben props nuevas (`originX`, `originY`, `left`, `top`) y se re-renderizan. **Arreglo:** reusar arrays previos de `visibleNotes`/`visibleEdges` si el conjunto de ids no cambió (o memoizar `routes` por firma estable de ids visibles + revisión); calcular `worldBounds` solo con `visibleNotes` (sin unir `viewRect`) para estabilizar `originX/Y`; opcional, subir cuantización de 128 a 192–256 u. **Impacto:** en snapshots sin cambio de conjunto ahorra 5–15 ms de JS y hasta 140 commits de nodo; cumple «sin reconstruir rutas por frame». **Riesgo:** bajo-medio (verificar hit-testing Android si el contenedor del mundo no cubre todo el viewport; `overflow: visible` y `box-none` ya existen).
+
+5. **Acierto de `RouteCache` aún paga claves, obstáculos y selección completos** (`spatial.ts:559-649,443-466`). Cada llamada a `buildCanvasRoutes` reconstruye rects/rejilla/candidatos, consulta obstáculos (`queryRectGrid`) y arma `routeCacheKey` con `obstacles.map(rect).sort()` por arista; la caché solo evita `routeEdge`. **Medido dense-300 cacheada:** 4.7/15.4 ms; sin caché 10.6/25.0 ms (BENCHMARKS: 9.3/11.2 y 15.3/26.1 ms). **Arreglo:** ruta rápida de acierto con clave por `revision + edgeId + offsets + level + token del conjunto visible`, resolviendo obstáculos solo en fallo; separar selección de rutas y resolución. **Impacto:** aciertos ~1–2 ms frente a 5–15 ms. **Riesgo:** medio (la clave debe incluir cualquier cambio de notas visibles/obstáculos).
+
+6. **Vista resumen: agrupación y `overviewRoutes` O(E×G) bloquean el hilo JS** (`useCanvasScene.ts:166-173,197-231`; `spatial.ts:177-193,241-259`; `layout.ts` `routeEdge`). `overviewRoutes` pasa todos los grupos visibles como obstáculos a `routeEdge` por cada arista; **medido sintético:** 300 aristas × 100 grupos 62.3 ms, 1000 × 500 850.8 ms; con filtro de corredor 178.1 ms; sin obstáculos 0.9 ms. La caché de overview evita reconstruir si grupos y `z` no cambian, pero entrar/salir, editar o cruzar límites de grupo la invalida. En 100k, agrupar cuesta 37 ms + 136 ms (BENCHMARKS) más rutas. **Arreglo:** cachear rutas de resumen por par de grupos mientras la revisión de grupos no cambie (el paneo solo filtra); consultar obstáculos cercanos con `buildRectGrid`/ventana de corredor o degradar a geometría natural en overview (decisión visual); reutilizar agrupaciones entre entradas/salidas. **Impacto:** evita bloqueos de 60–800 ms en resúmenes densos. **Riesgo:** medio (paridad visual de rutas).
+
+7. **`refreshGraph` reemplaza todos los objetos de nota en cada foco** (`useCanvasSession.ts:35-51,167-216,245-248`). `hydrateNotes` y el `.map` devuelven objetos nuevos aunque el grafo no cambiara (el `return n` de `:186` devuelve el objeto recién hidratado, no el local), y `setNotes`/`setEdges` se llaman siempre. Rompe `NOTE_RECT_CACHE` y `COMPOSITION_OBJECT_CACHE` (WeakMap por objeto) para todo el corpus y dispara la cadena del P0-1 al volver del editor. **Arreglo:** reutilizar `local` si revisión/contenido/placement son equivalentes; llamar `setNotes`/`setEdges` solo si hay cambios; opcional, omitir `refreshGraph` si la revisión del grafo no cambió. **Impacto:** evita ~25–92 ms al enfocar con 3k–10k notas. **Riesgo:** bajo.
+
+8. **Callbacks/gestos inestables en `NoteNode`** (`NoteNode.tsx:91-186`; `useCanvasConnections.ts:202-216`). `handleNoteOpen`/`handleNoteLongPress` dependen de `connectMode`, y el gesto de cada nodo depende de esos callbacks, `selectionMode` y `placement`; entrar/salir de selección o conectar recrea el `Gesture` de hasta 140 nodos montados. **Arreglo:** leer callbacks y `selectionMode` desde refs actualizadas en render (`runOnJS(() => ref.current(...))`) y dejar en el `useMemo` del gesto solo `note.id` y shared values; estabilizar `handleNoteOpen`/`handleNoteLongPress` con ref de `connectMode`. **Impacto:** evita 140 reconstrucciones de gesto por cambio de modo; menos jank en el tap de selección. **Riesgo:** bajo-medio (refs siempre actuales).
+
+### P2 — pulido
+
+9. **`AnimatedMarkerBatch` concatena `d` en bucle** (`EdgesLayer.tsx:318-330`): `d = d ? d + ' ' + part : part` copia la cadena completa por marcador en cada bucket de zoom; usar `parts.push(...)` + `parts.join(' ')`. **Impacto:** bajo-medio con cientos de flechas/barras al hacer pinza. **Riesgo:** bajo.
+
+10. **`vectorEffect="non-scaling-stroke"` en todos los trazos** (`EdgesLayer.tsx:106,150,183,337,646`; `DESIGN.md:313`). Mantiene el grosor constante de diseño, pero bajo `AnimatedG` con matriz animada el renderer recalcula el trazo cada frame (R19 sugiere `strokeWidth={base/zoom}`). Alternativa: `useAnimatedProps` con `strokeWidth = base / zoom` en el mismo bucket de 2.5 % y retirar `vectorEffect`; **impacto** depende de react-native-svg/dispositivo (medir antes); **riesgo** medio (paridad visual y spec vigente).
+
+11. **Worklet de cámara asigna por frame** (`useCanvasCamera.ts:56-66`): devuelve `{x,y,z}` nuevo, crea el array de umbrales y llama `Math.log` en cada frame de pan/pinza. Sacar umbrales a constante de módulo y comparar un token primitivo (o escalares) para cruzar a JS solo al cambiar bucket; `screenRect`/`viewRect` duplican `visibleWorld` (`useCanvasScene.ts:57-58`). **Impacto:** menos GC en UI thread. **Riesgo:** bajo.
+
+12. **Cromo del lienzo sin memo** (`CanvasScreen.tsx:215-387`; `CanvasTopBar`, `CanvasOverlaysHost`, `CanvasSheets`, `LensControl` no usan `memo`): cada cambio de estado transitorio re-renderiza barras/overlays y lambdas inline. Envolver en `React.memo` y estabilizar handlers; en overview, agrupar `overviewRoutes` por grosor para reducir `<SvgPath>` (`CanvasStage.tsx:79-89`). **Impacto:** bajo. **Riesgo:** bajo.
+
+13. **`suggestionView` y búsquedas lineales** (`useCanvasScene.ts:256-267,297-302,310-326`): `notes.some/find` O(N) por ítem y `isConnected(edges,…)` O(E) por ítem (5×`isConnected` sobre 20k aristas: 0.70 ms). Un `Map` de notas por id memoizado y adyacencia de `edgeIndex` lo hacen O(1)/O(grado). **Impacto:** pequeño salvo grafos muy grandes. **Riesgo:** bajo.
+
+## Victorias rápidas de un solo archivo (micro-tareas)
+
+1. `useCanvasScene.ts`: sustituir `edgeIndex`+`visibleEdges` (`:94-109`) por un recorrido sobre `drawnEdges` con `visibleIds` (medido 6.18→0.47 ms a 10k/21.8k aristas, 110 visibles).
+2. `useCanvasScene.ts`: cortocircuitar `lens==='explorar'` y quitar `selectedIds` de deps salvo `enfocar` (evita 22.3 ms a 10k/20k con enlaces).
+3. `useCanvasScene.ts`: reusar `visibleNotes`/`visibleEdges` previos si el conjunto de ids es igual en snapshots de paneo (evita `buildCanvasRoutes` y `styledRoutes`).
+4. `useCanvasScene.ts`: `worldBounds` sin `viewRect` (origen estable; evita rerenders de todos los `NoteNode` cuando cambia el viewport).
+5. `knowledge.ts`: caché LRU acotada (p. ej. 1024 entradas) de `noteLinks(body)` o de `targets` por `note.body`; acelera `canvasEdges` (15.9 ms a 10k/20k) y su duplicado en `evaluateLens`.
+6. `EdgesLayer.tsx`: `AnimatedMarkerBatch` con `parts.join(' ')` en vez de concatenación O(k²).
+7. `useCanvasSession.ts`: `refreshGraph` reutiliza el objeto local si la nota no cambió y evita `setNotes`/`setEdges` idénticos.
+8. `useCanvasCamera.ts`: umbrales como constante de módulo y token primitivo en `useAnimatedReaction`.
+9. `NoteNode.tsx`: callbacks/`selectionMode` por refs y `gesture` con deps mínimas (evita reconstruir 140 gestos).
+10. `useCanvasScene.ts`: `suggestionView` con `Map` por id y adyacencia de aristas; evita `some`/`find`/`isConnected` O(N·E).
+
+## Pendiente en dispositivo (no medido aquí)
+
+- Frame time JS/UI y FPS en release con 140 nodos y ~900 aristas (pan, pinza, arrastre, conexión) antes/después de P0-1/P1-4.
+- Coste real de SVG por `non-scaling-stroke` frente a `strokeWidth = base/zoom` (Android gama media) y de `overviewRoutes` en un espacio real.
+- Latencia al enfocar/volver con SQLite real y memoria de las cachés acotadas (`noteLinks`, `RouteCache`).
