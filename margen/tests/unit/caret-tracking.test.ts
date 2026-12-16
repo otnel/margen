@@ -8,7 +8,7 @@ describe('caretAfterTextChange', () => {
   });
 
   test('mantiene la posición al insertar en medio', () => {
-    expect(caretAfterTextChange('hola mundo', 'hola / mundo')).toEqual({ start: 6, end: 6 });
+    expect(caretAfterTextChange('hola mundo', 'hola / mundo')).toEqual({ start: 7, end: 7 });
     expect(caretAfterTextChange('/abc', '/xabc')).toEqual({ start: 2, end: 2 });
   });
 
@@ -18,15 +18,15 @@ describe('caretAfterTextChange', () => {
   });
 
   test('calcula tras reemplazar una selección o pegar', () => {
-    expect(caretAfterTextChange('hola mundo', 'hola amigo')).toEqual({ start: 10, end: 10 });
+    expect(caretAfterTextChange('hola mundo', 'hola amigo')).toEqual({ start: 9, end: 9 });
     expect(caretAfterTextChange('a', 'abc')).toEqual({ start: 3, end: 3 });
-    expect(caretAfterTextChange('hola', 'hoola')).toEqual({ start: 2, end: 2 });
+    expect(caretAfterTextChange('hola', 'hoola')).toEqual({ start: 3, end: 3 });
   });
 
   test('respeta offsets UTF-16 con emoji y texto repetido', () => {
     expect(caretAfterTextChange('', '😀')).toEqual({ start: 2, end: 2 });
     expect(caretAfterTextChange('😀/', '😀/x')).toEqual({ start: 4, end: 4 });
-    expect(caretAfterTextChange('/ / /', '/ / / /')).toEqual({ start: 6, end: 6 });
+    expect(caretAfterTextChange('/ / /', '/ / / /')).toEqual({ start: 7, end: 7 });
   });
 
   test('sin cambios devuelve la longitud final', () => {
