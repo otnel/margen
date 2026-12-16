@@ -110,6 +110,14 @@ export default function CanvasScreen() {
   const [sheet, setSheet] = useState<SheetName>(null);
   const menuPointRef = useRef<{ x: number; y: number } | null>(null);
   const [noteMenu, setNoteMenu] = useState<NoteMenuState | null>(null);
+  const [locatedNoteId, setLocatedNoteId] = useState<string | null>(null);
+  const locateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearLocatedNote = useCallback(() => {
+    if (locateTimer.current) clearTimeout(locateTimer.current);
+    locateTimer.current = null;
+    setLocatedNoteId(null);
+  }, []);
+  useEffect(() => () => { if (locateTimer.current) clearTimeout(locateTimer.current); }, []);
   const [connectMode, setConnectMode] = useState<{ sourceId: string } | null>(null);
   const [connectDrag, setConnectDrag] = useState<{ sourceId: string; x: number; y: number } | null>(null);
   const [relationPopover, setRelationPopover] = useState<RelationPopoverState | null>(null);
@@ -217,6 +225,7 @@ export default function CanvasScreen() {
     menuPointRef.current = null;
     workspaceIdRef.current = ws.id;
     setWorkspace(ws);
+    clearLocatedNote();
     dragPending.value = false;
     dragId.value = '';
     notesRef.current = [];
@@ -242,7 +251,7 @@ export default function CanvasScreen() {
       loadingWorkspaceRef.current = false;
       setLoading(false);
     }
-  }, [applyCamera, dragId, dragPending]);
+  }, [applyCamera, dragId, dragPending, clearLocatedNote]);
 
   const refreshGraph = useCallback(async () => {
     const wid = workspaceIdRef.current;
@@ -403,6 +412,7 @@ export default function CanvasScreen() {
 
   const openNote = useCallback((id: string) => {
     if (loadingWorkspaceRef.current || !notesRef.current.some((note) => note.id === id)) return;
+    clearLocatedNote();
     setSuggestionFlow(null);
     setFocusedEdgeId(null);
     setRelationPopover(null);
@@ -411,7 +421,7 @@ export default function CanvasScreen() {
     setConnectDrag(null);
     setSheet(null);
     router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
-  }, [router]);
+  }, [router, clearLocatedNote]);
 
   const openNewNoteAt = useCallback((x: number, y: number) => {
     const wid = workspaceIdRef.current;
@@ -616,6 +626,39 @@ export default function CanvasScreen() {
     }, camZ.value);
     applyCamera(cam, true);
   }, [applyCamera, insets.top, insets.bottom, camZ]);
+
+  const locateSearchResult = useCallback((result: NoteWithPlacement) => {
+    // A result from an earlier search must never move another workspace's camera.
+    if (loadingWorkspaceRef.current || result.workspaceId !== workspaceIdRef.current) return;
+    const note = notesRef.current.find(n => n.id === result.id);
+    if (!note) { showToast('La nota ya no está disponible en este espacio.'); return; }
+    clearLocatedNote();
+    setNoteMenu(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setFocusedEdgeId(null);
+    setRelationPopover(null);
+    setSuggestionFlow(null);
+    setMovingNoteId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setSheet(null);
+    centerOnNote(note);
+    setLocatedNoteId(note.id);
+    locateTimer.current = setTimeout(() => {
+      locateTimer.current = null;
+      setLocatedNoteId(null);
+    }, 1800);
+    showToast('Nota localizada en el lienzo.');
+  }, [centerOnNote, clearLocatedNote, showToast]);
+
+  const openSearchResult = useCallback((result: NoteWithPlacement) => {
+    if (loadingWorkspaceRef.current || result.workspaceId !== workspaceIdRef.current) return;
+    const note = notesRef.current.find(n => n.id === result.id);
+    if (!note) { showToast('La nota ya no está disponible en este espacio.'); return; }
+    centerOnNote(note);
+    openNote(note.id);
+  }, [centerOnNote, openNote, showToast]);
 
   const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
     const candidates = queryNotes(hitContextRef.current.spatialIndex, { x: x - 12, y: y - 12, w: 24, h: 24 });
@@ -1112,7 +1155,7 @@ export default function CanvasScreen() {
                   originX={originX}
                   originY={originY}
                   selected={selectedIds.has(note.id)}
-                  targeted={connectDrag ? connectTargetId === note.id : noteMenu?.noteId === note.id}
+                  targeted={connectDrag ? connectTargetId === note.id : noteMenu?.noteId === note.id || locatedNoteId === note.id}
                   selectionMode={selectionMode}
                   connections={counts.get(note.id) ?? 0}
                   theme={theme}
@@ -1176,7 +1219,7 @@ export default function CanvasScreen() {
         ) : null}
       </View>
 
-      {/* Solo dos accesos persistentes: espacio y acciones. El lienzo es la interfaz. */}
+      {/* Accesos discretos: espacio, búsqueda y acciones. El lienzo es la interfaz. */}
       <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
@@ -1186,12 +1229,20 @@ export default function CanvasScreen() {
           accessibilityState={{ disabled: loading }}
           style={({ pressed }) => [styles.workspaceButton, { backgroundColor: pressed ? c.subtle : c.canvas }]}
         >
-          <Text style={[theme.typography.label, { color: c.text, fontWeight: '600', maxWidth: 190 }]} numberOfLines={1}>
+          <Text style={[theme.typography.label, { color: c.text, fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>
             {workspace?.name ?? ''}
           </Text>
           <Icon name="chevron-down" size={16} color={c.muted} />
         </Pressable>
         <View style={{ flex: 1 }} />
+        <IconButton icon="search" label="Buscar notas" onPress={() => {
+          menuPointRef.current = null;
+          setNoteMenu(null);
+          setRelationPopover(null);
+          setConnectMode(null);
+          setConnectDrag(null);
+          setSheet('search');
+        }} disabled={loading || !!loadError || selectionMode || !!movingNoteId || !!connectMode || !!suggestionFlow} testID="canvas-search" style={{ backgroundColor: c.canvas }} />
         <IconButton icon="more" label="Acciones del lienzo" onPress={openCanvasMenu} color={c.text} disabled={loading || !!loadError} testID="open-canvas-menu" style={{ backgroundColor: c.canvas }} />
       </View>
 
@@ -1435,11 +1486,8 @@ export default function CanvasScreen() {
         visible={sheet === 'search'}
         onClose={() => setSheet(null)}
         workspaceId={workspace?.id ?? ''}
-        onPick={(note) => {
-          setSheet(null);
-          centerOnNote(note);
-          openNote(note.id);
-        }}
+        onPick={openSearchResult}
+        onLocate={locateSearchResult}
       />
 
       <OutlineSheet
@@ -1553,7 +1601,7 @@ const styles = StyleSheet.create({
     paddingLeft: 12, paddingRight: 8, gap: 2,
   },
   workspaceButton: {
-    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 8,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 8, flexShrink: 1, maxWidth: 240,
   },
   suggestionWrap: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 20, alignItems: 'center' },
   suggestionCard: {

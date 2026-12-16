@@ -170,7 +170,7 @@ La primera línea puede ser texto normal o un encabezado elegido por el usuario.
 
 ### Lienzo y controles
 
-El lienzo ocupa toda el área segura. En estado vacío, una sola indicación tenue: «Toca para escribir». Debe existir una alternativa de nueva nota accesible por teclado, lector de pantalla y toque simple; no depender de gestos ocultos. El selector de workspace y búsqueda pueden existir como controles discretos, no como una barra de navegación. El botón contextual «Acciones del lienzo» permite abrir búsqueda, lista accesible, selección y exportación. Si la prueba de descubribilidad exige un control visible, se mantiene; no se oculta una acción esencial solo por estética.
+El lienzo ocupa toda el área segura. En estado vacío, una sola indicación tenue: «Toca para escribir». Debe existir una alternativa de nueva nota accesible por teclado, lector de pantalla y toque simple; no depender de gestos ocultos. El selector de workspace y un icono de búsqueda son controles discretos, no una barra de navegación. La búsqueda ofrece dos destinos explícitos: abrir la nota o localizarla en el mapa conservando el contexto espacial. El botón contextual «Acciones del lienzo» permite abrir búsqueda, lista accesible, selección y exportación. Si la prueba de descubribilidad exige un control visible, se mantiene; no se oculta una acción esencial solo por estética.
 
 En edición: márgenes iniciales 24, botón de regreso de 44 pt iOS/48 dp Android, texto en flujo vertical, teclado nativo. No se muestran el mapa ni los paneles de IA. Los controles de formato, adjunto, lápiz y dictado aparecen al editar o a petición del usuario; desaparecen al leer. En iPad se preserva un editor cómodo, no se fuerza una vista de dos columnas.
 
