@@ -485,7 +485,7 @@ export default function CanvasScreen() {
       if (focusedEdgeId) setFocusedEdgeId(null);
       return;
     }
-    const edge = hitCanvasRoutes(routes, worldX, worldY, 12 / camZ.value);
+    const edge = hitCanvasRoutes(routes, worldX, worldY, 20 / camZ.value);
     if (edge) {
       setFocusedEdgeId(edge.id);
       setNoteMenu(null);
