@@ -746,8 +746,16 @@ export default function CanvasScreen() {
   const handleConnectDragEnd = useCallback((sourceId: string, worldX: number, worldY: number) => {
     const target = findNoteAtWorld(worldX, worldY, sourceId);
     setConnectDrag(null);
-    if (target) void finalizeConnection(sourceId, target.id);
-  }, [findNoteAtWorld, finalizeConnection]);
+    if (target) {
+      void finalizeConnection(sourceId, target.id);
+    } else {
+      // Keep the selected source and allow a tap-based retry instead of
+      // silently discarding the connection gesture.
+      setConnectMode({ sourceId });
+      setSelectedIds(new Set([sourceId]));
+      showToast('No se encontró una nota destino. Toca otra nota para conectarla.');
+    }
+  }, [findNoteAtWorld, finalizeConnection, showToast]);
 
   const handleConnectDragCancel = useCallback(() => {
     setConnectDrag(null);
