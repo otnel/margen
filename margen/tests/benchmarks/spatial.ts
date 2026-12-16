@@ -15,6 +15,20 @@
  * históricos del benchmark original (count, iterations, indexMs, queryP50Ms,
  * queryP95Ms, maxVisible) se conservan en las líneas de spatial-index.
  *
+ * Cachés del dominio (importante para leer las cifras):
+ *   - `spatial.ts` guarda el rectángulo medido en `NOTE_RECT_CACHE` (WeakMap por
+ *     objeto de nota) y `composition.ts` cachea `composeNote` por objeto y por
+ *     contenido. El corpus reutiliza los mismos objetos entre repeticiones y
+ *     suites, así que la primera llamada fría de `indexNotes` paga la
+ *     composición completa y llena las cachés; las repeticiones calientes de
+ *     `indexNotes` y las suites de resumen reutilizan esos rectángulos.
+ *   - En `groupNotes`/`groupConnections`, «frío» es la primera invocación de esa
+ *     operación, no composición fría: el corpus ya pasó por `indexNotes`.
+ *   - `buildCanvasRoutes` vuelve a llamar a `rectForNote` por nota montada en
+ *     cada llamada; con los mismos objetos `composeNote` acierta en caché, pero
+ *     se reconstruyen rectángulos, rejilla, candidatos, claves y obstáculos.
+ *     `RouteCache` solo evita recalcular `routeEdge`.
+ *
  * No mide SQLite, renderizado nativo, frame time, memoria del dispositivo ni
  * JIT de un proceso limpio: la corrida en frío es la primera invocación de esa
  * operación sobre ese conjunto dentro de este proceso.
@@ -201,6 +215,14 @@ function buildDataset(count: number): BenchmarkDataset {
 
 // ---------------------------------------------------------------------------
 // 1. indexNotes + queryNotes
+//
+// Nota por operación:
+//   - indexNotes frío incluye la primera composición (`measuredRect` →
+//     `rectForNote` → `composeNote`) de cada nota; caliente mide sobre todo la
+//     inserción en celdas de 512 u con los rectángulos ya cacheados.
+//   - queryNotes consulta solo las celdas que cubre el rectángulo visible
+//     (400 × 800 u + overscan 320 u); «frío» es la primera consulta del proceso
+//     y puede incluir JIT/arranque.
 // ---------------------------------------------------------------------------
 
 function runSpatialSuite(count: number, notes: NoteWithPlacement[]): void {
@@ -277,6 +299,12 @@ function runSpatialSuite(count: number, notes: NoteWithPlacement[]): void {
 
 // ---------------------------------------------------------------------------
 // 2. groupNotes + groupConnections (resumen)
+//
+// Nota por operación: ambas usan `measuredRect` cacheado. «Frío» aquí es la
+// primera invocación de la operación, pero la composición ya se calentó en
+// indexNotes. groupNotes hace una pasada por notas (celdas de 768 u);
+// groupConnections reconstruye su Map nota→celda y agrega las aristas no
+// dirigidas entre celdas, por lo que cuesta más que groupNotes.
 // ---------------------------------------------------------------------------
 
 function runOverviewSuite(count: number, notes: NoteWithPlacement[], edges: Edge[]): void {
@@ -340,6 +368,11 @@ function runOverviewSuite(count: number, notes: NoteWithPlacement[], edges: Edge
 
 // ---------------------------------------------------------------------------
 // 3. buildCanvasRoutes: viewport denso de 300 notas y grafos dispersos
+//
+// Nota por operación: cada llamada reconstruye rectángulos (rectForNote por nota
+// montada, con composeNote cacheado por objeto), rejilla, candidatos, selección
+// por presupuesto, claves de caché y obstáculos; RouteCache solo evita
+// recalcular routeEdge. Los puertos se calculan fuera del cronómetro.
 // ---------------------------------------------------------------------------
 
 const ROUTE_WORKSPACE = 'routes';

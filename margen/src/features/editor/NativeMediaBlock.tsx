@@ -20,6 +20,7 @@ interface NativeMediaBlockProps {
   readOnly?: boolean;
   onSelect?: () => void;
   onOpen?: () => void;
+  onRemove?: () => void;
   onWidthChange?: (scale: number) => void;
 }
 
@@ -29,22 +30,35 @@ interface NativeMediaBlockProps {
  */
 export function NativeMediaBlock({
   attachment, sketchDoc, widthScale, mediaWidth, theme, selected, readOnly = false,
-  onSelect, onOpen, onWidthChange,
+  onSelect, onOpen, onRemove, onWidthChange,
 }: NativeMediaBlockProps) {
   const c = theme.colors;
   const [imageStatus, setImageStatus] = useState<{ uri: string; ratio?: number; error?: boolean } | null>(null);
   const ratio = imageStatus?.uri === attachment.localUri ? imageStatus.ratio ?? 1.5 : 1.5;
   const imageError = imageStatus?.uri === attachment.localUri && imageStatus.error;
-  const lastTapRef = useRef(0);
   const committedScale = clampWidthScale(widthScale);
   const [draftScale, setDraftScale] = useState<number | null>(null);
   const scale = selected && !readOnly ? draftScale ?? committedScale : committedScale;
   const width = Math.min(mediaWidth, Math.max(1, Math.round(mediaWidth * scale)));
   const resizing = useRef<{ start: number; available: number; cancelled: boolean } | null>(null);
   const targetSize = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+  const altText = (attachment.altText ?? '').trim();
+  const attachName = (attachment.name ?? '').trim();
+  const imageLabel = altText || (attachName ? `Imagen: ${attachName}` : 'Imagen adjunta');
+  const sketchLabel = altText || (attachName && attachName.toLowerCase() !== 'boceto' ? `Boceto: ${attachName}` : 'Boceto');
+  const fileLabel = `Archivo: ${attachName || 'adjunto'}${altText ? `. ${altText}` : ''}`;
+  const fileReadOnlyLabel = `Archivo adjunto: ${attachName || 'adjunto'}${altText ? `. ${altText}` : ''}`;
   const selectHint = selected
-    ? 'Toca de nuevo para abrir'
+    ? 'Toca para abrir'
     : 'Toca para seleccionar y mostrar las herramientas';
+  const mediaActions = [
+    ...(onOpen ? [{ name: 'open', label: 'Abrir' }] : []),
+    ...(onRemove ? [{ name: 'remove', label: 'Retirar medio' }] : []),
+  ];
+  const handleAccessibilityAction = (actionName: string) => {
+    if (actionName === 'open' || actionName === 'activate') onOpen?.();
+    else if (actionName === 'remove') onRemove?.();
+  };
   const resize = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -96,13 +110,11 @@ export function NativeMediaBlock({
 
   const handlePress = () => {
     if (readOnly) return;
-    const now = Date.now();
-    if (selected && lastTapRef.current > 0 && now - lastTapRef.current < 450) {
+    if (selected) {
       onOpen?.();
     } else {
       onSelect?.();
     }
-    lastTapRef.current = now;
   };
 
   if (attachment.kind === 'file') {
@@ -120,14 +132,16 @@ export function NativeMediaBlock({
       </View>
     );
     const fileBody = readOnly ? (
-      <View style={styles.wrap} accessible accessibilityRole="text" accessibilityLabel={`Archivo adjunto: ${attachment.name}`}>{row}</View>
+      <View style={styles.wrap} accessible accessibilityRole="text" accessibilityLabel={fileReadOnlyLabel}>{row}</View>
     ) : (
       <View style={styles.wrap}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Archivo: ${attachment.name}`}
+          accessibilityLabel={fileLabel}
           accessibilityHint={selectHint}
           accessibilityState={{ selected }}
+          accessibilityActions={mediaActions}
+          onAccessibilityAction={event => handleAccessibilityAction(event.nativeEvent.actionName)}
           onPress={handlePress}
           android_ripple={{ color: c.subtle }}
           style={({ pressed }) => [styles.filePress, pressed && !selected ? { backgroundColor: c.subtle } : null]}
@@ -148,7 +162,7 @@ export function NativeMediaBlock({
     );
     if (readOnly) {
       return (
-        <View style={[styles.wrap, styles.mediaWrap]} accessible accessibilityRole="image" accessibilityLabel="Boceto">
+        <View style={[styles.wrap, styles.mediaWrap]} accessible accessibilityRole="image" accessibilityLabel={sketchLabel}>
           {visual}
         </View>
       );
@@ -158,9 +172,11 @@ export function NativeMediaBlock({
         <View style={styles.mediaPress}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Boceto"
+          accessibilityLabel={sketchLabel}
           accessibilityHint={selectHint}
           accessibilityState={{ selected }}
+          accessibilityActions={mediaActions}
+          onAccessibilityAction={event => handleAccessibilityAction(event.nativeEvent.actionName)}
           onPress={handlePress}
           android_ripple={{ color: c.subtle }}
           style={({ pressed }) => [styles.mediaPress, pressed && !selected ? { opacity: controlPressedOpacity } : null]}
@@ -191,7 +207,7 @@ export function NativeMediaBlock({
   );
   if (readOnly) {
     return (
-      <View style={[styles.wrap, styles.mediaWrap]} accessible accessibilityRole="image" accessibilityLabel={attachment.altText || 'Imagen adjunta'}>
+      <View style={[styles.wrap, styles.mediaWrap]} accessible accessibilityRole="image" accessibilityLabel={imageLabel}>
         {image}
       </View>
     );
@@ -201,9 +217,11 @@ export function NativeMediaBlock({
       <View style={styles.mediaPress}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={attachment.altText || 'Imagen adjunta'}
+        accessibilityLabel={imageLabel}
         accessibilityHint={selectHint}
         accessibilityState={{ selected }}
+        accessibilityActions={mediaActions}
+        onAccessibilityAction={event => handleAccessibilityAction(event.nativeEvent.actionName)}
         onPress={handlePress}
         android_ripple={{ color: c.subtle }}
         style={({ pressed }) => [styles.mediaPress, pressed && !selected ? { opacity: controlPressedOpacity } : null]}

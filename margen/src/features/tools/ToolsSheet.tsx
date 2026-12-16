@@ -3,19 +3,20 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { focusRingStyle, useFocusRing } from '@/components/interaction';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
+import { StatTile } from '@/components/StatTile';
 import { radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import type { Edge, NoteWithPlacement } from '@/domain/types';
 import {
   buildToolsHub,
+  buildToolsStats,
   formatConnectionCount,
   formatMediaNoteCount,
   formatNoteCount,
   formatReadingTime,
-  formatTagCount,
   formatToolsNumber,
-  formatWordCount,
   TOOLS_VISIBLE_DUPLICATES,
   type ToolsDuplicateEntry,
   type ToolsHub,
@@ -55,54 +56,19 @@ function ToolsSheetInner({
   const theme = useTheme();
   const c = theme.colors;
   const hub = useMemo<ToolsHub>(() => buildToolsHub(notes, edges), [notes, edges]);
+  const stats = useMemo(() => buildToolsStats(hub.summary), [hub.summary]);
   const [showAllDuplicates, setShowAllDuplicates] = useState(false);
   const { summary, tags, templates, duplicates } = hub;
   const visibleDuplicates = showAllDuplicates ? duplicates : duplicates.slice(0, TOOLS_VISIBLE_DUPLICATES);
   const hasMoreDuplicates = duplicates.length > TOOLS_VISIBLE_DUPLICATES;
 
-  const stats = [
-    { key: 'notes', value: summary.noteCount, label: 'notas', spoken: formatNoteCount(summary.noteCount) },
-    { key: 'edges', value: summary.edgeCount, label: 'conexiones', spoken: formatConnectionCount(summary.edgeCount) },
-    { key: 'words', value: summary.wordCount, label: 'palabras', spoken: formatWordCount(summary.wordCount) },
-    { key: 'tags', value: summary.tagCount, label: 'etiquetas', spoken: formatTagCount(summary.tagCount) },
-  ];
-  const statRows = [stats.slice(0, 2), stats.slice(2)];
-
   return (
     <Sheet visible title="Herramientas" onClose={onClose} testID="tools-sheet">
       <View style={styles.section}>
-        <SectionHeading title="Resumen" />
-        <View style={[styles.statGrid, { borderColor: c.divider }]}>
-          {statRows.map((row, rowIndex) => (
-            <View
-              key={rowIndex === 0 ? 'primary' : 'secondary'}
-              style={[
-                styles.statRow,
-                rowIndex === 0 ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.divider } : null,
-              ]}
-            >
-              {row.map((stat, columnIndex) => (
-                <View
-                  key={stat.key}
-                  accessible
-                  accessibilityLabel={stat.spoken}
-                  style={[
-                    styles.statCell,
-                    columnIndex === 0
-                      ? { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: c.divider }
-                      : null,
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[theme.typography.noteHeading, styles.statValue, { color: c.text }]}
-                  >
-                    {formatToolsNumber(stat.value)}
-                  </Text>
-                  <Text style={[theme.typography.metadata, { color: c.muted }]}>{stat.label}</Text>
-                </View>
-              ))}
-            </View>
+        <SectionLabel label="Resumen" />
+        <View style={styles.statGrid}>
+          {stats.map((stat) => (
+            <StatTile key={stat.key} label={stat.label} value={stat.value} style={styles.statTile} />
           ))}
         </View>
         <View style={styles.readingRow}>
@@ -120,7 +86,7 @@ function ToolsSheetInner({
       </View>
 
       <View style={styles.section}>
-        <SectionHeading title="Etiquetas" />
+        <SectionLabel label="Etiquetas" />
         {tags.length === 0 ? (
           <Text style={[theme.typography.metadata, { color: c.muted }]}>
             Añade #etiquetas en tus notas para verlas aquí.
@@ -135,7 +101,7 @@ function ToolsSheetInner({
       </View>
 
       <View style={styles.section}>
-        <SectionHeading title="Plantillas" />
+        <SectionLabel label="Plantillas" />
         <View>
           {templates.map((template, index) => (
             <TemplateRow
@@ -149,7 +115,7 @@ function ToolsSheetInner({
       </View>
 
       <View style={styles.section}>
-        <SectionHeading title="Duplicados" />
+        <SectionLabel label="Duplicados" />
         {duplicates.length === 0 ? (
           <Text style={[theme.typography.metadata, { color: c.muted }]}>
             {summary.noteCount < 2
@@ -181,7 +147,7 @@ function ToolsSheetInner({
       </View>
 
       <View style={styles.section}>
-        <SectionHeading title="Más conectadas" />
+        <SectionLabel label="Más conectadas" />
         {summary.mostConnectedNotes.length === 0 ? (
           <Text style={[theme.typography.metadata, { color: c.muted }]}>
             Conecta notas para ver aquí las más conectadas.
@@ -202,15 +168,6 @@ function ToolsSheetInner({
         )}
       </View>
     </Sheet>
-  );
-}
-
-function SectionHeading({ title }: { title: string }) {
-  const theme = useTheme();
-  return (
-    <Text accessibilityRole="header" style={[theme.typography.rowLabel, { color: theme.colors.text }]}>
-      {title}
-    </Text>
   );
 }
 
@@ -381,17 +338,12 @@ function NoteLinkRow({
 const styles = StyleSheet.create({
   section: { gap: spacing.sm },
   statGrid: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.control,
-    overflow: 'hidden',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: spacing.md,
+    rowGap: spacing.md,
   },
-  statRow: { flexDirection: 'row' },
-  statCell: {
-    flex: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  statValue: { fontSize: 22, lineHeight: 28, fontWeight: '600' },
+  statTile: { flexBasis: '47%', flexGrow: 1 },
   readingRow: {
     flexDirection: 'row',
     alignItems: 'center',

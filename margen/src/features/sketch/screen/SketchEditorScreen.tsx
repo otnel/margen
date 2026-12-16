@@ -12,8 +12,11 @@ import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
 import { Button } from '@/components/buttons';
+import { useDialog } from '@/components/Dialog';
 import * as haptics from '@/design/haptics';
 import { defaultCompassGuide, defaultRulerGuide } from '@/domain/geometry';
+import { sketchIsEmpty } from '@/domain/sketch';
+import { useAnnounce } from '@/hooks/useAnnounce';
 import { SketchPreview } from '../SketchPreview';
 import { SketchHeader, SketchSaveBanner } from './SketchHeader';
 import { SketchStage } from './SketchStage';
@@ -32,6 +35,8 @@ export function SketchEditorScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const c = theme.colors;
+  const dialog = useDialog();
+  const announce = useAnnounce();
   const params = useLocalSearchParams<{
     id: string;
     workspaceId?: string;
@@ -63,6 +68,7 @@ export function SketchEditorScreen() {
     commitDoc,
     applyLiveDoc,
     commitLiveEdit,
+    clearSketch,
     performUndo,
     performRedo,
     retryPersist,
@@ -105,6 +111,7 @@ export function SketchEditorScreen() {
     selectElement,
     syncElementForm,
     clearSelection,
+    resetInstruments,
     updateElementField,
     applyElementChanges,
     deleteSelectedElement,
@@ -249,6 +256,26 @@ export function SketchEditorScreen() {
     void retryPersist();
   }, [retryPersist]);
 
+  const hasSketchContent = !sketchIsEmpty(doc);
+
+  const handleRequestClear = useCallback(() => {
+    if (sketchIsEmpty(docRef.current)) return;
+    dialog.confirm({
+      title: 'Limpiar boceto',
+      message: 'Se borrarán todos los trazos y figuras de la hoja. Podrás recuperarlos con «Deshacer».',
+      confirmLabel: 'Limpiar',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: () => {
+        if (!clearSketch()) return;
+        clearTransientGuides();
+        resetInstruments();
+        announce('Boceto limpio. Puedes recuperarlo con Deshacer.');
+        haptics.impactLight();
+      },
+    });
+  }, [announce, clearSketch, clearTransientGuides, dialog, docRef, resetInstruments]);
+
   const handleExport = useCallback(() => {
     void exportPng();
   }, [exportPng]);
@@ -362,7 +389,7 @@ export function SketchEditorScreen() {
             <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: 16 }]}>
               {loadError}
             </Text>
-            <Button label="Volver" variant="primary" onPress={handleBack} />
+            <Button label={backLabel} variant="primary" onPress={handleBack} />
           </>
         ) : (
           <ActivityIndicator color={c.muted} accessibilityLabel="Abriendo boceto" accessibilityRole="progressbar" />
@@ -465,6 +492,8 @@ export function SketchEditorScreen() {
         onUndo={handleUndo}
         onRedo={handleRedo}
         onExport={handleExport}
+        canClear={hasSketchContent}
+        onRequestClear={handleRequestClear}
         backIcon={backIcon}
         backLabel={backLabel}
       />

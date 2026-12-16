@@ -9,6 +9,7 @@ import type { NoteDocumentApi } from './useNoteDocument';
 import type { NoteMediaApi } from './useNoteMedia';
 import type { EditorUiState } from './useEditorUiState';
 import type { NoteEditorHandlers } from './useNoteEditorHandlers';
+import { writingBarKey } from './useWritingTrigger';
 
 export interface EditorFooterBarProps {
   noteId: string;
@@ -56,7 +57,7 @@ export function EditorFooterBar({
   if (trigger) {
     return (
       <WritingBar
-        key={`${trigger.kind}:${trigger.start}`}
+        key={writingBarKey(noteId, trigger)}
         trigger={trigger}
         body={doc.body}
         workspaceId={doc.workspaceId}

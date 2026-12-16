@@ -19,6 +19,7 @@ interface NoteContextMenuProps {
   onSuggest: (id: string) => void;
   onDelete: (id: string) => void;
   onCopyReference: (note: NoteWithPlacement) => void;
+  onDuplicate?: (note: NoteWithPlacement) => void;
   onCreateLinked: (note: NoteWithPlacement) => void;
   onShowStats: (note: NoteWithPlacement) => void;
 }
@@ -27,12 +28,13 @@ interface NoteContextMenuProps {
 export function NoteContextMenu({
   note, mode, anchor, onClose, onConnect, onSelect, onMore, onBack,
   onConnectSearch, onConnections, onMove, onExport, onSuggest, onDelete,
-  onCopyReference, onCreateLinked, onShowStats,
+  onCopyReference, onDuplicate, onCreateLinked, onShowStats,
 }: NoteContextMenuProps) {
   const rowHeight = Platform.OS === 'android' ? 48 : 44;
+  const moreRows = 10 + (onDuplicate ? 1 : 0);
   const size = mode === 'main'
     ? { w: 204, h: rowHeight * 3 + 12 }
-    : { w: 264, h: rowHeight * 10 + 12 };
+    : { w: 264, h: rowHeight * moreRows + 12 };
   return (
     <AnchoredPopover
       anchor={anchor}
@@ -54,6 +56,9 @@ export function NoteContextMenu({
           <PopoverRow icon="link" label="Conectar buscando…" onPress={() => onConnectSearch(note.id)} />
           <PopoverRow icon="list" label="Conexiones" onPress={() => onConnections(note.id)} />
           <PopoverRow icon="copy" label="Copiar referencia" testID="menu-copy-reference" onPress={() => onCopyReference(note)} />
+          {onDuplicate ? (
+            <PopoverRow icon="duplicate" label="Duplicar nota" testID="menu-duplicate" onPress={() => onDuplicate(note)} />
+          ) : null}
           <PopoverRow icon="plus" label="Crear nota enlazada" testID="menu-create-linked" onPress={() => onCreateLinked(note)} />
           <PopoverRow icon="stats" label="Ver estadísticas" testID="menu-note-stats" onPress={() => onShowStats(note)} />
           <PopoverRow icon="move" label="Mover con flechas" onPress={() => onMove(note.id)} />

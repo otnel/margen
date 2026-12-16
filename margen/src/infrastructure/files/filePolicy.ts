@@ -4,6 +4,7 @@
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const SPACE_MARGIN_BYTES = 4 * 1024 * 1024;
 export const MAX_FILE_NAME_LENGTH = 120;
+export const MAX_UNIQUE_NAME_ATTEMPTS = 1000;
 export const MAX_RELATIVE_PATH_LENGTH = 300;
 export const MAX_PATH_DEPTH = 16;
 
@@ -246,25 +247,28 @@ export function sanitizeFileName(
 export function uniqueFileName(
   name: string,
   exists: (candidate: string) => boolean,
-  maxAttempts = 1000,
+  maxAttempts = MAX_UNIQUE_NAME_ATTEMPTS,
 ): string {
-  const base = sanitizeFileName(name, 'archivo', 160);
+  const base = sanitizeFileName(name, 'archivo', MAX_FILE_NAME_LENGTH);
   if (!exists(base)) return base;
   const dot = base.lastIndexOf('.');
   const hasExt = dot > 0 && dot < base.length - 1 && base.length - dot <= 17;
   const stem = hasExt ? base.slice(0, dot) : base;
   const ext = hasExt ? base.slice(dot) : '';
-  const limit = Math.max(1, Math.min(9999, Math.floor(Number.isFinite(maxAttempts) ? maxAttempts : 1000)));
+  const limit = Math.max(
+    1,
+    Math.min(9999, Math.floor(Number.isFinite(maxAttempts) ? maxAttempts : MAX_UNIQUE_NAME_ATTEMPTS)),
+  );
   for (let attempt = 2; attempt <= limit; attempt += 1) {
     const candidate = `${stem} (${attempt})${ext}`;
     if (!exists(candidate)) return candidate;
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const candidate = sanitizeFileName(`${stem}-${suffix}${ext}`, base, 160);
+    const candidate = sanitizeFileName(`${stem}-${suffix}${ext}`, base, MAX_FILE_NAME_LENGTH);
     if (!exists(candidate)) return candidate;
   }
-  return sanitizeFileName(`${stem}-${Date.now().toString(36)}${ext}`, base, 160);
+  return sanitizeFileName(`${stem}-${Date.now().toString(36)}${ext}`, base, MAX_FILE_NAME_LENGTH);
 }
 
 /** Devuelve el mensaje de error en español si el tamaño declarado excede el límite. */

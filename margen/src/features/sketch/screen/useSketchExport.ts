@@ -31,14 +31,30 @@ export const SKETCH_EXPORT_PREVIEW_TIMEOUT_MS = 5000;
 /** Límites para que una captura problemática nunca deje «exportando» colgado. */
 const SHARE_CHECK_TIMEOUT_MS = 2500;
 const CAPTURE_TIMEOUT_MS = 10000;
+/** La hoja de compartir puede tardar, pero su promesa nunca debe colgar la exportación. */
+const SHARE_TIMEOUT_MS = 3000;
+/** Respaldo si rAF no dispara (app en segundo plano o frame pausado). */
+const FRAME_FALLBACK_MS = 250;
 
 type ReadyOutcome = 'ready' | 'timeout' | 'cancelled';
 const EXPORT_CANCELLED = Symbol('sketch-export-cancelled');
 
 function nextAnimationFrame(): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-    else setTimeout(resolve, 16);
+    if (typeof requestAnimationFrame !== 'function') {
+      setTimeout(resolve, 16);
+      return;
+    }
+    let done = false;
+    let fallback: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (fallback !== null) clearTimeout(fallback);
+      resolve();
+    };
+    fallback = setTimeout(finish, FRAME_FALLBACK_MS);
+    requestAnimationFrame(finish);
   });
 }
 
@@ -229,14 +245,36 @@ export function useSketchExport(docRef: RefObject<SketchDocument>): SketchExport
     let result: string | null = null;
     try {
       result = await task;
+    } catch {
+      result = null;
     } finally {
       if (taskRef.current === task) taskRef.current = null;
     }
     // La hoja de compartir del sistema queda fuera del estado «exportando».
     if (!result || !mountedRef.current) return;
     try {
-      await Sharing.shareAsync(result, { mimeType: 'image/png', dialogTitle: 'Boceto de Margen' });
-      if (mountedRef.current) announce('Boceto exportado como PNG.');
+      const sharePromise = Sharing.shareAsync(result, { mimeType: 'image/png', dialogTitle: 'Boceto de Margen' });
+      const outcome = await settleWithTimeout(
+        sharePromise.then(() => 'shared' as const),
+        SHARE_TIMEOUT_MS,
+        () => 'timeout' as const,
+      );
+      if (outcome === 'shared') {
+        if (mountedRef.current) announce('Boceto exportado como PNG.');
+      } else {
+        // Si la hoja sigue abierta, exportPng ya resolvió; anunciamos cuando cierre.
+        void sharePromise.then(
+          () => {
+            if (mountedRef.current) announce('Boceto exportado como PNG.');
+          },
+          () => {
+            if (mountedRef.current) {
+              showToast('No se pudo exportar el PNG.');
+              announce('No se pudo exportar el PNG.');
+            }
+          },
+        );
+      }
     } catch {
       if (mountedRef.current) {
         showToast('No se pudo exportar el PNG.');

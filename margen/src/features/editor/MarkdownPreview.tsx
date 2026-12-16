@@ -1,10 +1,11 @@
 import React, { memo, useMemo } from 'react';
-import { Linking, Platform, Pressable, Text, View } from 'react-native';
+import { Linking, Platform, Text, View } from 'react-native';
+import { Checkbox } from '@/components/Checkbox';
 import { spanStyle } from './spanStyle';
 import type { InlineSpan, MarkdownBlock } from '@/domain/markdown';
 import type { Theme } from '@/design/theme';
 import { touchTarget, touchTargetAndroid } from '@/design/tokens';
-import { headingMetrics, monoFontFamily } from './documentPresentation';
+import { documentBlockGap, headingMetrics, monoFontFamily } from './documentPresentation';
 import { parseMarkdownCached } from './markdownCache';
 
 export type OpenLink = (kind: 'note' | 'tag', value: string) => void;
@@ -56,30 +57,24 @@ function Block({ block, index, theme, interactive, flushEnd, renderMedia, openLi
     case 'rule':
       return <View style={{ height: 1, backgroundColor: c.divider, marginVertical: s.md }} />;
     case 'callout':
-      return <View style={{ padding: s.md, backgroundColor: c.accentSoft, borderRadius: r.md, borderCurve: 'continuous', marginBottom: bottom(s.md) }}>
-        <Text style={[theme.typography.label, { color: c.accent, fontWeight: '700', marginBottom: s.xs }]}>
+      return <View style={{ padding: s.md, backgroundColor: c.accentSoft, borderRadius: r.md, borderCurve: 'continuous', marginBottom: bottom(documentBlockGap) }}>
+        <Text style={[theme.typography.label, { color: c.accent, fontWeight: theme.typography.noteHeading.fontWeight, marginBottom: s.xs }]}>
           {block.mark === '!' ? '¡Importante!' : 'Pregunta'}
         </Text>
         <Text style={[theme.typography.noteBody, { color: c.text }]} selectable={interactive} selectionColor={c.accent}>
           {renderSpans(block.spans, theme, key, interactive, openLink)}
         </Text>
       </View>;
-    case 'task':
+    case 'task': {
+      const label = block.spans.map(span => span.text).join('') || 'Tarea';
       return <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginLeft: -s.md }}>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: block.checked }}
-          accessibilityLabel={block.spans.map(s => s.text).join('') || 'Tarea'} disabled={!onToggleTask}
-          onPress={() => onToggleTask?.(block.offset)}
-          android_ripple={onToggleTask ? { color: c.accentSoft, borderless: true, radius: checkboxTarget / 2 } : undefined}
-          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          style={({ pressed }) => ({
-            width: checkboxTarget, height: checkboxTarget, alignItems: 'center', justifyContent: 'center',
-            borderRadius: r.sm, backgroundColor: pressed ? c.accentSoft : 'transparent',
-          })}>
-          <View style={{ width: 22, height: 22, borderWidth: 1.5, borderColor: block.checked ? c.accent : c.controlBorder,
-            backgroundColor: block.checked ? c.accent : 'transparent', borderRadius: r.sm, alignItems: 'center', justifyContent: 'center' }}>
-            {block.checked && <Text allowFontScaling={false} style={{ color: c.onAccent, fontSize: 15 }}>✓</Text>}
-          </View>
-        </Pressable>
+        <Checkbox
+          checked={block.checked}
+          onToggle={() => onToggleTask?.(block.offset)}
+          label={label}
+          disabled={!onToggleTask}
+          hideLabel
+        />
         <Text style={[theme.typography.noteBody, {
             color: c.text, flex: 1,
             paddingVertical: Math.max(0, (checkboxTarget - theme.typography.noteBody.lineHeight) / 2),
@@ -88,23 +83,24 @@ function Block({ block, index, theme, interactive, flushEnd, renderMedia, openLi
           {renderSpans(block.spans, theme, key, interactive, openLink)}
         </Text>
       </View>;
+    }
     case 'heading': {
-      const { fontSize, lineHeight } = headingMetrics(block.level);
+      const { fontSize, lineHeight, fontWeight } = headingMetrics(block.level);
       return (
-        <Text style={[theme.typography.noteHeading, { color: c.text, fontSize, lineHeight, marginTop: index === 0 ? 0 : s.sm, marginBottom: bottom(10) }]} accessibilityRole="header">
+        <Text style={[theme.typography.noteHeading, { color: c.text, fontSize, lineHeight, fontWeight, marginTop: index === 0 ? 0 : s.sm, marginBottom: bottom(s.sm) }]} accessibilityRole="header">
           {renderSpans(block.spans, theme, key, interactive, openLink)}
         </Text>
       );
     }
     case 'paragraph':
       return (
-        <Text style={[theme.typography.noteBody, { color: c.text, marginBottom: bottom(14) }]} selectable={interactive} selectionColor={c.accent}>
+        <Text style={[theme.typography.noteBody, { color: c.text, marginBottom: bottom(documentBlockGap) }]} selectable={interactive} selectionColor={c.accent}>
           {renderSpans(block.spans, theme, key, interactive, openLink)}
         </Text>
       );
     case 'quote':
       return (
-        <View style={{ borderLeftWidth: 2, borderLeftColor: c.divider, paddingLeft: s.md, marginBottom: bottom(14) }}>
+        <View style={{ borderLeftWidth: 2, borderLeftColor: c.divider, paddingLeft: s.md, marginBottom: bottom(documentBlockGap) }}>
           <Text style={[theme.typography.noteBody, { color: c.muted, fontStyle: 'italic' }]} selectable={interactive} selectionColor={c.accent}>
             {renderSpans(block.spans, theme, key, interactive, openLink)}
           </Text>
@@ -112,10 +108,10 @@ function Block({ block, index, theme, interactive, flushEnd, renderMedia, openLi
       );
     case 'list':
       return (
-        <View style={{ marginBottom: bottom(s.md), gap: s.xs }}>
+        <View style={{ marginBottom: bottom(documentBlockGap), gap: s.xs }}>
           {block.items.map((item, itemIndex) => (
             <View key={`${key}-${itemIndex}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: s.xs }}>
-              <Text style={[theme.typography.noteBody, { color: c.muted, minWidth: 16 }]}>{block.markers[itemIndex]}</Text>
+              <Text style={[theme.typography.noteBody, { color: c.muted, minWidth: s.lg }]}>{block.markers[itemIndex]}</Text>
               <Text style={[theme.typography.noteBody, { color: c.text, flex: 1 }]} selectable={interactive} selectionColor={c.accent}>
                 {renderSpans(item, theme, `${key}-${itemIndex}`, interactive, openLink)}
               </Text>
@@ -125,7 +121,7 @@ function Block({ block, index, theme, interactive, flushEnd, renderMedia, openLi
       );
     case 'code':
       return (
-        <View style={{ backgroundColor: c.subtle, borderRadius: r.sm, padding: s.md, marginBottom: bottom(14) }}>
+        <View style={{ backgroundColor: c.subtle, borderRadius: r.sm, padding: s.md, marginBottom: bottom(documentBlockGap) }}>
           <Text style={[theme.typography.code, { color: c.text, fontFamily: monoFontFamily(Platform.OS) }]} selectable={interactive} selectionColor={c.accent}>{block.text}</Text>
         </View>
       );

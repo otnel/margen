@@ -158,6 +158,9 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
   /** Cola del borrador: agrupa varios movimientos por frame en un solo cambio de documento. */
   const eraserQueueRef = useRef<Point[]>([]);
   const eraserRafRef = useRef<number | null>(null);
+  /** Arrastre de elemento: coalesce los movimientos del frame en un solo documento vivo. */
+  const movePendingRef = useRef<{ dx: number; dy: number } | null>(null);
+  const moveRafRef = useRef<number | null>(null);
 
   useEffect(() => () => {
     if (eraserRafRef.current !== null) {
@@ -165,6 +168,11 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       eraserRafRef.current = null;
     }
     eraserQueueRef.current = [];
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    movePendingRef.current = null;
   }, []);
 
   const setMeasurement = useCallback((next: Measurement | null) => {
@@ -256,10 +264,40 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     });
   }, [flushEraserQueue]);
 
+  const clearMoveQueue = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    movePendingRef.current = null;
+  }, []);
+
+  /** Aplica en una sola actualización el último desplazamiento pendiente del elemento. */
+  const flushMoveQueue = useCallback((gesture?: GestureState): boolean => {
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = movePendingRef.current;
+    movePendingRef.current = null;
+    if (!pending) return false;
+    const g = gesture ?? gestureRef.current;
+    if (!g || g.kind !== 'element-move') return false;
+    const movedEl = moveElement(g.original, pending.dx, pending.dy);
+    g.element = movedEl;
+    const opts = optionsRef.current;
+    opts.applyLiveDoc({
+      ...g.before,
+      elements: g.before.elements.map((el) => (el.id === g.elementId ? movedEl : el)),
+    });
+    return true;
+  }, []);
+
   const cancelGesture = useCallback(() => {
     const g = gestureRef.current;
     gestureRef.current = null;
     clearEraserQueue();
+    clearMoveQueue();
     const opts = optionsRef.current;
     liveInkStore.reset();
     setRulerPreview(null);
@@ -281,7 +319,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     } else if (g.kind === 'protractor') {
       setProtractor(g.before);
     }
-  }, [clearEraserQueue, liveInkStore, setMeasurement, setProtractor]);
+  }, [clearEraserQueue, clearMoveQueue, liveInkStore, setMeasurement, setProtractor]);
 
   const beginTwoFinger = useCallback((touches: TouchInfo[]) => {
     cancelGesture();
@@ -427,9 +465,10 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     ignoreTouchesRef.current = false;
     twoFingerRef.current = null;
     clearEraserQueue();
+    clearMoveQueue();
     gestureRef.current = null;
     if (touches[0]) beginSingleTouch(touches[0]);
-  }, [beginSingleTouch, beginTwoFinger, clearEraserQueue]);
+  }, [beginSingleTouch, beginTwoFinger, clearEraserQueue, clearMoveQueue]);
 
   const handleResponderStart = useCallback((e: GestureResponderEvent) => {
     const opts = optionsRef.current;
@@ -512,12 +551,18 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         if (Math.hypot(dx, dy) < Math.max(0.5, 1.5 / v.scale)) return;
         g.moved = true;
       }
-      const movedEl = moveElement(g.original, dx, dy);
-      g.element = movedEl;
-      opts.applyLiveDoc({
-        ...g.before,
-        elements: g.before.elements.map((el) => (el.id === g.elementId ? movedEl : el)),
-      });
+      // Coalesce: un solo applyLiveDoc por frame aunque lleguen varios eventos.
+      movePendingRef.current = { dx, dy };
+      if (moveRafRef.current === null) {
+        moveRafRef.current = requestAnimationFrame(() => {
+          moveRafRef.current = null;
+          if (gestureRef.current?.kind !== 'element-move') {
+            movePendingRef.current = null;
+            return;
+          }
+          flushMoveQueue();
+        });
+      }
     } else if (g.kind === 'measure') {
       const end = snapPoint(docPoint);
       g.end = end;
@@ -538,7 +583,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         setProtractor({ points: [...base, end], measurement: null });
       }
     }
-  }, [beginTwoFinger, liveInkStore, queueErase, setProtractor, snapAlongGuide, snapPoint, updateTwoFinger]);
+  }, [beginTwoFinger, flushMoveQueue, liveInkStore, queueErase, setProtractor, snapAlongGuide, snapPoint, updateTwoFinger]);
 
   const finishGesture = useCallback(() => {
     const g = gestureRef.current;
@@ -570,7 +615,8 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         haptics.impactLight();
       }
     } else if (g.kind === 'element-move') {
-      if (g.moved) {
+      const flushed = flushMoveQueue(g);
+      if (g.moved || flushed) {
         opts.syncElementForm(g.element);
         opts.commitLiveEdit(g.before);
         haptics.impactLight();
@@ -621,7 +667,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         haptics.selection();
       }
     }
-  }, [flushEraserQueue, liveInkStore, setMeasurement, setProtractor]);
+  }, [flushEraserQueue, flushMoveQueue, liveInkStore, setMeasurement, setProtractor]);
 
   const cancelActiveGesture = useCallback(() => {
     cancelGesture();
@@ -653,12 +699,13 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     ignoreTouchesRef.current = false;
     measureAnchorRef.current = null;
     clearEraserQueue();
+    clearMoveQueue();
     liveInkStore.reset();
     setRulerPreview(null);
     setMeasurePreview(null);
     setMeasurement(null);
     setProtractor(EMPTY_PROTRACTOR);
-  }, [clearEraserQueue, liveInkStore, setMeasurement, setProtractor]);
+  }, [clearEraserQueue, clearMoveQueue, liveInkStore, setMeasurement, setProtractor]);
 
   const isGestureActive = useCallback(() => gestureRef.current !== null || twoFingerRef.current !== null, []);
 

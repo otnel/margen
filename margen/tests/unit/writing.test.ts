@@ -5,7 +5,7 @@ import { continueList, liveMarkdown } from '../../src/features/editor/liveMarkdo
 import { canvasText } from '../../src/features/canvas/composition';
 import { DocumentOperationHistory } from '../../src/domain/documentOperations';
 import type { Note } from '../../src/domain/types';
-import { filterChoices, replaceTrigger, runCommand, summarize, writingChoices, writingTrigger } from '../../src/features/editor/commands';
+import { filterChoices, replaceTrigger, runCommand, summarize, tagChoices, writingChoices, writingTrigger } from '../../src/features/editor/commands';
 import { routeEdge, sourceArrowBase } from '../../src/features/canvas/layout';
 import { hitCanvasRoutes, referenceTarget } from '../../src/features/canvas/spatial';
 import { connectionCounts, describeEdge } from '../../src/domain/graph';
@@ -126,6 +126,15 @@ describe('escritura contextual', () => {
     expect(parseInline('#diseño')[0]).toMatchObject({ tag: '#diseño' });
     const choices = await writingChoices('#', '', [note('a', body)]);
     expect(filterChoices(choices, atEnd('#di')!).map(c => c.value)).toEqual(['#diseño-2']);
+  });
+  test('las etiquetas indexadas se mapean a opciones y se filtran al teclear', () => {
+    const choices = tagChoices([{ tag: '#Árbol', count: 3 }, { tag: '#diseño-2', count: 1 }]);
+    expect(choices).toEqual([
+      { label: '#Árbol', value: '#Árbol' },
+      { label: '#diseño-2', value: '#diseño-2' },
+    ]);
+    expect(filterChoices(choices, atEnd('#ar')!).map(c => c.value)).toEqual(['#Árbol']);
+    expect(filterChoices(choices, atEnd('#')!)).toEqual(choices);
   });
   test('conserva referencias locales por ID, excluye literales al restaurar', () => {
     const token = noteLink(note('n_1', '# [Diseño] 😃'));

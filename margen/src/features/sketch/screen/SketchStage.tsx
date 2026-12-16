@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useState, type ComponentRef, type RefObject } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle as SvgCircle, G, Line, Path as SvgPath, Rect } from 'react-native-svg';
 import { useTheme } from '@/design/theme';
@@ -16,12 +16,19 @@ import {
   displayInkColor,
   strokeRenderWidth,
 } from '@/domain/sketch';
-import type { GeometryElement, SketchDocument } from '@/domain/types';
+import type { GeometryElement, SketchDocument, Stroke } from '@/domain/types';
 import { sketchElementName, type SketchViewState } from '../sketchPresentation';
 import { gridLines, type Measurement } from '../sketchTools';
 import type { LiveInkSnapshot, LiveInkStore } from './liveInk';
 import type { ProtractorState, RulerPreview, SketchEditorTool } from './sketchScreenTypes';
 import type { SketchGesturesApi } from './useSketchGestures';
+
+/** Límite del caché de rutas por trazo; cubre el máximo de trazos de un documento. */
+const STROKE_PATH_CACHE_LIMIT = 5000;
+
+function strokePathSignature(stroke: Stroke, width: number): string {
+  return `${stroke.id}|${stroke.points.length}|${width}|${stroke.color}`;
+}
 
 /** Capa de tinta viva: solo este componente se re-renderiza durante un trazo. */
 function SketchLiveInkLayer({ store, color }: { store: LiveInkStore; color: string }) {
@@ -120,15 +127,24 @@ export const SketchStage = memo(function SketchStage({
     ? [{ name: 'clearSelection', label: 'Quitar selección' }]
     : undefined;
 
-  const committedInk = useMemo(
-    () => doc.strokes.map((stroke) => ({
-      id: stroke.id,
-      path: buildStrokePath(stroke.points),
-      color: stroke.color,
-      width: strokeRenderWidth(stroke),
-    })),
-    [doc.strokes],
-  );
+  const strokePathCacheRef = useRef<Map<string, string>>(new Map());
+  const committedInk = useMemo(() => {
+    const cache = strokePathCacheRef.current;
+    return doc.strokes.map((stroke) => {
+      const width = strokeRenderWidth(stroke);
+      const key = strokePathSignature(stroke, width);
+      let path = cache.get(key);
+      if (path === undefined) {
+        path = buildStrokePath(stroke.points);
+        if (cache.size >= STROKE_PATH_CACHE_LIMIT) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey !== undefined) cache.delete(oldestKey);
+        }
+        cache.set(key, path);
+      }
+      return { id: stroke.id, path, color: stroke.color, width };
+    });
+  }, [doc.strokes]);
   const committedGeometry = useMemo(
     () => doc.elements.map((element) => ({ id: element.id, path: elementPath(element) })),
     [doc.elements],

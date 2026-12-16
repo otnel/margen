@@ -35,6 +35,11 @@ export interface SketchDocumentApi {
   applyLiveDoc: (next: SketchDocument) => void;
   /** Cierra una edición transitoria: un único paso de historial + guardado. */
   commitLiveEdit: (before: SketchDocument) => void;
+  /**
+   * Vacía trazos y figuras conservando el tamaño de la hoja. Guarda un único
+   * paso de historial para poder deshacerlo; si ya está vacío no hace nada.
+   */
+  clearSketch: () => boolean;
   performUndo: () => void;
   performRedo: () => void;
   schedulePersist: (target: SketchDocument) => void;
@@ -304,6 +309,15 @@ export function useSketchDocument({
     schedulePersist(docRef.current);
   }, [pushUndoSnapshot, schedulePersist, syncDirty, updateHistoryFlags]);
 
+  const clearSketch = useCallback((): boolean => {
+    const current = docRef.current;
+    if (sketchIsEmpty(current)) return false;
+    const empty: SketchDocument = { ...createEmptySketch(), width: current.width, height: current.height };
+    // commitDoc apila la instantánea previa, limpia rehacer y programa el guardado.
+    commitDoc(empty);
+    return true;
+  }, [commitDoc]);
+
   const performUndo = useCallback(() => {
     const entry = undoStackRef.current.pop();
     if (!entry) return;
@@ -375,6 +389,7 @@ export function useSketchDocument({
     commitDoc,
     applyLiveDoc,
     commitLiveEdit,
+    clearSketch,
     performUndo,
     performRedo,
     schedulePersist,

@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import * as haptics from '@/design/haptics';
 import type { CanvasEdge } from '@/domain/knowledge';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
+import { Checkbox } from '@/components/Checkbox';
 import { useDialog } from '@/components/Dialog';
 import { Icon } from '@/components/Icon';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { describeEdge } from '@/domain/graph';
@@ -117,20 +119,15 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
         const count = entry.connectionCount;
         return (
           <View key={n.id} style={[styles.row, { borderBottomColor: c.divider }]}>
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked }}
-              accessibilityLabel={`Seleccionar ${entry.title}`}
-              onPress={() => {
+            <Checkbox
+              checked={checked}
+              label={`Seleccionar ${entry.title}`}
+              hideLabel
+              onToggle={() => {
                 haptics.selection();
                 onToggleSelect(n.id);
               }}
-              style={styles.checkboxHit}
-            >
-              <View style={[styles.checkbox, { borderColor: checked ? c.accent : c.controlBorder, backgroundColor: checked ? c.accent : 'transparent' }]}>
-                {checked ? <Icon name="check" size={14} color={c.onAccent} strokeWidth={2.4} /> : null}
-              </View>
-            </Pressable>
+            />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={noteRowAccessibilityLabel(entry, n.attachmentCount)}
@@ -168,7 +165,7 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
         />
       ) : null}
 
-      <Text style={[theme.typography.rowLabel, { color: c.text, marginTop: 14 }]} accessibilityRole="header">Conexiones</Text>
+      <SectionLabel label="Conexiones" style={{ marginTop: spacing.md }} />
       {edges.length === 0 ? (
         <Text style={[theme.typography.metadata, { color: c.muted }]}>Sin conexiones confirmadas.</Text>
       ) : (
@@ -203,8 +200,6 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 60 },
-  checkboxHit: { width: minimumTarget, height: minimumTarget, alignItems: 'center', justifyContent: 'center' },
-  checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   main: { flex: 1, minWidth: 0, minHeight: minimumTarget, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingRight: 4, borderRadius: 8 },
   locate: { minHeight: minimumTarget, minWidth: minimumTarget, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 8 },
   locateLabel: { textAlign: 'center' },

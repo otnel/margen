@@ -3,7 +3,9 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { motion, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Button, IconButton } from '@/components/buttons';
+import { ChoiceChip } from '@/components/ChoiceChip';
 import { Icon } from '@/components/Icon';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
 import { useDialog } from '@/components/Dialog';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
@@ -237,9 +239,7 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
 
       {derived.relations.length > 0 ? (
         <View style={styles.section}>
-          <Text accessibilityRole="header" style={[theme.typography.rowLabel, { color: c.text }]}>
-            Relaciones
-          </Text>
+          <SectionLabel>Relaciones</SectionLabel>
           {derived.relations.map((row) => {
             const { edge, otherTitle, label, description } = row;
             if (editingId === edge.id) {
@@ -251,39 +251,17 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
                   style={[styles.editBox, { borderColor: c.divider, backgroundColor: c.subtle }]}
                 >
                   <Text style={[theme.typography.label, { color: c.text }]}>Tipo de relación</Text>
-                  <View
-                    style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}
-                    accessibilityRole="radiogroup"
-                    accessibilityLabel="Tipo de relación"
-                  >
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                     {EDGE_TYPE_ORDER.map((type) => {
-                      const checked = type === editType;
                       const optInfo = EDGE_TYPE_INFO[type];
-                      const hint = optInfo.directed ? 'Con dirección.' : 'Sin dirección.';
                       return (
-                        <Pressable
+                        <ChoiceChip
                           key={type}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked, disabled: busy }}
-                          accessibilityLabel={`${optInfo.label}. ${optInfo.description} ${hint}`}
+                          label={optInfo.label}
+                          selected={type === editType}
                           disabled={busy}
                           onPress={() => setEditType(type)}
-                          android_ripple={busy ? undefined : { color: c.divider }}
-                          style={[
-                            styles.typeChip,
-                            {
-                              borderColor: checked ? c.accent : c.controlBorder,
-                              backgroundColor: checked ? c.accentSoft : c.surface,
-                            },
-                          ]}
-                        >
-                          {checked ? (
-                            <Icon name="check" size={16} color={busy ? c.disabledIcon : c.accent} />
-                          ) : null}
-                          <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.text }]}>
-                            {optInfo.label}
-                          </Text>
-                        </Pressable>
+                        />
                       );
                     })}
                   </View>
@@ -375,9 +353,7 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
 
       {derived.referenceGroups.map((group) => (
         <View key={group.key} style={styles.section}>
-          <Text accessibilityRole="header" style={[theme.typography.label, { color: c.muted }]}>
-            {group.label}
-          </Text>
+          <SectionLabel>{group.label}</SectionLabel>
           {group.rows.map((row) => (
             <Pressable
               key={row.edge.id}
@@ -417,12 +393,6 @@ const styles = StyleSheet.create({
     minHeight: Math.max(56, MIN_TARGET + 8),
   },
   editBox: { padding: 12, gap: 8, borderWidth: 1, borderRadius: 8 },
-  typeChip: {
-    minHeight: Math.max(48, MIN_TARGET), minWidth: MIN_TARGET,
-    paddingHorizontal: 12, paddingVertical: 8,
-    borderRadius: 8, borderWidth: 1,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-  },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   retryButton: { paddingHorizontal: 10 },
 });

@@ -49,6 +49,7 @@ export function CanvasStage({
     selectedIds, selectionMode, connectDrag, noteMenu, locatedNoteId, draggingNoteId, focusedEdgeId,
   } = state;
   const { previewX, previewY } = connections;
+  const clusterZ = Math.max(0.15, renderCamera.z);
 
   const worldStyle = useAnimatedStyle(() => ({
     transform: [
@@ -108,40 +109,35 @@ export function CanvasStage({
         style={[styles.world, { width: worldBounds.w, height: worldBounds.h }, worldStyle]}
       >
         {detail === 'overview'
-          ? visibleGroups.map((group) => {
-              const z = Math.max(0.15, renderCamera.z);
-              const gx = groupWidth;
-              const gy = groupHeight;
-              return (
-                <Pressable
-                  key={group.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${group.count} notas en esta región. Acercar`}
-                  onPress={() => {
-                    const vp = viewportRef.current;
-                    const zoom = 0.65;
-                    const cx = group.rect.x + group.rect.w / 2;
-                    const cy = group.rect.y + group.rect.h / 2;
-                    applyCamera({ z: zoom, x: vp.width / 2 - cx * zoom, y: vp.height / 2 - cy * zoom }, true, true);
-                  }}
-                  style={[styles.clusterMarker, { left: group.x - originX - gx / 2, top: group.y - originY - gy / 2, width: gx, height: gy }]}
+          ? visibleGroups.map((group) => (
+              <Pressable
+                key={group.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${group.count} notas en esta región. Acercar`}
+                onPress={() => {
+                  const vp = viewportRef.current;
+                  const zoom = 0.65;
+                  const cx = group.rect.x + group.rect.w / 2;
+                  const cy = group.rect.y + group.rect.h / 2;
+                  applyCamera({ z: zoom, x: vp.width / 2 - cx * zoom, y: vp.height / 2 - cy * zoom }, true, true);
+                }}
+                style={[styles.clusterMarker, { left: group.x - originX - groupWidth / 2, top: group.y - originY - groupHeight / 2, width: groupWidth, height: groupHeight }]}
+              >
+                <View
+                  pointerEvents="none"
+                  style={[styles.clusterSheet, { left: 4 / clusterZ, top: 4 / clusterZ, width: groupWidth, height: groupHeight, borderRadius: radius.control / clusterZ, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / clusterZ }]}
+                />
+                <View
+                  pointerEvents="none"
+                  style={[styles.clusterSheet, { left: 0, top: 0, width: groupWidth, height: groupHeight, borderRadius: radius.control / clusterZ, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / clusterZ, padding: 10 / clusterZ, gap: 1 / clusterZ }]}
                 >
-                  <View
-                    pointerEvents="none"
-                    style={[styles.clusterSheet, { left: 4 / z, top: 4 / z, width: gx, height: gy, borderRadius: radius.control / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z }]}
-                  />
-                  <View
-                    pointerEvents="none"
-                    style={[styles.clusterSheet, { left: 0, top: 0, width: gx, height: gy, borderRadius: radius.control / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z, padding: 10 / z, gap: 1 / z }]}
-                  >
-                    <Text style={{ color: c.text, fontSize: 16 / z, lineHeight: 19 / z, fontWeight: '600', letterSpacing: -0.2 / z }}>{group.count}</Text>
-                    <Text style={{ color: c.muted, fontSize: 11.5 / z, lineHeight: 15 / z }} numberOfLines={1}>
-                      {truncate(deriveSummary(group.representative.body).title, 22)}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })
+                  <Text style={{ color: c.text, fontSize: 16 / clusterZ, lineHeight: 19 / clusterZ, fontWeight: '600', letterSpacing: -0.2 / clusterZ }}>{group.count}</Text>
+                  <Text style={{ color: c.muted, fontSize: 11.5 / clusterZ, lineHeight: 15 / clusterZ }} numberOfLines={1}>
+                    {truncate(deriveSummary(group.representative.body).title, 22)}
+                  </Text>
+                </View>
+              </Pressable>
+            ))
           : visibleNotes.map((note) => (
               <NoteNode
                 key={note.id}

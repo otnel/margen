@@ -19,11 +19,14 @@ export async function addEdge(input: CreateEdgeInput): Promise<Edge> {
     if (notes.length !== 2 || notes.some((n) => n.workspace_id !== edge.workspaceId || n.deleted_at)) {
       throw new Error('Las notas ya no están disponibles en este espacio.');
     }
-    const existing = await txn.getAllAsync<{ id: string }>(
-      'SELECT id FROM edges WHERE workspace_id = ? AND ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))',
-      [edge.workspaceId, edge.sourceId, edge.targetId, edge.targetId, edge.sourceId],
+    const existing = await txn.getFirstAsync<{ id: string }>(
+      `SELECT id FROM edges WHERE workspace_id = ? AND source_id = ? AND target_id = ?
+       UNION ALL
+       SELECT id FROM edges WHERE workspace_id = ? AND source_id = ? AND target_id = ?
+       LIMIT 1`,
+      [edge.workspaceId, edge.sourceId, edge.targetId, edge.workspaceId, edge.targetId, edge.sourceId],
     );
-    if (existing.length) throw new Error('Ya existe una conexión entre estas notas.');
+    if (existing) throw new Error('Ya existe una conexión entre estas notas.');
     await txn.runAsync(
       'INSERT INTO edges (id, workspace_id, source_id, target_id, type, directed, provenance, dedup_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [edge.id, edge.workspaceId, edge.sourceId, edge.targetId, edge.type, edge.directed ? 1 : 0, edge.provenance, `${edge.directed ? 'd' : 'u'}:${edge.sourceId}:${edge.targetId}`, edge.createdAt],
@@ -52,8 +55,11 @@ export async function updateEdgeRelation(edgeId: string, workspaceId: string, ty
     }
     const next = createEdge({ id: row.id, workspaceId, sourceId, targetId, type, provenance: mapEdge(row).provenance, createdAt: row.created_at });
     const conflicts = await txn.getFirstAsync<{ id: string }>(
-      'SELECT id FROM edges WHERE workspace_id = ? AND id <> ? AND ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))',
-      [workspaceId, edgeId, next.sourceId, next.targetId, next.targetId, next.sourceId],
+      `SELECT id FROM edges WHERE workspace_id = ? AND id <> ? AND source_id = ? AND target_id = ?
+       UNION ALL
+       SELECT id FROM edges WHERE workspace_id = ? AND id <> ? AND source_id = ? AND target_id = ?
+       LIMIT 1`,
+      [workspaceId, edgeId, next.sourceId, next.targetId, workspaceId, edgeId, next.targetId, next.sourceId],
     );
     if (conflicts) throw new Error('Ya existe otra conexión entre estas notas.');
     const result = await txn.runAsync(

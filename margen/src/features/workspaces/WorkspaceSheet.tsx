@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Button, IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { CenteredModal } from '@/components/CenteredModal';
+import { RadioRow } from '@/components/RadioRow';
+import { SectionLabel } from '@/components/SectionLabel';
 import { TextField } from '@/components/TextField';
 import { useToast } from '@/components/Toast';
 import { useDialog } from '@/components/Dialog';
@@ -246,6 +248,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
           returnKeyType="search"
         />
       ) : null}
+      <SectionLabel label="Tus espacios" />
       <View style={styles.options} accessibilityRole="radiogroup" accessibilityLabel="Espacios">
         {shown.map((ws) => {
           const active = ws.id === activeId;
@@ -291,29 +294,20 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
                 { borderColor: active ? c.accent : c.divider, backgroundColor: active ? c.accentSoft : c.surface },
               ]}
             >
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityLabel={`${ws.name}${active ? ', espacio activo' : ''}. ${active ? 'Cerrar espacios.' : 'Cambiar a este espacio.'}`}
-                accessibilityState={{ checked: active, disabled: busy }}
-                disabled={busy}
+              <RadioRow
+                selected={active}
+                label={ws.name}
+                description={active ? 'Activo' : undefined}
                 onPress={() => selectWorkspace(ws)}
-                android_ripple={busy ? undefined : { color: c.subtle }}
-                style={({ pressed }) => [styles.optionMain, { backgroundColor: pressed && !busy ? c.subtle : 'transparent' }]}
-              >
-                <View style={[styles.radioOuter, { borderColor: active ? (busy ? c.disabledIcon : c.accent) : c.controlBorder }]}>
-                  {active ? <View style={[styles.radioDot, { backgroundColor: busy ? c.disabledIcon : c.accent }]} /> : null}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[theme.typography.rowLabel, { color: busy ? c.disabledText : c.text }]} numberOfLines={2}>{ws.name}</Text>
-                  {active ? <Text style={[theme.typography.metadata, { color: busy ? c.disabledText : c.accent, marginTop: 2 }]}>Activo</Text> : null}
-                </View>
-                {active ? <Icon name="check" size={20} color={busy ? c.disabledIcon : c.accent} /> : null}
-              </Pressable>
+                disabled={busy}
+                trailing={active ? <Icon name="check" size={theme.iconSizes.lg} color={busy ? c.disabledIcon : c.accent} /> : undefined}
+                style={styles.optionMain}
+              />
               <IconButton
                 icon="edit"
                 label={`Renombrar ${ws.name}`}
                 size={ACTION_TARGET}
-                iconSize={18}
+                iconSize={theme.iconSizes.md}
                 onPress={() => startRename(ws)}
                 disabled={busy}
               />
@@ -322,7 +316,7 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
                   icon="trash"
                   label={`Eliminar ${ws.name}`}
                   size={ACTION_TARGET}
-                  iconSize={18}
+                  iconSize={theme.iconSizes.md}
                   color={c.danger}
                   onPress={() => confirmDelete(ws)}
                   disabled={busy}
@@ -350,9 +344,10 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
           ) : null}
         </View>
       ) : null}
+      <SectionLabel label="Nuevo espacio" />
       <View style={[styles.createBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
         <TextField
-          label="Nuevo espacio"
+          label="Nombre del espacio"
           placeholder="Nombre del espacio"
           value={newName}
           onChangeText={(v) => {
@@ -378,20 +373,17 @@ function WorkspaceSheetInner({ onClose, workspaces, activeId, onRefresh, onSwitc
 }
 
 const styles = StyleSheet.create({
-  options: { gap: 8 },
+  options: { gap: spacing.sm },
   option: {
-    flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingRight: 2, overflow: 'hidden',
+    flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.lg, paddingRight: spacing.xs, overflow: 'hidden',
   },
   optionMain: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10,
-    minHeight: Math.max(54, MIN_TARGET + 6), paddingHorizontal: 12, paddingVertical: 8,
+    flex: 1, minHeight: Math.max(54, MIN_TARGET + 6), paddingHorizontal: spacing.md,
   },
-  radioOuter: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  radioDot: { width: 8, height: 8, borderRadius: 4 },
-  editBox: { padding: 12, gap: 8, borderWidth: 1, borderRadius: 12 },
-  editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
-  status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  editBox: { padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderRadius: radius.lg },
+  editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
+  status: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  errorBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   retryButton: { paddingHorizontal: 10 },
-  createBox: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
+  createBox: { borderWidth: 1, borderRadius: radius.lg, padding: 14, gap: 10 },
 });

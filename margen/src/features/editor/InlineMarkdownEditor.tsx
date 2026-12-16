@@ -39,6 +39,10 @@ interface Props {
 
 const blockTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 const blockFrame = { minHeight: blockTarget, paddingBottom: documentBlockGap };
+const noBlocks: FlowBlock[] = [];
+const noNodes: React.ReactNode[] = [];
+/** Altura mínima del bloque vacío inicial: seis líneas de cuerpo y un respiro. */
+const emptyBlockMinHeight = (theme: Theme) => theme.typography.noteBody.lineHeight * 6 + theme.spacing.xs;
 
 function spansText(spans: InlineSpan[]): string {
   return spans.map(span => span.text).join('');
@@ -206,13 +210,13 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
 
   useImperativeHandle(ref, () => ({ focus, finish, focusEnd, insertParagraphAfter }));
 
-  function renderFlow(blocks: FlowBlock[]) {
+  const renderFlow = useCallback((blocks: FlowBlock[]) => {
     return blocks.map((block) => {
       if (block.kind === 'media') {
         return (
           <React.Fragment key={block.key}>
             {(renderMedia && block.attachmentId ? renderMedia(block.attachmentId, block.widthScale ?? 1) : null) ?? (
-              <Text style={[theme.typography.metadata, { color: theme.colors.muted, paddingVertical: 12 }]} accessibilityLabel="Medio no disponible">Medio no disponible</Text>
+              <Text style={[theme.typography.metadata, { color: theme.colors.muted, paddingVertical: theme.spacing.md }]} accessibilityLabel="Medio no disponible">Medio no disponible</Text>
             )}
           </React.Fragment>
         );
@@ -229,21 +233,41 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
         />
       );
     });
-  }
+  }, [theme, renderMedia, handleOpenLink, handleToggleTask, handleActivateBlock]);
 
-  const before = range ? flow.filter((b) => b.end <= range.start) : [];
-  const after = range ? flow.filter((b) => b.start >= range.end) : [];
+  const rangeStart = range?.start;
+  const rangeEnd = range?.end;
+  const hasRange = rangeStart != null && rangeEnd != null;
+  const before = useMemo(
+    () => (rangeStart != null && rangeEnd != null ? flow.filter((b) => b.end <= rangeStart) : noBlocks),
+    [flow, rangeStart, rangeEnd],
+  );
+  const after = useMemo(
+    () => (rangeStart != null && rangeEnd != null ? flow.filter((b) => b.start >= rangeEnd) : noBlocks),
+    [flow, rangeStart, rangeEnd],
+  );
 
-  const activeText = range ? value.slice(range.start, range.end) : '';
-  const spans = useMemo(() => liveMarkdown(activeText), [activeText]);
+  const activeText = rangeStart != null && rangeEnd != null ? value.slice(rangeStart, rangeEnd) : '';
+  const spans = useMemo(
+    () => liveMarkdown(activeText).map((span) => ({ text: span.text, style: spanStyle(span, theme) })),
+    [activeText, theme],
+  );
   const activeIsCode = useMemo(() => isCodeOnly(activeText), [activeText]);
-  const textBlocks = useMemo(() => flow.filter((b) => b.kind === 'text'), [flow]);
   const activeLabel = useMemo(() => {
-    if (!range || !textBlocks.length) return 'Bloque editable de la nota';
-    const beforeCount = textBlocks.filter((b) => b.end <= range.start).length;
-    const position = Math.min(Math.max(beforeCount + 1, 1), textBlocks.length);
-    return `Bloque editable de la nota, bloque ${position} de ${textBlocks.length}`;
-  }, [range, textBlocks]);
+    if (rangeStart == null) return 'Bloque editable de la nota';
+    let beforeCount = 0;
+    let total = 0;
+    for (const block of flow) {
+      if (block.kind !== 'text') continue;
+      total += 1;
+      if (block.end <= rangeStart) beforeCount += 1;
+    }
+    if (!total) return 'Bloque editable de la nota';
+    return `Bloque editable de la nota, bloque ${Math.min(beforeCount + 1, total)} de ${total}`;
+  }, [flow, rangeStart]);
+  const idleNodes = useMemo(() => (hasRange ? noNodes : renderFlow(flow)), [hasRange, flow, renderFlow]);
+  const beforeNodes = useMemo(() => renderFlow(before), [before, renderFlow]);
+  const afterNodes = useMemo(() => renderFlow(after), [after, renderFlow]);
   // Fabric adjusts selection while reconciling attributed text. Apply an explicit
   // command's selection after that adjustment, never over a later keystroke.
   const revision = useRef(0);
@@ -305,14 +329,18 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             placeholder="Escribe o usa / para ver comandos"
             placeholderTextColor={theme.colors.muted}
             accessibilityLabel={activeLabel}
-            accessibilityHint="Markdown del bloque activo"
+            accessibilityHint="Escribe en Markdown. El formato se aplica mientras escribes."
             testID="editor-input"
             style={[
               theme.typography.noteBody,
-              { color: theme.colors.text, padding: 0, minHeight: range.start === 0 && range.end === 0 ? 160 : blockTarget - documentBlockGap },
+              {
+                color: theme.colors.text,
+                padding: 0,
+                minHeight: range.start === 0 && range.end === 0 ? emptyBlockMinHeight(theme) : blockTarget - documentBlockGap,
+              },
             ]}
           >
-            <Text>{spans.map((span, i) => <Text key={i} style={spanStyle(span, theme)}>{span.text}</Text>)}</Text>
+            <Text>{spans.map((span, i) => <Text key={i} style={span.style}>{span.text}</Text>)}</Text>
           </TextInput>
           </View>
   ) : null;
@@ -320,12 +348,17 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
   // Previously the before/after branches remounted images and reset loaded ratios.
   return (
     <View style={{ flexGrow: 1 }}>
-      {range ? [...renderFlow(before), activeEditor, ...renderFlow(after)] : [...renderFlow(flow),
+      {range ? [...beforeNodes, activeEditor, ...afterNodes] : [...idleNodes,
           <Pressable key="write-end"
             accessibilityRole="button"
             accessibilityLabel="Continuar escribiendo"
+            accessibilityHint="Abre un párrafo nuevo al final de la nota"
             onPress={focusEnd}
-            style={{ minHeight: 48, flexGrow: 1, paddingVertical: 8 }}
+            android_ripple={{ color: theme.colors.subtle }}
+            style={({ pressed }) => ({
+              minHeight: blockTarget, flexGrow: 1, paddingVertical: theme.spacing.sm,
+              backgroundColor: pressed ? theme.colors.subtle : 'transparent',
+            })}
           >
             {!value.trim() ? (
               <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Escribe o usa / para ver comandos</Text>

@@ -42,12 +42,11 @@ export function useCanvasConnections({
   } = state;
   const { setEdges, workspace } = session;
   const { ensureDetailView } = camera;
-  const { findNoteAtWorld, hitContextRef } = scene;
+  const { findNoteAtWorld, hitContextRef, connectTargetRef } = scene;
 
   const connectionPendingRef = useRef<{ token: number; wid: string } | null>(null);
   const connectionSeqRef = useRef(0);
   const connectDragActiveRef = useRef(false);
-  const connectTargetRef = useRef<string | null>(null);
   // Shared preview point (world coordinates) written on the UI thread by
   // ConnectionHandle. EdgesLayer reads it directly; the JS state only holds
   // the source id and coarse target changes, so dragging does not re-render
@@ -62,7 +61,7 @@ export function useCanvasConnections({
     connectionPendingRef.current = null;
     connectDragActiveRef.current = false;
     connectTargetRef.current = null;
-  }, [workspaceKey]);
+  }, [connectTargetRef, workspaceKey]);
 
   const upsertEdge = useCallback((edge: Edge) => {
     const current = edgesRef.current;
@@ -122,7 +121,7 @@ export function useCanvasConnections({
     setConnectDrag(null);
     setSelectionMode(false);
     setSelectedIds(new Set());
-  }, [setConnectDrag, setConnectMode, setSelectedIds, setSelectionMode]);
+  }, [connectTargetRef, setConnectDrag, setConnectMode, setSelectedIds, setSelectionMode]);
 
   const activateConnectHandle = useCallback((id: string) => {
     ensureDetailView(id);
@@ -142,12 +141,13 @@ export function useCanvasConnections({
     const ax = r.x + r.w;
     const ay = r.y + r.h / 2;
     connectDragActiveRef.current = true;
-    connectTargetRef.current = null;
+    // Mismo destino inicial que antes resolvía el memo de escena al arrancar.
+    connectTargetRef.current = findNoteAtWorld(ax, ay, id)?.id ?? null;
     previewX.value = ax;
     previewY.value = ay;
     setConnectDrag({ sourceId: id, x: ax, y: ay });
     haptics.impactLight();
-  }, [hitContextRef, notesRef, previewX, previewY, setConnectDrag, setNoteMenu]);
+  }, [connectTargetRef, findNoteAtWorld, hitContextRef, notesRef, previewX, previewY, setConnectDrag, setNoteMenu]);
 
   // Coarse target tracking: run the JS hit test only to detect when the
   // hovered note changes, never to drive the preview position. The preview
@@ -158,7 +158,7 @@ export function useCanvasConnections({
     if (targetId === connectTargetRef.current) return;
     connectTargetRef.current = targetId;
     setConnectDrag((prev) => (prev && prev.sourceId === id ? { ...prev, x: worldX, y: worldY } : { sourceId: id, x: worldX, y: worldY }));
-  }, [findNoteAtWorld, setConnectDrag]);
+  }, [connectTargetRef, findNoteAtWorld, setConnectDrag]);
 
   const handleConnectDragEnd = useCallback((sourceId: string, worldX: number, worldY: number) => {
     // A hardware-back cancellation clears the active flag before the gesture ends.
@@ -177,13 +177,13 @@ export function useCanvasConnections({
       setSelectedIds(new Set([sourceId]));
       showToast('No se encontró una nota destino. Toca otra nota para conectarla.');
     }
-  }, [finalizeConnection, findNoteAtWorld, setConnectDrag, setConnectMode, setSelectedIds, showToast]);
+  }, [connectTargetRef, finalizeConnection, findNoteAtWorld, setConnectDrag, setConnectMode, setSelectedIds, showToast]);
 
   const handleConnectDragCancel = useCallback(() => {
     connectDragActiveRef.current = false;
     connectTargetRef.current = null;
     setConnectDrag(null);
-  }, [setConnectDrag]);
+  }, [connectTargetRef, setConnectDrag]);
 
   const handleNoteOpen = useCallback((id: string) => {
     if (connectMode) {

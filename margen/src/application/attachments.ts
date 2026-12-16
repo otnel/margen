@@ -16,6 +16,7 @@ import {
   hasEnoughDiskSpace,
   isSafeId,
   MAX_ATTACHMENT_BYTES,
+  MAX_FILE_NAME_LENGTH,
   NO_SPACE_MESSAGE,
   normalizeMime,
   safeAttachmentExtension,
@@ -100,7 +101,7 @@ export async function addPickedAttachment(
     throw new Error('No se pudo leer el archivo seleccionado.');
   }
   const fallbackName = kind === 'image' ? 'Imagen' : 'Archivo';
-  const name = sanitizeFileName(picked.name, fallbackName, 200);
+  const name = sanitizeFileName(picked.name, fallbackName, MAX_FILE_NAME_LENGTH);
   const mime = normalizeMime(picked.mime);
   const declaredSize =
     typeof picked.size === 'number' && Number.isFinite(picked.size) && picked.size >= 0 ? picked.size : null;
@@ -220,7 +221,7 @@ export async function createSketchForNote(
     workspaceId,
     noteId,
     kind: 'sketch',
-    name: sanitizeFileName(name ?? '', defaultSketchName(), 120),
+    name: sanitizeFileName(name ?? '', defaultSketchName(), MAX_FILE_NAME_LENGTH),
     mime: SKETCH_MIME,
     size: bytes.length,
     sha256: sha256Hex(bytes),
@@ -230,7 +231,7 @@ export async function createSketchForNote(
   };
   try {
     const free = await availableDiskSpace();
-    if (!hasEnoughDiskSpace(free, bytes.length, 0)) throw new Error(NO_SPACE_MESSAGE);
+    if (!hasEnoughDiskSpace(free, bytes.length, SPACE_MARGIN_BYTES)) throw new Error(NO_SPACE_MESSAGE);
     await commitSketchRevision(null, rel, bytes, {
       write: writeBytes,
       read: readBytes,
@@ -278,7 +279,7 @@ export async function persistSketch(attachment: Attachment, doc: SketchDocument)
   let written: { size: number; sha256: string };
   try {
     const free = await availableDiskSpace();
-    if (!hasEnoughDiskSpace(free, bytes.length, 0)) throw new Error(NO_SPACE_MESSAGE);
+    if (!hasEnoughDiskSpace(free, bytes.length, SPACE_MARGIN_BYTES)) throw new Error(NO_SPACE_MESSAGE);
     written = await commitSketchRevision(attachment.localUri, next, bytes, {
       write: writeBytes, read: readBytes, cleanup: deleteRelativeFile,
       currentPath: async () => (await getSketchRecord(attachment.id))?.meta.sourceUri ?? null,

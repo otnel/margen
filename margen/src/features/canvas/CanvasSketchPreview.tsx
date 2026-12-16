@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { loadSketchForEdit } from '@/application/attachments';
@@ -35,7 +35,25 @@ export const CanvasSketchPreview = memo(function CanvasSketchPreview({ attachmen
       elements:doc.elements.map(e=>({id:e.id,d:elementPath(e)})),
     };
   }, [doc]);
-  if (!picture) return <View pointerEvents="none" style={{width,height,alignItems:'center',justifyContent:'center'}}><Text style={[theme.typography.caption,{color:theme.colors.muted}]}>{state?.key!==key?'Boceto…':doc?'Boceto':'Boceto no disponible'}</Text></View>;
+  if (!picture) {
+    const loading = state?.key !== key;
+    const label = loading ? 'Cargando boceto' : doc ? 'Boceto' : 'Boceto no disponible';
+    return (
+      <View
+        pointerEvents="none"
+        accessible
+        accessibilityRole={loading ? 'progressbar' : 'text'}
+        accessibilityLabel={label}
+        accessibilityState={loading ? { busy: true } : undefined}
+        accessibilityLiveRegion="polite"
+        style={{ width, height, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Text style={[theme.typography.caption, { color: theme.colors.muted }]}>
+          {loading ? 'Boceto…' : doc ? 'Boceto' : 'Boceto no disponible'}
+        </Text>
+      </View>
+    );
+  }
   return <Svg pointerEvents="none" width={width} height={height} viewBox={picture.box} accessible={false}>
     {picture.strokes.map(s=><Path key={s.id} d={s.d} fill="none" stroke={s.color.toLowerCase()===DEFAULT_STROKE_COLOR?theme.colors.text:s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round"/>)}
     {picture.elements.map(e=><Path key={e.id} d={e.d} fill="none" stroke={theme.colors.text} strokeWidth={2} strokeLinecap="round"/>)}

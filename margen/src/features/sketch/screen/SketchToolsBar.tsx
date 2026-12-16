@@ -80,7 +80,7 @@ function ToolButton({
   checked,
   expanded,
   role = 'button',
-  iconSize = 23,
+  iconSize = iconSizes.xxl,
   text,
   textVariant = 'label',
   onPress,
@@ -92,6 +92,7 @@ function ToolButton({
   const c = theme.colors;
   const { focused, onFocus, onBlur } = useFocusRing();
   const isActive = role === 'switch' ? !!checked : !!selected;
+  const rippleColor = withAlpha(c.accent, theme.scheme === 'dark' ? 0.2 : 0.12);
   const state = role === 'switch'
     ? { checked: !!checked }
     : { selected: !!selected, ...(expanded !== undefined ? { expanded } : {}) };
@@ -107,7 +108,7 @@ function ToolButton({
       onFocus={onFocus}
       onBlur={onBlur}
       testID={testID}
-      android_ripple={{ color: withAlpha(c.accent, theme.scheme === 'dark' ? 0.2 : 0.12) }}
+      android_ripple={{ color: rippleColor }}
       style={({ pressed }) => [
         styles.target,
         text ? styles.targetWithLabel : null,
@@ -134,11 +135,19 @@ function ToolButton({
             {text}
           </Text>
         ) : null}
-        {text && isActive ? <Icon name="check" size={12} color={c.accent} /> : null}
+        {text && isActive ? (
+          <Icon name="check" size={iconSizes.sm} color={c.accent} strokeWidth={2.2} />
+        ) : null}
       </View>
       {!text && isActive ? (
-        <View pointerEvents="none" style={styles.activeBadge}>
-          <Icon name="check" size={12} color={c.accent} />
+        <View
+          pointerEvents="none"
+          style={[
+            styles.activeBadge,
+            { backgroundColor: c.accent, borderColor: c.accentSoft },
+          ]}
+        >
+          <Icon name="check" size={10} color={c.onAccent} strokeWidth={2.6} />
         </View>
       ) : null}
     </Pressable>
@@ -172,6 +181,7 @@ function SheetRow({
   const c = theme.colors;
   const { focused, onFocus, onBlur } = useFocusRing();
   const isActive = role === 'switch' ? !!checked : !!active;
+  const rippleColor = withAlpha(c.accent, theme.scheme === 'dark' ? 0.2 : 0.12);
   const state = role === 'switch' ? { checked: !!checked } : { selected: !!active };
   return (
     <Pressable
@@ -183,14 +193,15 @@ function SheetRow({
       onFocus={onFocus}
       onBlur={onBlur}
       testID={testID}
-      android_ripple={{ color: c.divider }}
+      android_ripple={{ color: rippleColor }}
       style={({ pressed }) => [
         styles.sheetRow,
         {
           borderBottomWidth: hideDivider ? 0 : StyleSheet.hairlineWidth,
           borderBottomColor: c.divider,
-          backgroundColor: pressed ? c.subtle : isActive ? c.accentSoft : 'transparent',
+          backgroundColor: isActive ? c.accentSoft : pressed ? c.subtle : 'transparent',
         },
+        pressed ? { opacity: controlPressedOpacity } : null,
         focusRingStyle(c.accent, focused, -2),
       ]}
     >
@@ -219,11 +230,18 @@ function SheetRow({
             },
           ]}
         >
-          {isActive ? <Icon name="check" size={14} color={c.onAccent} /> : null}
+          {isActive ? <Icon name="check" size={14} color={c.onAccent} strokeWidth={2.4} /> : null}
         </View>
-      ) : isActive ? (
-        <Icon name="check" size={iconSizes.md} color={c.accent} />
-      ) : null}
+      ) : (
+        <View
+          style={[styles.rowCheckSlot, { opacity: isActive ? 1 : 0 }]}
+          pointerEvents="none"
+          accessibilityElementsHidden={!isActive}
+          importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
+        >
+          <Icon name="check" size={iconSizes.md} color={c.accent} strokeWidth={2.2} />
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -313,14 +331,14 @@ export function SketchToolsBar({
           <View style={[styles.separator, { backgroundColor: c.divider }]} />
           <ToolButton
             icon="minus"
-            iconSize={19}
+            iconSize={iconSizes.lg}
             label="Alejar boceto"
             onPress={() => onZoom(0.8)}
             testID="sketch-zoom-out"
           />
           <ToolButton
             icon="plus"
-            iconSize={19}
+            iconSize={iconSizes.lg}
             label="Acercar boceto"
             onPress={() => onZoom(1.25)}
             testID="sketch-zoom-in"
@@ -393,7 +411,8 @@ export function SketchToolsBar({
           />
         </View>
         <Text style={[theme.typography.caption, { color: c.muted, marginTop: spacing.md }]}>
-          La barra principal mantiene siempre lápiz, borrador, regla, compás, selección y mano.
+          Medir, transportador y cuadrícula están aquí; la barra principal mantiene siempre lápiz,
+          borrador, regla, compás, selección y mano.
         </Text>
       </Sheet>
     </View>
@@ -414,7 +433,7 @@ const styles = StyleSheet.create({
   target: {
     minWidth: target,
     minHeight: target,
-    paddingHorizontal: 6,
+    paddingHorizontal: spacing.xs,
     paddingVertical: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
@@ -424,8 +443,18 @@ const styles = StyleSheet.create({
   },
   targetWithLabel: { paddingHorizontal: spacing.sm },
   targetContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
-  activeBadge: { position: 'absolute', top: 3, right: 3 },
-  separator: { width: StyleSheet.hairlineWidth, height: 22, marginHorizontal: spacing.xs },
+  activeBadge: {
+    position: 'absolute',
+    top: spacing.xs,
+    right: spacing.xs,
+    width: iconSizes.sm,
+    height: iconSizes.sm,
+    borderRadius: radius.full,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  separator: { width: StyleSheet.hairlineWidth, height: spacing.xl, marginHorizontal: spacing.xs },
   fixed: {
     borderLeftWidth: StyleSheet.hairlineWidth,
     paddingLeft: spacing.xs,
@@ -451,9 +480,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sheetText: { flex: 1, minWidth: 0 },
+  rowCheckSlot: {
+    width: spacing.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   switchBox: {
-    width: 24,
-    height: 24,
+    width: spacing.xl,
+    height: spacing.xl,
     borderWidth: 1,
     borderRadius: radius.sm,
     alignItems: 'center',

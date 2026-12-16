@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Button, RowAction } from '@/components/buttons';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
+import { StatTile } from '@/components/StatTile';
 import { useTheme } from '@/design/theme';
 import { spacing } from '@/design/tokens';
 import { extractBacklinks, noteLinks, noteStats, type Backlink } from '@/domain/knowledge';
@@ -78,22 +80,12 @@ export function NoteInfoSheet({
     <Sheet visible={visible} title="Estadísticas de la nota" onClose={onClose} testID="note-info-sheet">
       <View style={styles.statsGrid}>
         {statItems.map(item => (
-          <View
-            key={item.label}
-            accessible
-            accessibilityLabel={`${item.label}: ${item.value}`}
-            style={styles.statCell}
-          >
-            <Text style={[theme.typography.searchTitle, { color: c.text }]}>{item.value}</Text>
-            <Text style={[theme.typography.metadata, { color: c.muted }]}>{item.label}</Text>
-          </View>
+          <StatTile key={item.label} label={item.label} value={item.value} style={styles.statTile} />
         ))}
       </View>
 
       <View style={[styles.section, { borderTopColor: c.divider }]}>
-        <Text accessibilityRole="header" style={[theme.typography.label, { color: c.text }]}>
-          Enlaces entrantes
-        </Text>
+        <SectionLabel label="Enlaces entrantes" />
         {!effective ? (
           <Text accessibilityLiveRegion="polite" style={[theme.typography.metadata, { color: c.muted }]}>
             Buscando notas que enlacen a esta…
@@ -137,10 +129,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     columnGap: spacing.md,
-    rowGap: spacing.lg,
+    rowGap: spacing.md,
   },
-  statCell: {
-    width: '47%',
+  statTile: {
+    flexBasis: '47%',
+    flexGrow: 1,
   },
   section: {
     borderTopWidth: StyleSheet.hairlineWidth,

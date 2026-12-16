@@ -1,7 +1,9 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Sheet } from '@/components/Sheet';
+import { SectionLabel } from '@/components/SectionLabel';
 import { RowAction } from '@/components/buttons';
+import { spacing } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import type { OutlineHeading } from '@/domain/knowledge';
 import { NOTE_TEMPLATES } from '@/domain/templates';
@@ -88,6 +90,7 @@ export function NoteMenuSheet({
     <>
       <Sheet visible={sheet === 'menu'} title="Nota" onClose={onClose}>
         <View>
+          <SectionLabel label="Edición" style={styles.sectionLabel} />
           <RowAction
             icon="eye"
             label={previewMode ? 'Volver a edición' : 'Vista previa'}
@@ -96,7 +99,12 @@ export function NoteMenuSheet({
           />
           {!previewMode ? (
             <>
-              <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={onFormat} />
+              <RowAction
+                icon="doc"
+                label="Formato de texto"
+                description="Encabezados, listas, énfasis y enlaces"
+                onPress={onFormat}
+              />
               <RowAction
                 icon="edit"
                 label={sourceMode ? 'Edición por bloques' : 'Editar Markdown completo'}
@@ -106,6 +114,26 @@ export function NoteMenuSheet({
               {!sourceMode ? (
                 <RowAction icon="check" label="Finalizar edición de bloque" onPress={onFinishBlock} />
               ) : null}
+            </>
+          ) : null}
+          <RowAction
+            icon="undo"
+            label="Deshacer"
+            description="Revierte el último cambio del documento"
+            disabled={!canUndo}
+            onPress={onUndo}
+          />
+          <RowAction
+            icon="redo"
+            label="Rehacer"
+            description="Reaplica el último cambio deshecho"
+            disabled={!canRedo}
+            onPress={onRedo}
+          />
+
+          {!previewMode ? (
+            <View style={styles.section}>
+              <SectionLabel label="Insertar" style={styles.sectionLabel} />
               {onOpenTemplates ? (
                 <RowAction
                   icon="template"
@@ -128,73 +156,69 @@ export function NoteMenuSheet({
                 />
               ) : null}
               <RowAction icon="link" label="Conectar" onPress={onConnect} />
-            </>
+            </View>
           ) : null}
-          {hasOutline && onOpenOutline ? (
+
+          {(hasOutline && !!onOpenOutline) || !!onOpenInfo ? (
+            <View style={styles.section}>
+              <SectionLabel label="Herramientas" style={styles.sectionLabel} />
+              {hasOutline && onOpenOutline ? (
+                <RowAction
+                  icon="list"
+                  label="Esquema de la nota"
+                  description="Revisa los encabezados por nivel"
+                  testID="menu-outline"
+                  onPress={onOpenOutline}
+                />
+              ) : null}
+              {onOpenInfo ? (
+                <RowAction
+                  icon="stats"
+                  label="Estadísticas"
+                  description="Palabras, lectura, etiquetas y enlaces entrantes"
+                  testID="menu-info"
+                  onPress={onOpenInfo}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.section}>
+            <SectionLabel label="Documento" style={styles.sectionLabel} />
+            {onCopyMarkdown ? (
+              <RowAction
+                icon="copy"
+                label="Copiar Markdown"
+                description="Copia el texto fuente de la nota"
+                testID="menu-copy-markdown"
+                onPress={onCopyMarkdown}
+              />
+            ) : null}
+            {retainedMedia.length > 0 ? (
+              <RowAction
+                icon="file"
+                label="Medios retirados"
+                description={`${retainedMedia.length} · Recuperar o eliminar definitivamente`}
+                onPress={onOpenRetained}
+              />
+            ) : null}
+            {onDuplicate ? (
+              <RowAction
+                icon="duplicate"
+                label="Duplicar nota"
+                description="Crea una copia en este espacio"
+                testID="menu-duplicate"
+                onPress={onDuplicate}
+              />
+            ) : null}
             <RowAction
-              icon="list"
-              label="Esquema de la nota"
-              description="Revisa los encabezados por nivel"
-              testID="menu-outline"
-              onPress={onOpenOutline}
+              icon="trash"
+              label="Eliminar nota"
+              description="Quita también sus conexiones y adjuntos"
+              destructive
+              onPress={onDelete}
             />
-          ) : null}
-          {onOpenInfo ? (
-            <RowAction
-              icon="stats"
-              label="Estadísticas"
-              description="Palabras, lectura, etiquetas y enlaces entrantes"
-              testID="menu-info"
-              onPress={onOpenInfo}
-            />
-          ) : null}
-          {onCopyMarkdown ? (
-            <RowAction
-              icon="copy"
-              label="Copiar Markdown"
-              description="Copia el texto fuente de la nota"
-              testID="menu-copy-markdown"
-              onPress={onCopyMarkdown}
-            />
-          ) : null}
-          <RowAction
-            icon="undo"
-            label="Deshacer"
-            description="Revierte el último cambio del documento"
-            disabled={!canUndo}
-            onPress={onUndo}
-          />
-          <RowAction
-            icon="redo"
-            label="Rehacer"
-            description="Reaplica el último cambio deshecho"
-            disabled={!canRedo}
-            onPress={onRedo}
-          />
-          {retainedMedia.length > 0 ? (
-            <RowAction
-              icon="file"
-              label="Medios retirados"
-              description={`${retainedMedia.length} · Recuperar o eliminar definitivamente`}
-              onPress={onOpenRetained}
-            />
-          ) : null}
-          {onDuplicate ? (
-            <RowAction
-              icon="duplicate"
-              label="Duplicar nota"
-              description="Crea una copia en este espacio"
-              testID="menu-duplicate"
-              onPress={onDuplicate}
-            />
-          ) : null}
-          <RowAction
-            icon="trash"
-            label="Eliminar nota"
-            description="Quita también sus conexiones y adjuntos"
-            destructive
-            onPress={onDelete}
-          />
+          </View>
         </View>
       </Sheet>
 
@@ -235,3 +259,8 @@ export function NoteMenuSheet({
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  section: { marginTop: spacing.md },
+  sectionLabel: { marginBottom: spacing.xs },
+});

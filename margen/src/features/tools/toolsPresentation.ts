@@ -87,6 +87,16 @@ export interface ToolsHubOptions {
   duplicateThreshold?: number;
 }
 
+export type ToolsStatKey = 'notes' | 'edges' | 'words' | 'tags';
+
+export interface ToolsStatEntry {
+  key: ToolsStatKey;
+  /** Rótulo del tile, en español y con inicial mayúscula. */
+  label: string;
+  /** Conteo ya formateado con agrupación española de miles. */
+  value: string;
+}
+
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -342,4 +352,14 @@ export function formatMediaNoteCount(count: number): string {
 export function formatReadingTime(minutes: number): string {
   const safe = Number.isFinite(minutes) && minutes > 0 ? Math.ceil(minutes) : 0;
   return `${formatToolsNumber(safe)} min`;
+}
+
+/** Tiles del resumen del espacio listos para `StatTile`, en orden fijo. */
+export function buildToolsStats(summary: WorkspaceToolsSummary): ToolsStatEntry[] {
+  return [
+    { key: 'notes', label: 'Notas', value: formatToolsNumber(summary.noteCount) },
+    { key: 'edges', label: 'Conexiones', value: formatToolsNumber(summary.edgeCount) },
+    { key: 'words', label: 'Palabras', value: formatToolsNumber(summary.wordCount) },
+    { key: 'tags', label: 'Etiquetas', value: formatToolsNumber(summary.tagCount) },
+  ];
 }

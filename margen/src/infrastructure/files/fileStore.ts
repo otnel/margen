@@ -7,6 +7,8 @@ import {
   INVALID_PATH_MESSAGE,
   isResolvedInsideRoot,
   isSafeId,
+  MAX_FILE_NAME_LENGTH,
+  MAX_UNIQUE_NAME_ATTEMPTS,
   NO_SPACE_MESSAGE,
   normalizeExtension,
   sanitizeFileName,
@@ -16,7 +18,13 @@ import {
 
 const ROOT_DIR = 'margen';
 const EXPORT_CACHE_DIR = 'margen-exports';
+const MAX_CLEANUP_DEPTH = 8;
 export const TEMP_FILE_SUFFIX = '.part';
+/** Antigüedad mínima para considerar huérfano un temporal en la limpieza oportunista. */
+export const TEMP_FILE_ORPHAN_AGE_MS = 60 * 60 * 1000;
+/** Evita recorrer el árbol de datos en cada escritura de la sesión. */
+const TEMP_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+let lastTempCleanupAt = 0;
 
 /** Directorio raíz de datos de la app. Toda ruta relativa se resuelve dentro de él. */
 function appRootDir(): Directory {
@@ -71,6 +79,16 @@ function tempSibling(destination: File): { file: File; name: string } {
 export function ensureAppDirs(): void {
   const root = appRootDir();
   if (!root.exists) root.create({ intermediates: true, idempotent: true });
+  // Limpieza oportunista de temporales huérfanos (escrituras interrumpidas).
+  // Nunca lanza ni borra temporales recientes que otra escritura pueda estar usando.
+  const now = Date.now();
+  if (now - lastTempCleanupAt < TEMP_CLEANUP_INTERVAL_MS) return;
+  lastTempCleanupAt = now;
+  try {
+    cleanupTempFiles('', { olderThanMs: TEMP_FILE_ORPHAN_AGE_MS, recursive: true });
+  } catch {
+    // La limpieza es de mejor esfuerzo: nunca bloquea el arranque ni una escritura.
+  }
 }
 
 export function relativeToUri(relativePath: string): string {
@@ -167,23 +185,77 @@ export function deleteWorkspaceDir(workspaceId: string): void {
   }
 }
 
-/** Elimina archivos temporales huérfanos (de escrituras interrumpidas) en un directorio relativo. */
-export function cleanupTempFiles(relativeDir: string): number {
+function tempFileAgeLimit(olderThanMs: number | undefined): number | null {
+  if (typeof olderThanMs !== 'number' || !Number.isFinite(olderThanMs) || olderThanMs <= 0) return null;
+  return Date.now() - olderThanMs;
+}
+
+function tempFileIsOrphan(file: File, cutoff: number | null): boolean {
+  if (cutoff === null) return true;
   try {
-    const dir = directoryFor(relativeDir);
+    const stamp =
+      typeof file.lastModified === 'number'
+        ? file.lastModified
+        : typeof file.modificationTime === 'number'
+          ? file.modificationTime
+          : null;
+    // Sin fecha fiable no se arriesga: podría ser una escritura en curso.
+    return stamp !== null && Number.isFinite(stamp) && stamp <= cutoff;
+  } catch {
+    return false;
+  }
+}
+
+function removeTempFilesIn(
+  dir: Directory,
+  cutoff: number | null,
+  recursive: boolean,
+  depth: number,
+  rootUri: string,
+): number {
+  if (depth > MAX_CLEANUP_DEPTH) return 0;
+  try {
     if (!dir.exists) return 0;
-    let removed = 0;
-    for (const entry of dir.list()) {
-      if (entry instanceof File && entry.name.endsWith(TEMP_FILE_SUFFIX)) {
-        try {
-          entry.delete();
-          removed += 1;
-        } catch {
-          // mejor esfuerzo
-        }
+  } catch {
+    return 0;
+  }
+  let entries: (File | Directory)[];
+  try {
+    entries = dir.list();
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!isResolvedInsideRoot(rootUri, entry.uri)) continue;
+    if (entry instanceof File) {
+      if (!entry.name.endsWith(TEMP_FILE_SUFFIX)) continue;
+      try {
+        if (!entry.exists || !tempFileIsOrphan(entry, cutoff)) continue;
+        entry.delete();
+        removed += 1;
+      } catch {
+        // mejor esfuerzo
       }
+    } else if (recursive && entry instanceof Directory) {
+      removed += removeTempFilesIn(entry, cutoff, recursive, depth + 1, rootUri);
     }
-    return removed;
+  }
+  return removed;
+}
+
+export interface CleanupTempFilesOptions {
+  /** Solo elimina temporales con al menos esta antigüedad (ms). Sin definir, elimina todos. */
+  olderThanMs?: number;
+  /** Recorre también los subdirectorios. */
+  recursive?: boolean;
+}
+
+/** Elimina archivos temporales huérfanos (de escrituras interrumpidas) en un directorio relativo. */
+export function cleanupTempFiles(relativeDir = '', options: CleanupTempFilesOptions = {}): number {
+  try {
+    const dir = relativeDir === '' ? appRootDir() : directoryFor(relativeDir);
+    return removeTempFilesIn(dir, tempFileAgeLimit(options.olderThanMs), options.recursive === true, 0, dir.uri);
   } catch {
     return 0;
   }
@@ -289,10 +361,19 @@ export async function writeCacheExportFile(filename: string, data: Uint8Array, m
   }
   const dir = new Directory(Paths.cache, EXPORT_CACHE_DIR);
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  try {
+    removeTempFilesIn(dir, tempFileAgeLimit(TEMP_FILE_ORPHAN_AGE_MS), false, 0, dir.uri);
+  } catch {
+    // mejor esfuerzo
+  }
   // El nombre del archivo de caché no necesita ser idéntico al visible: evita
   // caracteres que alteran la semántica de un URI (# fragmento, % escape).
-  const baseName = sanitizeFileName(filename, 'margen-export', 160).replace(/[#%]/g, '_');
-  const safeName = uniqueFileName(baseName, (candidate) => new File(dir, candidate).exists, 1000);
+  const baseName = sanitizeFileName(filename, 'margen-export', MAX_FILE_NAME_LENGTH).replace(/[#%]/g, '_');
+  const safeName = uniqueFileName(
+    baseName,
+    (candidate) => new File(dir, candidate).exists,
+    MAX_UNIQUE_NAME_ATTEMPTS,
+  );
   const destination = new File(dir, safeName);
   if (!isResolvedInsideRoot(dir.uri, destination.uri)) throw new Error(INVALID_PATH_MESSAGE);
   const name = makeTempName();

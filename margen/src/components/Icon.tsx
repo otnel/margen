@@ -9,7 +9,8 @@ export type IconName =
   | 'compass' | 'eraser' | 'undo' | 'redo' | 'fit' | 'list' | 'check-square' | 'folder' | 'move'
   | 'arrow-up' | 'arrow-down' | 'arrow-left' | 'arrow-right' | 'eye' | 'sparkle' | 'swap' | 'file' | 'hand' | 'pen' | 'paperclip'
   | 'tag' | 'stats' | 'copy' | 'duplicate' | 'clock' | 'info' | 'grid' | 'measure' | 'template' | 'filter'
-  | 'bookmark' | 'pin' | 'expand' | 'collapse' | 'warning' | 'protractor' | 'lasso' | 'backlink';
+  | 'bookmark' | 'pin' | 'expand' | 'collapse' | 'warning' | 'protractor' | 'lasso' | 'backlink'
+  | 'settings' | 'calendar' | 'align' | 'select-all' | 'zoom-reset';
 
 interface IconProps {
   name: IconName;
@@ -29,7 +30,7 @@ export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStrok
     case 'more':
       content = Platform.OS === 'ios'
         ? <><Circle cx={5} cy={12} r={1.5} {...dot} /><Circle cx={12} cy={12} r={1.5} {...dot} /><Circle cx={19} cy={12} r={1.5} {...dot} /></>
-        : <><Circle cx={12} cy={5} r={1.7} {...dot} /><Circle cx={12} cy={12} r={1.7} {...dot} /><Circle cx={12} cy={19} r={1.7} {...dot} /></>;
+        : <><Circle cx={12} cy={5} r={1.5} {...dot} /><Circle cx={12} cy={12} r={1.5} {...dot} /><Circle cx={12} cy={19} r={1.5} {...dot} /></>;
       break;
     case 'plus':
       content = <Path d="M12 5v14M5 12h14" {...s} />;
@@ -69,7 +70,7 @@ export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStrok
       break;
     case 'doc':
     case 'file':
-      content = <Path d="M7 3h7l5 5v13H7V3ZM14 3v5h5" {...s} />;
+      content = <Path d="M6 3h7l5 5v13H6V3ZM13 3v5h5" {...s} />;
       break;
     case 'image':
       content = (<><Rect x={3} y={5} width={18} height={14} rx={2} {...s} /><Circle cx={8.5} cy={10} r={1.4} {...s} /><Path d="m21 16-5-5-7 8" {...s} /></>);
@@ -97,7 +98,7 @@ export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStrok
       content = <Path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" {...s} />;
       break;
     case 'list':
-      content = (<><Circle cx={5} cy={6.5} r={1.2} {...dot} /><Circle cx={5} cy={12} r={1.2} {...dot} /><Circle cx={5} cy={17.5} r={1.2} {...dot} /><Path d="M9 6.5h11M9 12h11M9 17.5h11" {...s} /></>);
+      content = (<><Circle cx={5} cy={6.5} r={1.5} {...dot} /><Circle cx={5} cy={12} r={1.5} {...dot} /><Circle cx={5} cy={17.5} r={1.5} {...dot} /><Path d="M9 6.5h11M9 12h11M9 17.5h11" {...s} /></>);
       break;
     case 'check-square':
       content = <Path d="m8.5 11.5 2.5 2.5 5.5-6M20 12v8H4V4h11" {...s} />;
@@ -136,7 +137,7 @@ export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStrok
       content = <Path d="M20 11.5 12.2 19.3a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.2-2.1l7.2-7.2" {...s} />;
       break;
     case 'tag':
-      content = (<><Path d="M3 11.5V4a1 1 0 0 1 1-1h7.5l8.7 8.7a1.6 1.6 0 0 1 0 2.3l-6.2 6.2a1.6 1.6 0 0 1-2.3 0L3 11.5Z" {...s} /><Circle cx={8} cy={8} r={1.4} {...dot} /></>);
+      content = (<><Path d="M3 11.5V4a1 1 0 0 1 1-1h7.5l8.7 8.7a1.6 1.6 0 0 1 0 2.3l-6.2 6.2a1.6 1.6 0 0 1-2.3 0L3 11.5Z" {...s} /><Circle cx={8} cy={8} r={1.5} {...dot} /></>);
       break;
     case 'stats':
       content = <Path d="M4 20h16M7.5 20v-5M12 20V9M16.5 20V4.5" {...s} />;
@@ -157,7 +158,7 @@ export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStrok
       content = (<><Rect x={4} y={4} width={6.5} height={6.5} rx={1.2} {...s} /><Rect x={13.5} y={4} width={6.5} height={6.5} rx={1.2} {...s} /><Rect x={4} y={13.5} width={6.5} height={6.5} rx={1.2} {...s} /><Rect x={13.5} y={13.5} width={6.5} height={6.5} rx={1.2} {...s} /></>);
       break;
     case 'measure':
-      content = <Path d="M4 7v10M20 7v10M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3" {...s} />;
+      content = <Path d="M4 5v14M20 5v14M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3" {...s} />;
       break;
     case 'template':
       content = (<><Rect x={3.5} y={4} width={17} height={16} rx={2} {...s} /><Path d="M3.5 9h17M9 9v11" {...s} /></>);
@@ -188,6 +189,21 @@ export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStrok
       break;
     case 'backlink':
       content = <Path d="M8.5 14 4 9.5l4.5-4.5M4 9.5h9.5a6.5 6.5 0 0 1 6.5 6.5V19" {...s} />;
+      break;
+    case 'settings':
+      content = (<><Path d="M4 7h6M14 7h6M4 12h10M18 12h2M4 17h3M11 17h9" {...s} /><Circle cx={12} cy={7} r={2} {...s} /><Circle cx={16} cy={12} r={2} {...s} /><Circle cx={9} cy={17} r={2} {...s} /></>);
+      break;
+    case 'calendar':
+      content = (<><Rect x={4} y={5} width={16} height={15} rx={2} {...s} /><Path d="M4 10h16M8 3.5v3M16 3.5v3M8.5 14h3M14 14h2" {...s} /></>);
+      break;
+    case 'align':
+      content = <Path d="M4 6h16M4 12h10M4 18h14" {...s} />;
+      break;
+    case 'select-all':
+      content = <Path d="m4 7 1.6 1.6L8.4 5.8M11 7h9M4 12.5l1.6 1.6 2.8-2.8M11 12.5h9M4 18l1.6 1.6 2.8-2.8M11 18h9" {...s} />;
+      break;
+    case 'zoom-reset':
+      content = (<><Circle cx={10.5} cy={10.5} r={6.5} {...s} /><Path d="m16 16 5 5" {...s} /><Path d="M8.5 8.5v4M12.5 8.5v4" {...s} /><Circle cx={10.5} cy={9.25} r={0.6} {...dot} /><Circle cx={10.5} cy={11.75} r={0.6} {...dot} /></>);
       break;
     default:
       content = <Circle cx={12} cy={12} r={8} {...s} />;

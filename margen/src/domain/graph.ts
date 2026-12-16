@@ -135,12 +135,14 @@ export function connectionCounts(edges: Edge[]): Map<string, number> {
   return counts;
 }
 
-/** Describe una arista en texto legible usando títulos de nota. */
+/** Describe una arista en texto legible usando títulos de nota y dirección natural. */
 export function describeEdge(edge: CanvasEdge, titles: Map<string, string>): string {
   const source = titles.get(edge.sourceId) ?? 'Nota';
   const target = titles.get(edge.targetId) ?? 'Nota';
   if (edge.reference === 'mutual') return `${source} y ${target} se enlazan entre sí`;
   if (edge.reference) return `${source} enlaza a ${target}`;
   const label = EDGE_TYPE_INFO[edge.type]?.label ?? edge.type;
-  return edge.directed ? `${source} → ${target} (${label})` : `${source} — ${target} (${label})`;
+  return edge.directed
+    ? `De ${source} a ${target} (${label})`
+    : `Enlace mutuo: ${source} y ${target} (${label})`;
 }

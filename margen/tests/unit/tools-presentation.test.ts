@@ -4,6 +4,7 @@ import type { Edge, NoteWithPlacement } from '../../src/domain/types';
 import {
   buildToolsDuplicates,
   buildToolsHub,
+  buildToolsStats,
   buildToolsTags,
   buildToolsTemplates,
   buildWorkspaceToolsSummary,
@@ -364,6 +365,35 @@ describe('formato de números y texto', () => {
     expect(formatReadingTime(1.2)).toBe('2 min');
     expect(formatReadingTime(Number.NaN)).toBe('0 min');
     expect(formatReadingTime(-2)).toBe('0 min');
+  });
+});
+
+describe('buildToolsStats', () => {
+  test('devuelve los cuatro tiles en orden con los conteos formateados', () => {
+    const summary = buildWorkspaceToolsSummary(
+      [
+        note('a', 'Memoria y aprendizaje #viaje', { attachmentCount: 1 }),
+        note('b', 'Aprendizaje y memoria'),
+      ],
+      [edge('e1', 'a', 'b')],
+    );
+    expect(buildToolsStats(summary)).toEqual([
+      { key: 'notes', label: 'Notas', value: '2' },
+      { key: 'edges', label: 'Conexiones', value: '1' },
+      { key: 'words', label: 'Palabras', value: '7' },
+      { key: 'tags', label: 'Etiquetas', value: '1' },
+    ]);
+  });
+
+  test('un resumen vacío produce ceros y los miles usan punto', () => {
+    expect(buildToolsStats(buildWorkspaceToolsSummary([], []))).toEqual([
+      { key: 'notes', label: 'Notas', value: '0' },
+      { key: 'edges', label: 'Conexiones', value: '0' },
+      { key: 'words', label: 'Palabras', value: '0' },
+      { key: 'tags', label: 'Etiquetas', value: '0' },
+    ]);
+    const big = buildWorkspaceToolsSummary([note('a', repeated('palabra', 1200))], []);
+    expect(buildToolsStats(big).find((stat) => stat.key === 'words')?.value).toBe('1.200');
   });
 });
 

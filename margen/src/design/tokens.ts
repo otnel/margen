@@ -106,7 +106,11 @@ export const radius = {
   control: 8,
   md: 8,
   lg: 12,
+  /** Radio de tarjeta flotante / panel (12). */
+  card: 12,
   sheet: 20,
+  /** Radio de píldora / chip totalmente redondeado. */
+  pill: 999,
   full: 999,
 } as const;
 

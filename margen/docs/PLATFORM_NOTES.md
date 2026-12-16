@@ -4,7 +4,7 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 
 ## Splash y arranque
 
-- `app.json` configura `expo-splash-screen` con `./assets/splash-icon.png` (ancho 160, `contain`) sobre `#FFFFFF` en claro y `#101010` en oscuro, alineado con los tokens de canvas.
+- `app.json` configura `expo-splash-screen` con `./assets/splash-icon.png` (ancho 160, `contain`) sobre `#FFFFFF` en claro y `./assets/splash-icon-dark.png` sobre `#101010` en oscuro, alineado con los tokens de canvas y la marca monocromática.
 - `SplashScreen.preventAutoHideAsync()` se llama al cargar el módulo raíz; `hideAsync()` se ejecuta siempre en el `finally` del intento de arranque (también si falla o si el componente se desmonta).
 - Un solo intento de arranque idempotente en `src/app/_layout.tsx`: guard de montaje, bloqueo de intentos concurrentes y contador de intentos. Reintentar solo reabre SQLite y revalida el espacio por defecto; no borra datos.
 - Transiciones de pila: `fade` de 180 ms; con Reduce Motion se desactiva la animación.
@@ -29,7 +29,7 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 - `android.predictiveBackGestureEnabled: true`; `softwareKeyboardLayoutMode: "resize"` para que el teclado redimensione el editor.
 - Se eliminó `gestureEnabled: false` de `nota/[id]` y `boceto/[id]`: el swipe-back nativo de iOS y el gesto atrás de Android quedan habilitados.
 - El botón/gesto físico de Android se maneja con `useHardwareBack(handler, enabled)` (`src/hooks/useHardwareBack.ts`): solo Android, consciente del foco (`useFocusEffect`), el handler devuelve `true` si consume el evento.
-- **Pendiente de verificación nativa:** las pantallas de nota y boceto aún deben migrar a `usePreventRemove` (u equivalente) para esperar el guardado durable antes de salir por swipe/gesto; hasta entonces el gesto nativo puede salir sin pasar por el guardado actual. Verificar animación predictiva en Android 13+ y el gesto de borde en iOS.
+- **Implementado, pendiente de verificación nativa:** las pantallas de nota y boceto usan `usePreventRemove` solo cuando hay trabajo pendiente (`dirty`/guardando/exportando): una nota o boceto limpio vuelve con el gesto nativo de iOS; con cambios se vacía el guardado antes de salir y un fallo mantiene la pantalla con reintento. Verificar animación predictiva en Android 13+ y el gesto de borde en iOS en dispositivo.
 
 ## Hápticas
 
@@ -75,5 +75,5 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 - Splash: `colors.xml` `#FFFFFF` y `colors-night` `#101010` (coinciden con los tokens `canvas`); en iOS el plugin genera el colorset con apariencia oscura. `expo-splash-screen` 58.0.15.
 - Manifiesto fusionado introspectado: `CAMERA`, `RECORD_AUDIO`, `READ_EXTERNAL_STORAGE` y `WRITE_EXTERNAL_STORAGE` con `tools:node="remove"`; quedan `INTERNET`, `VIBRATE` (expo-haptics) y `SYSTEM_ALERT_WINDOW` (plantilla base de Expo/RN para overlay de desarrollo; no es diálogo de runtime). El Info.plist solo añade `NSPhotoLibraryUsageDescription`; sin `NSCameraUsageDescription` ni `NSMicrophoneUsageDescription`.
 - `predictiveBackGestureEnabled: true` → `android:enableOnBackInvokedCallback="true"`; `softwareKeyboardLayoutMode: "resize"` → `adjustResize`; `allowBackup: false` reflejado en el manifiesto; `scheme: "margen"` y `com.margen.notas` coherentes en iOS/Android; orientaciones completas en iPhone/iPad (`supportsTablet: true`).
-- **Riesgo de assets (fuera de app.json):** `android-icon-foreground.png` y `android-icon-background.png` son ilustraciones de guía/plano (cuadrícula y círculos) y no coinciden con la marca chevron de `icon.png`/`android-icon-monochrome.png`; `splash-icon.png` y `favicon.png` también son arte de plano. `splash-icon.png` es la misma imagen en claro y oscuro. Sustituir por assets finales antes de publicar.
+- **Assets actualizados (2026-12-16):** `icon.png`, `android-icon-foreground.png`, `android-icon-background.png`, `android-icon-monochrome.png`, `splash-icon.png`, `splash-icon-dark.png` y `favicon.png` usan ahora la marca monocromática (línea de margen azul + chevrón de tinta sobre papel `#F7F7F7`), sin gradientes ni guías de plano. `splash-icon-dark.png` cubre el modo oscuro. Verificar en launcher real y splash nativo antes de publicar.
 - **Pendiente de verificación nativa:** Info.plist real del build (el introspect usa la plantilla base con `NSAllowsArbitraryLoads: true`; confirmar ATS del proyecto generado), manifiesto final de release, icono adaptativo en el launcher real y splash claro/oscuro.

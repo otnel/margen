@@ -1,34 +1,52 @@
 // Feedback háptico discreto. Ningún fallo de plataforma (web, simulador o
 // módulo ausente) debe interrumpir la interfaz: todas las funciones son no-op seguro.
+//
+// En iOS se usan los generadores de UIKit de expo-haptics (selectionAsync,
+// impactAsync, notificationAsync). En Android se prefiere
+// performAndroidHapticsAsync con AndroidHaptics: pasa por
+// View.performHapticFeedback y respeta el ajuste del sistema de háptica/
+// comentarios táctiles, mientras que los generadores clásicos vibran con
+// Vibrator directo y lo ignoran. Si la API o la constante no están disponibles
+// en la versión de Android, se cae al generador clásico.
+
+interface AndroidHapticConstants {
+  Confirm?: unknown;
+  Reject?: unknown;
+  Segment_Tick?: unknown;
+  Context_Click?: unknown;
+  Clock_Tick?: unknown;
+}
 
 interface HapticsAdapter {
   selectionAsync?: () => Promise<void>;
   impactAsync?: (style: unknown) => Promise<void>;
   notificationAsync?: (type: unknown) => Promise<void>;
+  performAndroidHapticsAsync?: (type: unknown) => Promise<void>;
   ImpactFeedbackStyle?: { Light?: unknown; Medium?: unknown };
   NotificationFeedbackType?: { Success?: unknown; Warning?: unknown; Error?: unknown };
+  AndroidHaptics?: AndroidHapticConstants;
 }
 
+type HapticEffect = 'selection' | 'impactLight' | 'impactMedium' | 'success' | 'warning' | 'error';
+type NativeOS = 'ios' | 'android';
+
 let enabled = true;
-let cachedOS: string | null | undefined;
 
 // require literal: Metro lo resuelve en bundle; en bun/test o entornos sin el
-// módulo nativo falla dentro del try/catch y degrada a no-op.
-function runtimeOS(): string | null {
-  if (cachedOS !== undefined) return cachedOS;
+// módulo nativo falla dentro del try/catch y degrada a no-op. No se cachea la
+// plataforma: así las pruebas pueden simular Android/iOS y no se retienen módulos.
+function runtimeOS(): NativeOS | null {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const rn = require('react-native') as typeof import('react-native');
-    cachedOS = typeof rn?.Platform?.OS === 'string' ? rn.Platform.OS : null;
+    const os = rn?.Platform?.OS;
+    return os === 'ios' || os === 'android' ? os : null;
   } catch {
-    cachedOS = null;
+    return null;
   }
-  return cachedOS;
 }
 
 function nativeHaptics(): HapticsAdapter | null {
-  const os = runtimeOS();
-  if (os !== 'ios' && os !== 'android') return null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('expo-haptics') as (HapticsAdapter & { default?: HapticsAdapter }) | null;
@@ -38,13 +56,66 @@ function nativeHaptics(): HapticsAdapter | null {
   }
 }
 
-function run(fire: (haptics: HapticsAdapter) => Promise<void> | void): void {
+// Mapeo semántico a AndroidHaptics. Android no tiene un equivalente exacto de
+// "warning": se usa Reject (la señal negativa más cercana), igual que en error.
+const ANDROID_HAPTIC: Record<HapticEffect, keyof AndroidHapticConstants> = {
+  selection: 'Segment_Tick',
+  impactLight: 'Clock_Tick',
+  impactMedium: 'Context_Click',
+  success: 'Confirm',
+  warning: 'Reject',
+  error: 'Reject',
+};
+
+function legacyFeedback(haptics: HapticsAdapter, effect: HapticEffect): Promise<void> | void {
+  switch (effect) {
+    case 'selection':
+      return haptics.selectionAsync?.();
+    case 'impactLight':
+      return haptics.impactAsync?.(haptics.ImpactFeedbackStyle?.Light ?? 'light');
+    case 'impactMedium':
+      return haptics.impactAsync?.(haptics.ImpactFeedbackStyle?.Medium ?? 'medium');
+    case 'success':
+      return haptics.notificationAsync?.(haptics.NotificationFeedbackType?.Success ?? 'success');
+    case 'warning':
+      return haptics.notificationAsync?.(haptics.NotificationFeedbackType?.Warning ?? 'warning');
+    case 'error':
+      return haptics.notificationAsync?.(haptics.NotificationFeedbackType?.Error ?? 'error');
+  }
+}
+
+async function androidFeedback(haptics: HapticsAdapter, effect: HapticEffect): Promise<void> {
+  const perform = haptics.performAndroidHapticsAsync;
+  const constant = haptics.AndroidHaptics?.[ANDROID_HAPTIC[effect]];
+  if (typeof perform === 'function' && constant !== undefined) {
+    try {
+      await perform.call(haptics, constant);
+      return;
+    } catch {
+      // Constante no soportada por esta versión de Android (p. ej. Segment_Tick
+      // requiere Android 14): degradar al generador clásico sin romper la UI.
+    }
+  }
+  await legacyFeedback(haptics, effect);
+}
+
+function dispatch(
+  haptics: HapticsAdapter,
+  os: NativeOS,
+  effect: HapticEffect,
+): Promise<void> | void {
+  return os === 'android' ? androidFeedback(haptics, effect) : legacyFeedback(haptics, effect);
+}
+
+function run(fire: (haptics: HapticsAdapter, os: NativeOS) => Promise<void> | void): void {
   if (!enabled) return;
   let pending: Promise<void> | void;
   try {
+    const os = runtimeOS();
+    if (!os) return;
     const haptics = nativeHaptics();
     if (!haptics) return;
-    pending = fire(haptics);
+    pending = fire(haptics, os);
   } catch {
     return;
   }
@@ -62,26 +133,30 @@ export function hapticsEnabled(): boolean {
   return enabled;
 }
 
+function emit(effect: HapticEffect): void {
+  run((haptics, os) => dispatch(haptics, os, effect));
+}
+
 export function selection(): void {
-  run((h) => h.selectionAsync?.());
+  emit('selection');
 }
 
 export function impactLight(): void {
-  run((h) => h.impactAsync?.(h.ImpactFeedbackStyle?.Light ?? 'light'));
+  emit('impactLight');
 }
 
 export function impactMedium(): void {
-  run((h) => h.impactAsync?.(h.ImpactFeedbackStyle?.Medium ?? 'medium'));
+  emit('impactMedium');
 }
 
 export function success(): void {
-  run((h) => h.notificationAsync?.(h.NotificationFeedbackType?.Success ?? 'success'));
+  emit('success');
 }
 
 export function warning(): void {
-  run((h) => h.notificationAsync?.(h.NotificationFeedbackType?.Warning ?? 'warning'));
+  emit('warning');
 }
 
 export function error(): void {
-  run((h) => h.notificationAsync?.(h.NotificationFeedbackType?.Error ?? 'error'));
+  emit('error');
 }

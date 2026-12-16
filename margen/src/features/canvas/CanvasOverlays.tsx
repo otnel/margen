@@ -4,7 +4,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
-import { controlPressedOpacity, radius, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { controlPressedOpacity, iconSizes, layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Icon, type IconName } from '@/components/Icon';
 import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { useAnnounce, useAnnounceChange } from '@/hooks/useAnnounce';
@@ -32,8 +32,8 @@ export function AnchoredPopover({ anchor, size, onClose, onRequestClose, childre
   const label = accessibilityLabel ?? 'Menú contextual';
   const announce = useAnnounce();
   const popoverRef = useRef<React.ComponentRef<typeof View>>(null);
-  const maxHeight = Math.max(1, height - insets.top - insets.bottom - 24);
-  const availableWidth = Math.max(1, width - insets.left - insets.right - 24);
+  const maxHeight = Math.max(1, height - insets.top - insets.bottom - spacing.xl);
+  const availableWidth = Math.max(1, width - insets.left - insets.right - spacing.xl);
   const popoverWidth = Math.min(size.w, availableWidth);
   const [measured, setMeasured] = useState(0);
   const requestCloseRef = useRef(onRequestClose ?? onClose);
@@ -59,7 +59,7 @@ export function AnchoredPopover({ anchor, size, onClose, onRequestClose, childre
     });
     return () => subscription.remove();
   }, []);
-  const margins: PopoverMargins = { top: insets.top, bottom: insets.bottom, left: insets.left, right: insets.right, margin: 12, gap: 10 };
+  const margins: PopoverMargins = { top: insets.top, bottom: insets.bottom, left: insets.left, right: insets.right, margin: spacing.md, gap: spacing.sm };
   const pos = placePopover(anchor, { w: popoverWidth, h: Math.min(maxHeight, measured || size.h) }, { width, height }, margins);
   return (
     <View style={styles.overlay} pointerEvents="box-none">
@@ -124,10 +124,10 @@ export function PopoverRow({ icon, label, onPress, danger, disabled, testID, tra
     >
       {icon ? (
         <View style={styles.rowIcon}>
-          <Icon name={icon} size={18} color={iconColor} />
+          <Icon name={icon} size={iconSizes.md} color={iconColor} />
         </View>
       ) : null}
-      <Text style={[theme.typography.label, { color: labelColor, flex: 1 }]} numberOfLines={2}>{label}</Text>
+      <Text style={[theme.typography.label, { color: labelColor, flex: 1 }]}>{label}</Text>
       {trailing ?? null}
     </Pressable>
   );
@@ -159,7 +159,7 @@ export const ConnectionHandle = memo(function ConnectionHandle({
   const theme = useTheme();
   const c = theme.colors;
   const z = Math.max(0.15, zoom);
-  const size = (Platform.OS === 'android' ? 48 : 44) / z;
+  const size = (Platform.OS === 'android' ? touchTargetAndroid : touchTarget) / z;
 
   // Coalesce JS drag callbacks to one per animation frame to avoid redundant renders.
   const onDragMoveRef = useRef(onDragMove);
@@ -302,9 +302,9 @@ export function HintChip({ label, actionLabel, onAction, bottomInset, leftInset 
       style={[
         styles.hintWrap,
         {
-          bottom: Math.max(bottomInset, 12) + 12,
-          paddingLeft: Math.max(leftInset, 20),
-          paddingRight: Math.max(rightInset, 20),
+          bottom: Math.max(bottomInset, spacing.md) + spacing.md,
+          paddingLeft: Math.max(leftInset, spacing.lg),
+          paddingRight: Math.max(rightInset, spacing.lg),
         },
       ]}
     >
@@ -335,32 +335,32 @@ const styles = StyleSheet.create({
   overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 40 },
   popover: {
     position: 'absolute',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.lg,
-    paddingVertical: 4,
+    paddingVertical: spacing.xs,
     overflow: 'hidden',
   },
   row: {
-    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.control,
   },
-  rowIcon: { width: 24, alignItems: 'center', justifyContent: 'center' },
+  rowIcon: { width: iconSizes.xxl, alignItems: 'center', justifyContent: 'center' },
   handle: { position: 'absolute', alignItems: 'center', justifyContent: 'center', zIndex: 6 },
   hintWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 12 },
   hintChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    borderWidth: 1,
+    gap: spacing.sm,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.full,
-    paddingLeft: 16,
-    paddingRight: 4,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.xs,
     paddingVertical: 0,
-    maxWidth: 520,
+    maxWidth: layout.sheetMaxWidth,
   },
-  hintAction: { minHeight: rowMinHeight, justifyContent: 'center', paddingHorizontal: 10, borderRadius: radius.full, overflow: 'hidden' },
+  hintAction: { minHeight: rowMinHeight, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.full, overflow: 'hidden' },
 });

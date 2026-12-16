@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button } from '@/components/buttons';
+import { Checkbox } from '@/components/Checkbox';
 import { Icon } from '@/components/Icon';
+import { RadioRow } from '@/components/RadioRow';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
@@ -318,46 +321,33 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
       </Text>
 
       <View style={{ gap: spacing.sm }}>
-        <Text style={[theme.typography.metadata, { color: c.muted }]}>Alcance</Text>
+        <SectionLabel label="Alcance" />
         <View
           accessibilityRole="radiogroup"
           accessibilityLabel="Alcance de la exportación"
           style={[styles.group, { borderColor: c.divider }]}
         >
-          {options.map((opt, index) => {
-            const checked = scope === opt.scope;
-            return (
-              <Pressable
-                key={opt.scope}
-                accessibilityRole="radio"
-                accessibilityState={{ checked, disabled: !!busy }}
-                accessibilityLabel={opt.label}
-                disabled={!!busy}
-                onPress={() => changeScope(opt.scope)}
-                style={({ pressed }) => [
-                  styles.radioRow,
-                  {
-                    borderBottomColor: c.divider,
-                    backgroundColor: busy ? c.subtle : pressed ? c.subtle : 'transparent',
-                  },
-                  index === options.length - 1 ? styles.lastRow : null,
-                ]}
-              >
-                <View style={[styles.radioOuter, { borderColor: busy ? c.disabledIcon : checked ? c.accent : c.controlBorder }]}>
-                  {checked ? (
-                    <View style={[styles.radioDot, { backgroundColor: busy ? c.disabledIcon : c.accent }]} />
-                  ) : null}
-                </View>
-                <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.text, flex: 1 }]}>{opt.label}</Text>
-              </Pressable>
-            );
-          })}
+          {options.map((opt, index) => (
+            <RadioRow
+              key={opt.scope}
+              selected={scope === opt.scope}
+              label={opt.label}
+              disabled={!!busy}
+              onPress={() => changeScope(opt.scope)}
+              style={[
+                styles.radioRow,
+                { borderBottomColor: c.divider },
+                busy ? { backgroundColor: c.subtle } : null,
+                index === options.length - 1 ? styles.lastRow : null,
+              ]}
+            />
+          ))}
         </View>
       </View>
 
       <View style={{ gap: spacing.sm }}>
         <View style={styles.listHeader}>
-          <Text style={[theme.typography.metadata, { color: c.muted }]}>Notas incluidas</Text>
+          <SectionLabel label="Notas incluidas" />
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: !!busy }}
@@ -383,40 +373,40 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
         {visibleCandidates.map((n) => {
           const checked = included.has(n.id);
           const summary = summaries.get(n.id) ?? { title: 'Sin título', excerpt: '' };
+          const rowLabel = `${checked ? 'Excluir' : 'Incluir'} ${summary.title}${n.attachmentCount ? `, ${n.attachmentCount} adjuntos` : ''}`;
           return (
-            <Pressable
+            <View
               key={n.id}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked, disabled: !!busy }}
-              accessibilityLabel={`${checked ? 'Excluir' : 'Incluir'} ${summary.title}${n.attachmentCount ? `, ${n.attachmentCount} adjuntos` : ''}`}
-              disabled={!!busy}
-              onPress={() => toggle(n.id)}
-              style={({ pressed }) => [
+              style={[
                 styles.checkRow,
                 {
                   borderBottomColor: c.divider,
-                  backgroundColor: busy ? c.subtle : pressed ? c.subtle : 'transparent',
+                  backgroundColor: busy ? c.subtle : 'transparent',
                 },
               ]}
             >
-              <View
-                style={[
-                  styles.checkbox,
-                  {
-                    borderColor: busy ? c.disabledIcon : checked ? c.accent : c.controlBorder,
-                    backgroundColor: checked ? (busy ? c.disabledIcon : c.accent) : 'transparent',
-                  },
+              <Checkbox
+                checked={checked}
+                onToggle={() => toggle(n.id)}
+                label={rowLabel}
+                hideLabel
+                disabled={!!busy}
+              />
+              <Pressable
+                accessible={false}
+                disabled={!!busy}
+                onPress={() => toggle(n.id)}
+                style={({ pressed }) => [
+                  styles.checkBody,
+                  { backgroundColor: pressed && !busy ? c.subtle : 'transparent' },
                 ]}
               >
-                {checked ? <Icon name="check" size={14} color={c.onAccent} strokeWidth={2.4} /> : null}
-              </View>
-              <View style={{ flex: 1 }}>
                 <Text style={[theme.typography.label, { color: busy ? c.disabledText : c.text }]}>{summary.title}</Text>
                 <Text style={[theme.typography.caption, { color: busy ? c.disabledText : c.muted, marginTop: spacing.xs }]}>
                   {n.attachmentCount ? `${n.attachmentCount} ${n.attachmentCount === 1 ? 'adjunto' : 'adjuntos'}${n.hasSketch ? ' · incluye boceto' : ''}` : 'Sin adjuntos'}
                 </Text>
-              </View>
-            </Pressable>
+              </Pressable>
+            </View>
           );
         })}
         {remainingNotes > 0 ? (
@@ -438,13 +428,16 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
         {scopeCandidates.length === 0 ? <Text style={[theme.typography.metadata, { color: c.muted }]}>No hay notas en este alcance.</Text> : null}
       </View>
 
-      <View style={[styles.summary, { backgroundColor: c.subtle, borderColor: c.divider }]}>
-        <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
-          {includedNotes.length} {includedNotes.length === 1 ? 'nota' : 'notas'} · {includedEdges.length} {includedEdges.length === 1 ? 'conexión' : 'conexiones'} · {attachmentCount} {attachmentCount === 1 ? 'adjunto' : 'adjuntos'}
-        </Text>
-        <Text style={[theme.typography.metadata, { color: c.muted, marginTop: spacing.xs }]}>
-          ~{tokens} tokens aproximados de texto · {includedNotes.length < scopeCandidates.length ? `${scopeCandidates.length - includedNotes.length} excluidas manualmente` : 'Sin exclusiones'}
-        </Text>
+      <View style={{ gap: spacing.sm }}>
+        <SectionLabel label="Resumen" />
+        <View style={[styles.summary, { backgroundColor: c.subtle, borderColor: c.divider }]}>
+          <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
+            {includedNotes.length} {includedNotes.length === 1 ? 'nota' : 'notas'} · {includedEdges.length} {includedEdges.length === 1 ? 'conexión' : 'conexiones'} · {attachmentCount} {attachmentCount === 1 ? 'adjunto' : 'adjuntos'}
+          </Text>
+          <Text style={[theme.typography.metadata, { color: c.muted, marginTop: spacing.xs }]}>
+            ~{tokens} tokens aproximados de texto · {includedNotes.length < scopeCandidates.length ? `${scopeCandidates.length - includedNotes.length} excluidas manualmente` : 'Sin exclusiones'}
+          </Text>
+        </View>
       </View>
 
       {error ? (
@@ -566,18 +559,13 @@ function ExportSheetInner({ onClose, workspace, notes, edges, initialScope, init
 const styles = StyleSheet.create({
   group: { borderWidth: 1, borderRadius: radius.control, overflow: 'hidden' },
   radioRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
+    borderRadius: 0,
     paddingHorizontal: spacing.md,
     minHeight: ROW_MIN_HEIGHT,
-    paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   lastRow: { borderBottomWidth: 0 },
-  radioOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  radioDot: { width: 10, height: 10, borderRadius: 5 },
-  listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  listHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   toggleAll: {
     minHeight: ROW_MIN_HEIGHT,
     justifyContent: 'center',
@@ -587,13 +575,18 @@ const styles = StyleSheet.create({
   checkRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
     minHeight: ROW_MIN_HEIGHT,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  checkBody: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: ROW_MIN_HEIGHT,
+    justifyContent: 'center',
+    paddingVertical: spacing.sm,
+    paddingRight: spacing.xs,
+    borderRadius: radius.sm,
+  },
   moreButton: {
     minHeight: ROW_MIN_HEIGHT,
     flexDirection: 'row',

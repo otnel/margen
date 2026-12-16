@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions, type La
 import { IconButton } from '@/components/buttons';
 import { Icon, type IconName } from '@/components/Icon';
 import { useTheme } from '@/design/theme';
-import { spacing } from '@/design/tokens';
+import { spacing, touchTarget } from '@/design/tokens';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import type { SaveState } from './useNoteDocument';
 
@@ -23,6 +23,13 @@ export interface EditorHeaderProps {
 
 type SaveStatus = { kind: 'saving' | 'error' | 'saved'; label: string };
 
+// Ancho medio conservador de un glifo de la escala `metadata` (13 px) en
+// proporción a su tamaño de fuente; sirve para decidir si la etiqueta de
+// estado cabe completa o si conviene mostrar solo el icono.
+const STATUS_GLYPH_RATIO = 0.68;
+const NARROW_BREAKPOINT = 360;
+const LARGE_TEXT_SCALE = 1.75;
+
 function saveStatusFor(state: SaveState): SaveStatus | null {
   if (state === 'saving') return { kind: 'saving', label: 'Guardando…' };
   if (state === 'error') return { kind: 'error', label: 'No se guardó' };
@@ -34,7 +41,8 @@ function saveStatusFor(state: SaveState): SaveStatus | null {
  * Encabezado del editor: regreso, estado de guardado estable y acciones discretas.
  * El estado ocupa el espacio flexible restante; en pantallas estrechas o con texto
  * ampliado se compacta a icono/indicador manteniendo la etiqueta accesible y el
- * anuncio del cambio. Los botones nunca se encogen ni desbordan en 320 dp.
+ * anuncio del cambio. Deshacer/Rehacer se pliegan al menú en esos casos para
+ * dejar aire al estado; los botones nunca se encogen ni desbordan en 320 dp.
  */
 export function EditorHeader({
   previewMode,
@@ -51,7 +59,7 @@ export function EditorHeader({
 }: EditorHeaderProps) {
   const theme = useTheme();
   const c = theme.colors;
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const [slotWidth, setSlotWidth] = useState(0);
   const status = saveStatusFor(saveState);
   const label = status?.label ?? '';
@@ -61,13 +69,20 @@ export function EditorHeader({
     setSlotWidth(event.nativeEvent.layout.width);
   }, []);
 
+  const narrow = width > 0 && width < NARROW_BREAKPOINT;
+  const foldHistory = narrow || (width > 0 && fontScale >= LARGE_TEXT_SCALE);
+  const showHistory = !previewMode && !foldHistory && (canUndo || canRedo);
+
   // Antes de medir se muestra la etiqueta; el contenedor flexible la trunca sin
   // desbordar la fila. Tras medir, se oculta si no cabe completa (nunca «Guar…»).
-  const estimatedTextWidth = label.length * 7.4 * Math.max(1, fontScale);
-  const showStatusText = slotWidth === 0 || slotWidth >= estimatedTextWidth + 30;
+  // El cálculo usa la escala tipográfica real y reserva el icono/indicador + gap.
+  const glyphScale = Math.max(1, fontScale);
+  const estimatedTextWidth = label.length * theme.typography.metadata.fontSize * STATUS_GLYPH_RATIO * glyphScale;
+  const statusGlyphWidth = spacing.xl;
+  const showStatusText = slotWidth === 0 || slotWidth >= estimatedTextWidth + statusGlyphWidth + spacing.xs;
 
   return (
-    <View style={styles.header}>
+    <View style={[styles.header, narrow ? styles.headerNarrow : null]}>
       <IconButton icon={backIcon} label={backLabel} onPress={onBack} testID="editor-back" />
       <View style={styles.statusSlot} onLayout={handleSlotLayout}>
         {status ? (
@@ -104,10 +119,24 @@ export function EditorHeader({
           </View>
         ) : null}
       </View>
-      {!previewMode && (canUndo || canRedo) ? (
+      {showHistory ? (
         <>
-          <IconButton icon="undo" label="Deshacer" iconSize={19} disabled={!canUndo} onPress={onUndo} />
-          <IconButton icon="redo" label="Rehacer" iconSize={19} disabled={!canRedo} onPress={onRedo} />
+          <IconButton
+            icon="undo"
+            label="Deshacer"
+            iconSize={theme.iconSizes.lg}
+            disabled={!canUndo}
+            onPress={onUndo}
+            testID="editor-undo"
+          />
+          <IconButton
+            icon="redo"
+            label="Rehacer"
+            iconSize={theme.iconSizes.lg}
+            disabled={!canRedo}
+            onPress={onRedo}
+            testID="editor-redo"
+          />
         </>
       ) : null}
       {previewMode ? (
@@ -124,7 +153,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.lg,
     gap: spacing.xs,
-    minHeight: 52,
+    minHeight: touchTarget + spacing.sm,
+  },
+  headerNarrow: {
+    paddingHorizontal: spacing.md,
   },
   statusSlot: {
     flex: 1,
@@ -137,6 +169,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+    minWidth: 0,
     maxWidth: '100%',
   },
   statusText: { flexShrink: 1 },

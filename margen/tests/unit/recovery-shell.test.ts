@@ -17,12 +17,14 @@ describe('shell y recuperación', () => {
     expect(layout).toContain('bootingRef');
   });
 
-  test('exporta ErrorBoundary y deja el swipe-back nativo habilitado', () => {
+  test('exporta ErrorBoundary, documenta usePreventRemove vigente y deja el swipe-back nativo habilitado', () => {
     const layout = read('src/app/_layout.tsx');
     expect(layout).toMatch(/export function ErrorBoundary\b/);
     expect(layout).not.toContain('gestureEnabled');
     expect(layout).toContain('animationDuration: 180');
     expect(layout).toContain('reduceMotion');
+    expect(layout).toContain('usePreventRemove');
+    expect(layout).not.toContain('usarán usePreventRemove');
   });
 
   test('ErrorBoundary genérico muestra recuperación mínima sin tocar almacenamiento', () => {

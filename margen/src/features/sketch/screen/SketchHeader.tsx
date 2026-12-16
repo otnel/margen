@@ -1,8 +1,11 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
-import { Button, IconButton } from '@/components/buttons';
+import { radius, spacing, touchTarget } from '@/design/tokens';
+import { Button, IconButton, RowAction } from '@/components/buttons';
 import type { IconName } from '@/components/Icon';
+import { SectionLabel } from '@/components/SectionLabel';
+import { Sheet } from '@/components/Sheet';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import type { SaveState } from './sketchScreenTypes';
 
@@ -21,6 +24,10 @@ interface SketchHeaderProps {
   /** Icono y etiqueta de regreso según el origen del boceto. */
   backIcon?: IconName;
   backLabel?: string;
+  /** Indica si la hoja tiene trazos o figuras que se puedan limpiar. */
+  canClear?: boolean;
+  /** Se llama cuando el menú ya se ocultó y el usuario pidió limpiar el boceto. */
+  onRequestClear?: () => void;
 }
 
 export function SketchHeader({
@@ -37,9 +44,13 @@ export function SketchHeader({
   onExport,
   backIcon = Platform.OS === 'ios' ? 'chevron-left' : 'arrow-left',
   backLabel = 'Volver',
+  canClear = false,
+  onRequestClear,
 }: SketchHeaderProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pendingClearRef = useRef(false);
   const statusLabel = exporting
     ? 'Exportando…'
     : saveState === 'saving'
@@ -62,49 +73,103 @@ export function SketchHeader({
         : null;
   useAnnounceChange(saveAnnouncement);
 
+  const closeMenu = useCallback(() => {
+    pendingClearRef.current = false;
+    setMenuOpen(false);
+  }, []);
+
+  const requestClear = useCallback(() => {
+    if (!canClear || !onRequestClear) return;
+    pendingClearRef.current = true;
+    setMenuOpen(false);
+  }, [canClear, onRequestClear]);
+
+  // La confirmación se abre cuando la hoja termina su transición de salida:
+  // así no conviven dos modales nativos en iOS.
+  const handleMenuHidden = useCallback(() => {
+    if (!pendingClearRef.current) return;
+    pendingClearRef.current = false;
+    onRequestClear?.();
+  }, [onRequestClear]);
+
   return (
-    <View
-      style={[
-        styles.header,
-        {
-          paddingTop: topInset + 6,
-          paddingLeft: Math.max(leftInset, 8),
-          paddingRight: Math.max(rightInset, 8),
-        },
-      ]}
-    >
-      <IconButton icon={backIcon} label={backLabel} onPress={onBack} testID="sketch-back" />
-      <View style={styles.headerTitle}>
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
-          style={[theme.typography.label, { color: c.text }]}
-        >
-          Boceto
-        </Text>
-        {statusLabel ? (
+    <>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: topInset + spacing.xs,
+            paddingLeft: Math.max(leftInset, spacing.sm),
+            paddingRight: Math.max(rightInset, spacing.sm),
+          },
+        ]}
+      >
+        <IconButton icon={backIcon} label={backLabel} onPress={onBack} testID="sketch-back" />
+        <View style={styles.headerTitle}>
           <Text
-            style={[
-              theme.typography.caption,
-              { color: statusIsError ? c.danger : c.muted },
-            ]}
-            accessibilityLiveRegion="polite"
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={[theme.typography.label, { color: c.text }]}
           >
-            {statusLabel}
+            Boceto
           </Text>
-        ) : null}
+          {statusLabel ? (
+            <Text
+              numberOfLines={1}
+              style={[
+                theme.typography.caption,
+                { color: statusIsError ? c.danger : c.muted },
+              ]}
+              accessibilityLiveRegion="polite"
+            >
+              {statusLabel}
+            </Text>
+          ) : null}
+        </View>
+        <IconButton icon="undo" label="Deshacer" iconSize={20} onPress={onUndo} disabled={!canUndo} testID="sketch-undo" />
+        <IconButton icon="redo" label="Rehacer" iconSize={20} onPress={onRedo} disabled={!canRedo} testID="sketch-redo" />
+        <IconButton
+          icon="share"
+          label={exporting ? 'Exportando como PNG' : 'Exportar como PNG'}
+          iconSize={20}
+          onPress={onExport}
+          disabled={exporting}
+          testID="sketch-export"
+        />
+        <IconButton
+          icon="more"
+          label="Acciones del boceto"
+          iconSize={20}
+          onPress={() => setMenuOpen(true)}
+          testID="sketch-menu"
+        />
       </View>
-      <IconButton icon="undo" label="Deshacer" iconSize={20} onPress={onUndo} disabled={!canUndo} testID="sketch-undo" />
-      <IconButton icon="redo" label="Rehacer" iconSize={20} onPress={onRedo} disabled={!canRedo} testID="sketch-redo" />
-      <IconButton
-        icon="share"
-        label={exporting ? 'Exportando boceto como PNG' : 'Exportar boceto como PNG'}
-        iconSize={20}
-        onPress={onExport}
-        disabled={exporting}
-        testID="sketch-export"
-      />
-    </View>
+      <Sheet
+        visible={menuOpen}
+        title="Acciones del boceto"
+        onClose={closeMenu}
+        onHidden={handleMenuHidden}
+        testID="sketch-menu-sheet"
+      >
+        <View>
+          <SectionLabel label="Contenido" style={styles.sectionLabel} />
+          <RowAction
+            icon="trash"
+            label="Limpiar boceto"
+            description={
+              canClear
+                ? 'Borra todos los trazos y figuras. Podrás deshacerlo.'
+                : 'El boceto ya está vacío.'
+            }
+            destructive
+            disabled={!canClear || !onRequestClear}
+            onPress={requestClear}
+            testID="sketch-clear"
+            hideDivider
+          />
+        </View>
+      </Sheet>
+    </>
   );
 }
 
@@ -136,8 +201,8 @@ export function SketchSaveBanner({
         {
           backgroundColor: c.surface,
           borderColor: c.danger,
-          marginLeft: Math.max(leftInset, 12),
-          marginRight: Math.max(rightInset, 12),
+          marginLeft: Math.max(leftInset, spacing.md),
+          marginRight: Math.max(rightInset, spacing.md),
         },
       ]}
     >
@@ -147,22 +212,29 @@ export function SketchSaveBanner({
       >
         {label}
       </Text>
-      <Button label="Reintentar" onPress={onRetry} testID="sketch-retry" />
+      <Button label="Reintentar guardado" onPress={onRetry} testID="sketch-retry" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 2, paddingBottom: 4 },
-  headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: 6 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: touchTarget + spacing.sm,
+    gap: spacing.xs,
+    paddingBottom: spacing.xs,
+  },
+  headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: spacing.xs },
+  sectionLabel: { marginBottom: spacing.xs },
   banner: {
-    marginBottom: 8,
+    marginBottom: spacing.sm,
     borderWidth: 1,
-    borderRadius: 8,
-    padding: 10,
+    borderRadius: radius.md,
+    padding: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
 });

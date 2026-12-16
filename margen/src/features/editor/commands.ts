@@ -171,6 +171,11 @@ export async function writingChoices(
   return notes.sort((a,b) => b.score - a.score);
 }
 
+/** Convierte las candidatas indexadas de `note_tags` en opciones de la barra. */
+export function tagChoices(tags: readonly { tag: string; count?: number }[]): Choice[] {
+  return tags.map(({ tag }) => ({ label: tag, value: tag }));
+}
+
 export function filterChoices(choices: Choice[], trigger: Trigger): Choice[] {
   if (trigger.kind === '/' || !trigger.query) return choices;
   return choices.filter(({ label }) => trigger.kind === '#'

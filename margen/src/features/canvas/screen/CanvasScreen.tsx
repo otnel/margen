@@ -146,6 +146,8 @@ export default function CanvasScreen() {
         }}
         onExportSelected={actions.exportSelection}
         onExitSelection={actions.exitSelection}
+        onSelectAll={actions.selectAllNotes}
+        onDeselectAll={actions.deselectAllNotes}
       />
 
       {state.noteMenu && scene.noteMenuNote && scene.noteMenuAnchor ? (
@@ -161,6 +163,7 @@ export default function CanvasScreen() {
           onConnectSearch={(id) => connections.openConnectSheet(id)}
           onConnections={(id) => connections.openConnectionsSheet(id)}
           onCopyReference={(note) => { state.setNoteMenu(null); void actions.copyReference(note); }}
+          onDuplicate={(note) => { state.setNoteMenu(null); void actions.duplicateNote(note); }}
           onCreateLinked={(note) => { state.setNoteMenu(null); void actions.createLinkedNote(note); }}
           onShowStats={(note) => { state.setNoteMenu(null); actions.showNoteStats(note); }}
           onMove={(id) => { state.setNoteMenu(null); actions.startMoving(id); }}
@@ -233,10 +236,12 @@ export default function CanvasScreen() {
         onOpenTools={() => actions.gotoSheet('tools')}
         onOpenOutline={() => actions.gotoSheet('outline')}
         onBeginSelection={actions.beginSelectionMode}
+        onArrangeGrid={() => { void actions.arrangeNotesInGrid(); }}
         onExportWorkspace={actions.exportWorkspace}
         onImport={() => { state.clearMenuPoint(); void session.importPack(); }}
         onZoomOut={() => actions.zoomFromMenu(0.8)}
         onZoomIn={() => actions.zoomFromMenu(1.25)}
+        onZoomReset={actions.zoomResetFromMenu}
         onFit={actions.fitFromMenu}
       />
     </View>

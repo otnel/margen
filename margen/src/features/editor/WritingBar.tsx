@@ -6,8 +6,8 @@ import { layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/desi
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { normalizeText } from '@/domain/text';
 import type { FormatResult } from '@/domain/markdown';
-import { listWritingCandidates } from '@/infrastructure/db/repository';
-import { commands, filterChoices, replaceTrigger, runCommand, writingChoices, type Choice, type Command, type Trigger } from './commands';
+import { listTagCandidates, listWritingCandidates } from '@/infrastructure/db/repository';
+import { commands, filterChoices, replaceTrigger, runCommand, tagChoices, writingChoices, type Choice, type Command, type Trigger } from './commands';
 
 const emojis = ['💡', '✅', '📌', '📝', '✨', '🎯', '❤️', '😊', '🔥', '🌱', '🚀', '⭐', '🔍', '👀', '🧠', '📚'] as const;
 const emojiNames: Record<string, string> = {
@@ -91,9 +91,14 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
   const triggerStart = trigger.start;
   const triggerEnd = trigger.end;
   const needsNotes = suggest || triggerKind !== '/';
-  const scanKey = `${workspaceId}|${noteId}|${triggerKind}|${triggerStart}`;
+  const isTag = triggerKind === '#';
+  const baseKey = `${workspaceId}|${noteId}|${triggerKind}|${triggerStart}`;
+  // Las etiquetas se consultan por prefijo: un tecleo nuevo invalida el escaneo
+  // anterior, pero se conservan sus opciones hasta que llega la respuesta.
+  const scanKey = isTag ? `${baseKey}|${triggerQuery}` : baseKey;
   // Un disparador nuevo no reutiliza las candidatas del anterior.
-  const candidates = scan && scan.key === scanKey ? scan.choices : null;
+  const candidates = scan && (scan.key === scanKey || (isTag && scan.key.startsWith(`${baseKey}|`)))
+    ? scan.choices : null;
   const context = useMemo(
     () => needsNotes ? body.slice(0, triggerStart) + body.slice(triggerEnd) : '',
     [needsNotes, body, triggerStart, triggerEnd],
@@ -103,7 +108,10 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
     let active = true;
     const request = ++requestRef.current;
     const timer = setTimeout(() => {
-      writingChoices(triggerKind, context, listWritingCandidates(workspaceId, noteId), () => active).then(
+      const pending = triggerKind === '#'
+        ? listTagCandidates(workspaceId, triggerQuery, 30).then(tagChoices)
+        : writingChoices(triggerKind, context, listWritingCandidates(workspaceId, noteId), () => active);
+      pending.then(
         notes => {
           if (!active || request !== requestRef.current) return;
           setScan({ key: scanKey, choices: notes });
@@ -116,7 +124,7 @@ export function WritingBar({ body, trigger, noteId, workspaceId, bottomInset, on
       active = false;
       clearTimeout(timer);
     };
-  }, [needsNotes, noteId, workspaceId, context, triggerKind, triggerStart, scanKey]);
+  }, [needsNotes, noteId, workspaceId, context, triggerKind, triggerQuery, scanKey]);
 
   const filterTrigger = useMemo<Trigger>(
     () => ({ start: 0, end: 0, kind: triggerKind, query: triggerQuery }),

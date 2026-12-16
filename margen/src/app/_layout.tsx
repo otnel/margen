@@ -111,7 +111,7 @@ export default function RootLayout() {
               }}
             >
               <Stack.Screen name="index" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
-              {/* Swipe-back nativo habilitado; las pantallas usarán usePreventRemove para guardar. */}
+              {/* Swipe-back nativo habilitado; nota y boceto ya usan usePreventRemove solo con cambios pendientes. */}
               <Stack.Screen name="nota/[id]" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
               <Stack.Screen name="boceto/[id]" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
             </Stack>

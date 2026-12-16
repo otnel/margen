@@ -3,7 +3,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-nat
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/buttons';
 import { useTheme } from '@/design/theme';
-import { spacing } from '@/design/tokens';
+import { radius, spacing } from '@/design/tokens';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 
 export interface EditorLoadingProps {
@@ -18,7 +18,7 @@ export function EditorLoading({ loadError, onBack, onRetry }: EditorLoadingProps
   const theme = useTheme();
   const c = theme.colors;
   const insets = useSafeAreaInsets();
-  useAnnounceChange(loadError ? `No se pudo abrir la nota. ${loadError}` : null);
+  useAnnounceChange(loadError ? `No se pudo abrir la nota. ${loadError}` : 'Abriendo nota');
 
   return (
     <View
@@ -41,14 +41,19 @@ export function EditorLoading({ loadError, onBack, onRetry }: EditorLoadingProps
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.column}>
+            <View style={[styles.rule, { backgroundColor: c.accent }]} />
             <Text
               accessibilityRole="header"
-              style={[theme.typography.sheetTitle, { color: c.text, textAlign: 'center', marginBottom: spacing.sm }]}
+              style={[theme.typography.noteHeading, { color: c.text, textAlign: 'center' }]}
             >
               No se pudo abrir la nota
             </Text>
             <Text
-              style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: spacing.lg }]}
+              selectable
+              style={[
+                theme.typography.noteBody,
+                { color: c.muted, textAlign: 'center', marginTop: spacing.sm },
+              ]}
             >
               {loadError}
             </Text>
@@ -66,24 +71,31 @@ export function EditorLoading({ loadError, onBack, onRetry }: EditorLoadingProps
           </View>
         </ScrollView>
       ) : (
-        <View
-          style={styles.center}
-          accessible
-          accessibilityRole="progressbar"
-          accessibilityLabel="Abriendo nota"
-          accessibilityLiveRegion="polite"
+        <ScrollView
+          style={styles.fill}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
         >
-          <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-            <ActivityIndicator color={c.muted} />
-          </View>
-          <Text
-            style={[theme.typography.label, { color: c.muted, marginTop: spacing.md }]}
-            importantForAccessibility="no-hide-descendants"
-            accessibilityElementsHidden
+          <View
+            style={styles.center}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel="Abriendo nota"
+            accessibilityState={{ busy: true }}
+            accessibilityLiveRegion="polite"
           >
-            Abriendo nota…
-          </Text>
-        </View>
+            <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+              <ActivityIndicator color={c.muted} />
+            </View>
+            <Text
+              style={[theme.typography.label, { color: c.muted, marginTop: spacing.md, textAlign: 'center' }]}
+              importantForAccessibility="no"
+              accessibilityElementsHidden
+            >
+              Abriendo nota…
+            </Text>
+          </View>
+        </ScrollView>
       )}
     </View>
   );
@@ -96,9 +108,22 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: spacing.xl,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.section,
   },
   column: { width: '100%', maxWidth: 360, alignItems: 'stretch' },
-  actions: { gap: spacing.sm },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+  rule: {
+    alignSelf: 'center',
+    width: spacing.xl,
+    height: 2,
+    borderRadius: radius.full,
+    marginBottom: spacing.lg,
+  },
+  actions: { gap: spacing.sm, marginTop: spacing.xl },
+  center: {
+    width: '100%',
+    maxWidth: 360,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

@@ -7,12 +7,15 @@ import { Icon } from '@/components/Icon';
 import type { NoteWithPlacement } from '@/domain/types';
 import { truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
-import { radius } from '@/design/tokens';
+import { radius, spacing } from '@/design/tokens';
 import { canvasText, composeNote, type NoteRenderLevel } from './composition';
 import type { InlineSpan } from '@/domain/markdown';
 import { spanStyle } from '../editor/spanStyle';
 import { noteHeight } from './layout';
 import { CanvasSketchPreview } from './CanvasSketchPreview';
+
+/** Cap dynamic type inside fixed-geometry canvas nodes so text does not clip. */
+const NODE_MAX_FONT_SCALE = 1.3;
 
 interface NoteNodeProps {
   note: NoteWithPlacement;
@@ -59,7 +62,7 @@ export const NoteNode = memo(function NoteNode({
   function formatted(spans: InlineSpan[] | undefined, fallback: string) {
     if (!spans?.length) return fallback;
     return spans.map((span, index) => (
-      <Text key={index} style={spanStyle(span, theme)}>{span.text}</Text>
+      <Text key={index} style={spanStyle(span, theme)} maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}>{span.text}</Text>
     ));
   }
   const startX = useSharedValue(0);
@@ -268,13 +271,13 @@ export const NoteNode = memo(function NoteNode({
         {visual}
         {level === 'compact' ? (
           <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, overflow: 'hidden' }}>
-            {comp.showTitle ? <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines}>{comp.displayTitle}{compactLines > 1 && comp.displayExcerpt ? ' ' + comp.displayExcerpt : ''}</Text> : null}
+            {comp.showTitle ? <Text style={[titleTextStyle, { fontSize: compactFont, lineHeight: compactLine }]} numberOfLines={compactLines} maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}>{comp.displayTitle}{compactLines > 1 && comp.displayExcerpt ? ' ' + comp.displayExcerpt : ''}</Text> : null}
           </View>
         ) : (
           <>
             <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, paddingBottom: comp.paddingY, gap: comp.gap }}>
               {comp.showTitle ? (
-                <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines}>
+                <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines} maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}>
                   {formatted(preview?.title, comp.displayTitle)}
                 </Text>
               ) : null}
@@ -287,12 +290,13 @@ export const NoteNode = memo(function NoteNode({
                     fontFamily: comp.excerptFontFamily,
                   }}
                   numberOfLines={comp.maxExcerptLines}
+                  maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}
                 >
                   {formatted(preview?.excerpt, comp.displayExcerpt)}
                 </Text>
               ) : null}
               {comp.metaText ? (
-                <Text style={[theme.typography.caption, { color: c.muted }]} numberOfLines={1}>{comp.metaText}</Text>
+                <Text style={[theme.typography.caption, { color: c.muted }]} numberOfLines={1} maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}>{comp.metaText}</Text>
               ) : null}
             </View>
           </>
@@ -313,8 +317,8 @@ const styles = StyleSheet.create({
   mediaImage: { width: '100%', height: '100%' },
   selectionMark: {
     position: 'absolute',
-    top: 6,
-    right: 6,
+    top: spacing.xs,
+    right: spacing.xs,
     width: 16,
     height: 16,
     borderRadius: radius.full,

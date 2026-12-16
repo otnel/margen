@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/design/theme';
 import { Button, RowAction } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
+import { RadioRow } from '@/components/RadioRow';
+import { SectionLabel } from '@/components/SectionLabel';
 import { Sheet } from '@/components/Sheet';
 import { TextField } from '@/components/TextField';
 import { useAnnounce, useAnnounceChange } from '@/hooks/useAnnounce';
@@ -216,7 +218,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
   return (
     <Sheet visible title="Conectar nota" onClose={() => { if (!busyRef.current) onClose(); }} testID="connect-sheet">
       <View style={{ gap: 6 }}>
-        <Text style={[theme.typography.metadata, { color: c.muted }]}>Tipo de relación</Text>
+        <SectionLabel label="Tipo de relación" />
         <View
           style={[styles.group, { borderColor: c.divider }]}
           accessibilityRole="radiogroup"
@@ -226,36 +228,25 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
             const optInfo = EDGE_TYPE_INFO[option];
             const checked = type === option;
             const hint = optInfo.directed ? 'Con dirección.' : 'Sin dirección.';
+            const isLast = index === EDGE_TYPE_ORDER.length - 1;
             return (
-              <Pressable
+              <RadioRow
                 key={option}
-                accessibilityRole="radio"
-                accessibilityState={{ checked, disabled: !!busyId }}
-                accessibilityLabel={`${optInfo.label}. ${optInfo.description} ${hint}`}
+                selected={checked}
+                label={optInfo.label}
+                description={`${optInfo.description} ${hint}`}
                 disabled={!!busyId}
                 onPress={() => setType(option)}
-                android_ripple={busyId ? undefined : { color: c.subtle }}
-                style={({ pressed }) => [
+                trailing={
+                  checked ? (
+                    <Icon name="check" size={18} color={busyId ? c.disabledIcon : c.accent} />
+                  ) : null
+                }
+                style={[
                   styles.radioRow,
-                  { borderBottomColor: c.divider, backgroundColor: pressed && !busyId ? c.subtle : 'transparent' },
-                  index === EDGE_TYPE_ORDER.length - 1 ? styles.radioRowLast : null,
+                  isLast ? null : { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.divider },
                 ]}
-              >
-                <View style={[styles.radioOuter, { borderColor: checked ? c.accent : c.controlBorder, borderWidth: checked ? 2 : 1.5 }]}>
-                  {checked ? <View style={[styles.radioDot, { backgroundColor: c.accent }]} /> : null}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[theme.typography.label, { color: busyId ? c.disabledText : c.text }]}>
-                    {optInfo.label}
-                  </Text>
-                  <Text style={[theme.typography.metadata, { color: busyId ? c.disabledText : c.muted, marginTop: 1 }]}>
-                    {optInfo.description} {hint}
-                  </Text>
-                </View>
-                {checked ? (
-                  <Icon name="check" size={18} color={busyId ? c.disabledIcon : c.accent} />
-                ) : null}
-              </Pressable>
+              />
             );
           })}
         </View>
@@ -263,7 +254,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
 
       {info.directed ? (
         <View style={[styles.directionBox, { borderColor: c.divider, backgroundColor: c.subtle }]}>
-          <Text style={[theme.typography.metadata, { color: c.muted }]}>Dirección</Text>
+          <SectionLabel label="Dirección" />
           <Text style={[theme.typography.label, { color: c.text, marginTop: 2 }]} numberOfLines={3}>
             {`De ${originTitle} a ${destinationTitle}`}
           </Text>
@@ -378,13 +369,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
 
 const styles = StyleSheet.create({
   group: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
-  radioRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12,
-    minHeight: 52, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  radioRowLast: { borderBottomWidth: 0 },
-  radioOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  radioDot: { width: 10, height: 10, borderRadius: 5 },
+  radioRow: { borderRadius: 0, paddingHorizontal: 12 },
   directionBox: { borderWidth: 1, borderRadius: 8, padding: 12 },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   retryButton: { paddingHorizontal: 10 },

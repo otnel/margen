@@ -28,8 +28,15 @@ describe('grafo', () => {
     const e2 = createEdge({ id: 'e2', workspaceId: 'w', sourceId: 'c', targetId: 'a', type: 'complemento' });
     expect(isConnected([e1, e2], 'b', 'a')).toBe(true);
     expect(connectionCounts([e1, e2]).get('a')).toBe(2);
-    const titles = new Map([['a', 'Nota A'], ['b', 'Nota B']]);
-    expect(describeEdge(e1, titles)).toBe('Nota A → Nota B (Pregunta)');
+    const titles = new Map([['a', 'Nota A'], ['b', 'Nota B'], ['c', 'Nota C']]);
+    expect(describeEdge(e1, titles)).toBe('De Nota A a Nota B (Pregunta)');
+    expect(describeEdge(e2, titles)).toBe('Enlace mutuo: Nota A y Nota C (Complemento)');
+  });
+  test('describeEdge describe referencias con lenguaje natural', () => {
+    const titles = new Map([['a', 'Hotel'], ['b', 'Ciudad']]);
+    const base = createEdge({ id: 'e', workspaceId: 'w', sourceId: 'a', targetId: 'b', type: 'relacionada' });
+    expect(describeEdge({ ...base, reference: 'mutual' }, titles)).toBe('Hotel y Ciudad se enlazan entre sí');
+    expect(describeEdge({ ...base, reference: 'single', directed: true }, titles)).toBe('Hotel enlaza a Ciudad');
   });
 });
 

@@ -55,6 +55,8 @@ export interface SketchInstrumentsApi {
   selectElement: (el: GeometryElement | null) => void;
   syncElementForm: (el: GeometryElement | null) => void;
   clearSelection: () => void;
+  /** Descarta selección, formulario y errores de instrumentos (p. ej. al limpiar el boceto). */
+  resetInstruments: () => void;
   updateElementField: (key: keyof ElementForm, value: string) => void;
   applyElementChanges: () => void;
   deleteSelectedElement: () => void;
@@ -126,7 +128,7 @@ export function useSketchInstruments({
     const y = parseNum(next.y);
     const r = parseNum(next.r);
     if (x === null || y === null || r === null) {
-      setCompassError('Introduce números válidos en centro y radio.');
+      setCompassError('Introduce un centro y un radio válidos.');
       return;
     }
     let startDeg = base.startDeg;
@@ -173,7 +175,7 @@ export function useSketchInstruments({
       commitDoc(addElement(docRef.current, el));
       haptics.impactLight();
     } catch (e) {
-      setCompassError(e instanceof Error ? e.message : 'No se pudo crear el elemento.');
+      setCompassError(e instanceof Error ? e.message : 'No se pudo añadir el elemento al boceto.');
     }
   }, [commitDoc, docRef]);
 
@@ -185,7 +187,7 @@ export function useSketchInstruments({
       commitDoc(addElement(docRef.current, el));
       haptics.impactLight();
     } catch (e) {
-      setRulerError(e instanceof Error ? e.message : 'No se pudo crear el segmento.');
+      setRulerError(e instanceof Error ? e.message : 'No se pudo añadir el segmento al boceto.');
     }
   }, [commitDoc, docRef]);
 
@@ -201,7 +203,7 @@ export function useSketchInstruments({
       setProtractorError(null);
       haptics.impactLight();
     } catch (e) {
-      setProtractorError(e instanceof Error ? e.message : 'No se pudo crear el arco.');
+      setProtractorError(e instanceof Error ? e.message : 'No se pudo añadir el arco al boceto.');
     }
   }, [commitDoc, docRef]);
 
@@ -217,6 +219,15 @@ export function useSketchInstruments({
   }, []);
 
   const clearSelection = useCallback(() => selectElement(null), [selectElement]);
+
+  const resetInstruments = useCallback(() => {
+    setSelectedElementId(null);
+    setElementForm(null);
+    setElementError(null);
+    setRulerError(null);
+    setCompassError(null);
+    setProtractorError(null);
+  }, []);
 
   const selectedElement = useMemo(
     () => (selectedElementId ? doc.elements.find((el) => el.id === selectedElementId) ?? null : null),
@@ -239,7 +250,7 @@ export function useSketchInstruments({
       setElementError(null);
       haptics.impactLight();
     } catch (e) {
-      setElementError(e instanceof Error ? e.message : 'Valores inválidos.');
+      setElementError(e instanceof Error ? e.message : 'No se pudo actualizar el elemento.');
     }
   }, [commitDoc, docRef, elementForm, selectedElementId]);
 
@@ -294,6 +305,7 @@ export function useSketchInstruments({
     selectElement,
     syncElementForm,
     clearSelection,
+    resetInstruments,
     updateElementField,
     applyElementChanges,
     deleteSelectedElement,

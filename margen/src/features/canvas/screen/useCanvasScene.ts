@@ -120,9 +120,13 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
   }, [focusedEdgeId, relationPopover, selectedIds, connectMode, connectDragSourceId, suggestionFlow, drawnEdges]);
 
   const routeCache = useMemo(() => new RouteCache(2048), []);
+  const routeRevisionCacheRef = useRef<{ spatialIndex: SpatialIndex; edgeCount: number; hash: string } | null>(null);
   const routeRevision = useMemo(() => {
     // Overview routes use their own marker-level cache; skip hashing every rect.
     if (detail === 'overview') return `${spatialIndex.rects.size}:${edges.length}:overview`;
+    const cached = routeRevisionCacheRef.current;
+    // Reuse the hash across detail/compact toggles for the same layout/graph.
+    if (cached && cached.spatialIndex === spatialIndex && cached.edgeCount === edges.length) return cached.hash;
     // Hash the indexed rectangles (x, y, measured width/height) instead of only
     // placement: note moves, height measurements and composition width changes
     // all invalidate cached routes, while pan/zoom reuse the same revision.
@@ -133,7 +137,9 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
       hash = (hash * 31 + Math.round(r.w * 10)) | 0;
       hash = (hash * 31 + Math.round(r.h * 10)) | 0;
     }
-    return `${spatialIndex.rects.size}:${edges.length}:${hash}`;
+    const revision = `${spatialIndex.rects.size}:${edges.length}:${hash}`;
+    routeRevisionCacheRef.current = { spatialIndex, edgeCount: edges.length, hash: revision };
+    return revision;
   }, [spatialIndex, edges.length, detail]);
 
   const routes = useMemo(
@@ -240,9 +246,18 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
   }, [camZ]);
 
   const counts = useMemo(() => connectionCounts(drawnEdges), [drawnEdges]);
-  const movingNote = movingNoteId ? notes.find((n) => n.id === movingNoteId) ?? null : null;
-  const relationEdge = relationPopover ? edges.find((e) => e.id === relationPopover.edgeId) ?? null : null;
-  const noteMenuNote = noteMenu ? notes.find((n) => n.id === noteMenu.noteId) ?? null : null;
+  const movingNote = useMemo(
+    () => (movingNoteId ? notes.find((n) => n.id === movingNoteId) ?? null : null),
+    [notes, movingNoteId],
+  );
+  const relationEdge = useMemo(
+    () => (relationPopover ? edges.find((e) => e.id === relationPopover.edgeId) ?? null : null),
+    [edges, relationPopover],
+  );
+  const noteMenuNote = useMemo(
+    () => (noteMenu ? notes.find((n) => n.id === noteMenu.noteId) ?? null : null),
+    [notes, noteMenu],
+  );
 
   const relationAnchor = useMemo(() => {
     if (!relationPopover || !relationEdge) return null;
@@ -264,10 +279,13 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     return { x: r.x * z + renderCamera.x, y: r.y * z + renderCamera.y, w: r.w * z, h: r.h * z };
   }, [noteMenu, noteMenuNote, renderLevel, renderCamera.x, renderCamera.y, renderCamera.z]);
 
-  const connectTargetId = useMemo(() => {
-    if (!connectDrag) return null;
-    return findNoteAtWorld(connectDrag.x, connectDrag.y, connectDrag.sourceId)?.id ?? null;
-  }, [connectDrag, findNoteAtWorld]);
+  // El destino se resuelve una sola vez en handleConnectDragMove; esa ref se
+  // actualiza antes del setConnectDrag que provoca este render.
+  const connectTargetRef = useRef<string | null>(null);
+  const connectTargetId = useMemo(
+    () => (connectDrag ? connectTargetRef.current : null),
+    [connectDrag, connectTargetRef],
+  );
 
   const selectedHandleNote = useMemo(() => {
     if (movingNoteId || suggestionFlow || relationPopover || sheet) return null;
@@ -300,7 +318,10 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     };
   }, [suggestionFlow, notes, edges]);
 
-  const suggestionLine = suggestionView ? { sourceId: suggestionView.sourceId, targetId: suggestionView.targetId } : null;
+  const suggestionLine = useMemo(
+    () => (suggestionView ? { sourceId: suggestionView.sourceId, targetId: suggestionView.targetId } : null),
+    [suggestionView],
+  );
 
   return {
     spatialIndex,
@@ -332,6 +353,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     relationAnchor,
     noteMenuAnchor,
     connectTargetId,
+    connectTargetRef,
     selectedHandleNote,
     connectHandleInfo,
     suggestionView,

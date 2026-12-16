@@ -3,6 +3,8 @@ import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewS
 import { useTheme } from '@/design/theme';
 import { controlPressedOpacity, radius } from '@/design/tokens';
 import { IconButton } from '@/components/buttons';
+import { ChoiceChip } from '@/components/ChoiceChip';
+import { SectionLabel } from '@/components/SectionLabel';
 import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER } from '@/domain/graph';
 import type { Edge, EdgeType, NoteWithPlacement } from '@/domain/types';
@@ -56,7 +58,7 @@ interface RelationPopoverProps {
 }
 
 const POPOVER_W = 300;
-const POPOVER_H = 366;
+const POPOVER_H = 352;
 
 /** Control contextual de una relación: tipo, dirección y quitar. Sustituye formularios y hojas. */
 export function RelationPopover({ state, edges, notes, anchor, onChangeType, onSwapDirection, onRemove, onClose, onRequestClose }: RelationPopoverProps) {
@@ -116,34 +118,19 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
           </FocusPressable>
         ) : null}
       </View>
-      <Text style={[theme.typography.metadata, { color: c.muted, marginHorizontal: 12, marginBottom: 5 }]}>Tipo de relación</Text>
+      <SectionLabel label="Tipo de relación" style={styles.typeLabel} />
       <View style={styles.types} accessibilityRole="radiogroup" accessibilityLabel="Tipo de relación">
         {EDGE_TYPE_ORDER.map((type) => {
           const opt = EDGE_TYPE_INFO[type];
           const checked = type === currentType;
           return (
-            <FocusPressable
+            <ChoiceChip
               key={type}
-              focusColor={c.accent}
-              accessibilityRole="radio"
-              accessibilityState={{ checked }}
-              accessibilityLabel={`${opt.label}. ${opt.description}`}
+              label={opt.label}
+              selected={checked}
               onPress={() => { onChangeType(type); announce(`Tipo de relación: ${opt.label}`); }}
-              android_ripple={{ color: c.subtle }}
-              style={(pressed) => [
-                styles.typeChip,
-                {
-                  minHeight: touchMin,
-                  borderColor: checked ? c.accent : c.controlBorder,
-                  backgroundColor: checked ? c.accentSoft : pressed ? c.subtle : c.surface,
-                  opacity: pressed ? controlPressedOpacity : 1,
-                },
-              ]}
-            >
-              <Text style={[theme.typography.metadata, { color: checked ? c.accent : c.text, fontWeight: checked ? '600' : '500', textAlign: 'center' }]} numberOfLines={2}>
-                {opt.label}
-              </Text>
-            </FocusPressable>
+              style={styles.typeChip}
+            />
           );
         })}
       </View>
@@ -191,17 +178,14 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   swapBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: radius.control, borderWidth: 1 },
+  typeLabel: { marginHorizontal: 10, marginBottom: 5 },
   types: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 10 },
   typeChip: {
-    width: '48%',
     flexGrow: 1,
+    flexBasis: '46%',
+    maxWidth: '100%',
     minHeight: 44,
-    borderWidth: 1,
-    borderRadius: radius.control,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 4,
+    paddingHorizontal: 8,
   },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingTop: 10, paddingBottom: 6, gap: 8 },
   removeBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, borderRadius: radius.control },

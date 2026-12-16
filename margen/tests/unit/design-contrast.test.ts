@@ -162,6 +162,10 @@ describe('design tokens', () => {
     expect(motion.slow).toBe(280);
     expect(radius.control).toBe(8);
     expect(radius.md).toBe(8);
+    expect(radius.card).toBe(12);
+    expect(radius.lg).toBe(12);
+    expect(radius.pill).toBe(999);
+    expect(radius.full).toBe(999);
     expect(radius.sheet).toBe(20);
     expect(layout).toEqual({ maxReadingColumn: 720, editorPadding: 24, sheetMaxWidth: 520 });
   });

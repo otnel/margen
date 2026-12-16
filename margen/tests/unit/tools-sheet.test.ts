@@ -50,9 +50,24 @@ describe('ToolsSheet', () => {
       expect(source).toContain(label);
     }
     expect(source).toContain('TOOLS_VISIBLE_DUPLICATES');
-    expect(source).toContain('accessibilityRole="header"');
     expect(source).toContain('accessibilityLabel');
+    expect(source).toContain('Abrir etiqueta ${tag.label}. ${formatNoteCount(tag.count)}');
+    expect(source).toContain('Nueva nota con plantilla ${template.label}. ${template.description}');
+    expect(source).toContain('Localizar ${title} en el lienzo');
+    expect(source).toContain('testID="tools-sheet"');
+    expect(source).toContain('testID="tools-duplicates-more"');
     expect(source).toContain('touchTargetAndroid');
     expect(source).toContain('minimumTarget');
+  });
+
+  test('adopta el kit compartido para secciones y estadísticas', () => {
+    expect(source).toContain("from '@/components/SectionLabel'");
+    expect(source).toContain("from '@/components/StatTile'");
+    for (const label of ['Resumen', 'Etiquetas', 'Plantillas', 'Duplicados', 'Más conectadas']) {
+      expect(source).toContain(`<SectionLabel label="${label}" />`);
+    }
+    expect(source).toContain('<StatTile');
+    expect(source).toContain('buildToolsStats');
+    expect(source).not.toContain('SectionHeading');
   });
 });

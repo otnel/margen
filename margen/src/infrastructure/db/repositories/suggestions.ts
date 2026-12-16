@@ -1,6 +1,6 @@
 import { getDb, isFtsAvailable, withWriteTransaction } from '../database';
 import { buildAnyTermFtsQuery } from '../schema';
-import { canvasEdges } from '@/domain/knowledge';
+import { noteLinks } from '@/domain/knowledge';
 import { createEdge } from '@/domain/graph';
 import {
   extractTerms,
@@ -8,8 +8,9 @@ import {
   draftToSuggestion,
   type SuggestionDraft,
 } from '@/domain/suggestions';
-import type { Edge, Note, Suggestion } from '@/domain/types';
-import { nowIso, mapEdge, mapSuggestion, type EdgeRow, type SuggestionRow } from './internal';
+import { normalizeText } from '@/domain/text';
+import type { Edge, Suggestion } from '@/domain/types';
+import { nowIso, mapSuggestion, type EdgeRow, type SuggestionRow } from './internal';
 
 export async function listSuggestions(workspaceId: string): Promise<Suggestion[]> {
   const rows = await getDb().getAllAsync<SuggestionRow>('SELECT * FROM suggestions WHERE workspace_id = ? ORDER BY created_at DESC', [workspaceId]);
@@ -34,11 +35,22 @@ interface SuggestionCandidateRow {
   created_at: string;
 }
 
+/** Prefiltro barato: una candidata sin ningún término de la fuente nunca puede puntuar. */
+function sharesAnySourceTerm(body: string, terms: readonly string[]): boolean {
+  const normalized = normalizeText(body);
+  for (const term of terms) {
+    if (normalized.includes(term)) return true;
+  }
+  return false;
+}
+
 async function loadSuggestionCandidates(
   workspaceId: string,
   sourceId: string,
   sourceBody: string,
 ): Promise<SuggestionCandidateRow[]> {
+  const terms = extractTerms(sourceBody);
+  if (!terms.length) return [];
   const db = getDb();
   const picked = new Map<string, SuggestionCandidateRow>();
   const add = (row: SuggestionCandidateRow) => {
@@ -47,7 +59,7 @@ async function loadSuggestionCandidates(
   };
 
   if (isFtsAvailable()) {
-    const match = buildAnyTermFtsQuery(extractTerms(sourceBody));
+    const match = buildAnyTermFtsQuery(terms);
     if (match) {
       try {
         const rows = await db.getAllAsync<SuggestionCandidateRow>(
@@ -74,7 +86,8 @@ async function loadSuggestionCandidates(
     );
     for (const row of rows) add(row);
   }
-  return [...picked.values()];
+  // Se filtra después de llenar el cupo: no altera qué candidatas entraron por límite/recencia.
+  return [...picked.values()].filter((row) => sharesAnySourceTerm(row.body, terms));
 }
 
 /**
@@ -97,29 +110,34 @@ export async function createSuggestionsForNote(workspaceId: string, sourceId: st
       [sourceId, workspaceId],
     );
     if (!sourceRow) throw new Error('La nota ya no está disponible en este espacio.');
+    // UNION ALL usa idx_edges_source / idx_edges_target en vez de filtrar todas las aristas del espacio.
     const edgeRows = await txn.getAllAsync<EdgeRow>(
-      'SELECT * FROM edges WHERE workspace_id = ? AND (source_id = ? OR target_id = ?)',
-      [workspaceId, sourceId, sourceId],
+      `SELECT * FROM edges WHERE workspace_id = ? AND source_id = ?
+       UNION ALL
+       SELECT * FROM edges WHERE workspace_id = ? AND target_id = ? AND source_id <> ?`,
+      [workspaceId, sourceId, workspaceId, sourceId, sourceId],
     );
+    // Las aceptadas ya no bloquean; el índice (workspace_id, status) evita recorrerlos.
     const suggestionRows = await txn.getAllAsync<SuggestionRow>(
-      'SELECT * FROM suggestions WHERE workspace_id = ? AND source_id = ?',
+      "SELECT * FROM suggestions WHERE workspace_id = ? AND source_id = ? AND status IN ('pending', 'rejected')",
       [workspaceId, sourceId],
     );
-    const canvasNotes: Note[] = [
-      {
-        id: sourceRow.id, workspaceId: sourceRow.workspace_id, bodyFormat: 'markdown', body: sourceRow.body,
-        preview: '', revision: sourceRow.revision, createdAt: sourceRow.created_at, updatedAt: '',
-      },
-      ...candidates.map((candidate) => ({
-        id: candidate.id, workspaceId: candidate.workspace_id, bodyFormat: 'markdown' as const, body: candidate.body,
-        preview: '', revision: candidate.revision, createdAt: candidate.created_at, updatedAt: '',
-      })),
-    ];
     // Precalcular conjuntos evita recorrer aristas y sugerencias por cada candidato dentro de generateSuggestions.
     const connected = new Set<string>();
-    for (const edge of canvasEdges(canvasNotes, edgeRows.map(mapEdge))) {
-      if (edge.sourceId === sourceRow.id) connected.add(edge.targetId);
-      if (edge.targetId === sourceRow.id) connected.add(edge.sourceId);
+    for (const edge of edgeRows) {
+      if (edge.source_id === sourceRow.id) connected.add(edge.target_id);
+      if (edge.target_id === sourceRow.id) connected.add(edge.source_id);
+    }
+    // Solo los enlaces que tocan la fuente afectan la elegibilidad; el resto del grafo no se construye.
+    if (sourceRow.body.includes('nota://')) {
+      const candidateIds = new Set(candidates.map((candidate) => candidate.id));
+      for (const targetId of noteLinks(sourceRow.body).targets) {
+        if (targetId !== sourceRow.id && candidateIds.has(targetId)) connected.add(targetId);
+      }
+    }
+    for (const candidate of candidates) {
+      if (!candidate.body.includes('nota://')) continue;
+      if (noteLinks(candidate.body).targets.has(sourceRow.id)) connected.add(candidate.id);
     }
     const pendingTargets = new Set<string>();
     const rejected = new Set<string>();
@@ -211,11 +229,14 @@ export async function setSuggestionStatus(
       provenance: 'sugerencia',
       createdAt: now,
     });
-    const existing = await txn.getAllAsync<{ id: string }>(
-      'SELECT id FROM edges WHERE workspace_id = ? AND ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))',
-      [workspaceId, edge.sourceId, edge.targetId, edge.targetId, edge.sourceId],
+    const existing = await txn.getFirstAsync<{ id: string }>(
+      `SELECT id FROM edges WHERE workspace_id = ? AND source_id = ? AND target_id = ?
+       UNION ALL
+       SELECT id FROM edges WHERE workspace_id = ? AND source_id = ? AND target_id = ?
+       LIMIT 1`,
+      [workspaceId, edge.sourceId, edge.targetId, workspaceId, edge.targetId, edge.sourceId],
     );
-    if (existing.length) throw new Error('Ya existe una conexión entre estas notas.');
+    if (existing) throw new Error('Ya existe una conexión entre estas notas.');
     await txn.runAsync(
       'INSERT INTO edges (id, workspace_id, source_id, target_id, type, directed, provenance, dedup_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [edge.id, edge.workspaceId, edge.sourceId, edge.targetId, edge.type, edge.directed ? 1 : 0, edge.provenance, `${edge.directed ? 'd' : 'u'}:${edge.sourceId}:${edge.targetId}`, edge.createdAt],

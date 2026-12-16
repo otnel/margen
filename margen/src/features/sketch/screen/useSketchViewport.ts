@@ -37,17 +37,25 @@ export function useSketchViewport(options: {
   const canvasSizeRef = useRef({ w: 0, h: 0 });
   const containerOriginRef = useRef<Point>({ x: 0, y: 0 });
   const fittedRef = useRef(false);
+  const layoutRafRef = useRef<number | null>(null);
+  const pendingFitRef = useRef(false);
 
-  useEffect(() => {
-    viewRef.current = view;
-  }, [view]);
+  useEffect(() => () => {
+    if (layoutRafRef.current !== null) {
+      cancelAnimationFrame(layoutRafRef.current);
+      layoutRafRef.current = null;
+    }
+  }, []);
 
   const applyView = useCallback((next: SketchViewState) => {
+    const prev = viewRef.current;
     const clamped: SketchViewState = {
       scale: clamp(next.scale, MIN_SKETCH_SCALE, MAX_SKETCH_SCALE),
       tx: next.tx,
       ty: next.ty,
     };
+    // Un pan/pinch frenado en los topes no debe re-renderizar con los mismos valores.
+    if (prev.scale === clamped.scale && prev.tx === clamped.tx && prev.ty === clamped.ty) return;
     viewRef.current = clamped;
     setView(clamped);
   }, []);
@@ -69,15 +77,22 @@ export function useSketchViewport(options: {
     const { width, height } = e.nativeEvent.layout;
     canvasSizeRef.current = { w: width, h: height };
     setCanvasSize((prev) => (prev.w === width && prev.h === height ? prev : { w: width, h: height }));
-    requestAnimationFrame(() => {
+    if (!fittedRef.current && loaded && width > 0 && height > 0) {
+      fittedRef.current = true;
+      pendingFitRef.current = true;
+    }
+    if (layoutRafRef.current !== null) cancelAnimationFrame(layoutRafRef.current);
+    // Un solo rAF por frame: mide el origen y, si toca, ajusta la vista.
+    layoutRafRef.current = requestAnimationFrame(() => {
+      layoutRafRef.current = null;
       canvasRef.current?.measureInWindow((x, y) => {
         containerOriginRef.current = { x, y };
       });
+      if (pendingFitRef.current) {
+        pendingFitRef.current = false;
+        fitView();
+      }
     });
-    if (!fittedRef.current && loaded && width > 0 && height > 0) {
-      fittedRef.current = true;
-      requestAnimationFrame(() => fitView());
-    }
   }, [fitView, loaded]);
 
   useEffect(() => {

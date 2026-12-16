@@ -11,12 +11,16 @@ import type { NoteWithPlacement } from '@/domain/types';
 import * as haptics from '@/design/haptics';
 import { deleteNote, saveNote, updatePlacement } from '@/infrastructure/db/repository';
 import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
+import { arrangeInGrid, gridColumnsForViewport } from '@/features/canvas/arrange';
 import { estimateNodeHeight, findFreeSpot } from '@/features/canvas/layout';
 import { DEFAULT_NOTE_WIDTH } from './constants';
 import type { SheetName } from './types';
 import type { CanvasCamera } from './useCanvasCamera';
 import type { CanvasSession } from './useCanvasSession';
 import type { CanvasState } from './useCanvasState';
+
+/** Desplazamiento de la copia respecto a la nota original al duplicar. */
+const DUPLICATE_OFFSET = 32;
 
 interface UseCanvasActionsOptions {
   router: ReturnType<typeof useRouter>;
@@ -295,6 +299,21 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setSelectedIds(new Set());
   }, [setSelectedIds, setSelectionMode]);
 
+  const selectAllNotes = useCallback(() => {
+    const ids = notesRef.current.map((note) => note.id);
+    if (!ids.length) return;
+    setSelectionMode(true);
+    setSuggestionFlow(null);
+    setSelectedIds(new Set(ids));
+    setSheet(null);
+    haptics.selection();
+  }, [notesRef, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow]);
+
+  const deselectAllNotes = useCallback(() => {
+    setSelectedIds(new Set());
+    haptics.selection();
+  }, [setSelectedIds]);
+
   const startMoving = useCallback((id: string) => {
     setSheet(null);
     setSuggestionFlow(null);
@@ -408,6 +427,52 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     }
   }, [camX, camY, camZ, loadingRef, notesRef, notice, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
 
+  const duplicateNote = useCallback(async (source: NoteWithPlacement) => {
+    const wid = workspaceIdRef.current;
+    if (!wid || loadingRef.current) return;
+    const original = notesRef.current.find((note) => note.id === source.id) ?? source;
+    const width = original.placement.width > 0 ? original.placement.width : DEFAULT_NOTE_WIDTH;
+    const height = original.placement.height > 20 ? original.placement.height : estimateNodeHeight(original);
+    const spot = findFreeSpot(
+      notesRef.current,
+      original.placement.x + DUPLICATE_OFFSET,
+      original.placement.y + DUPLICATE_OFFSET,
+      width,
+      height,
+    );
+    const id = newId('note');
+    setNoteMenu(null);
+    try {
+      await saveNote({
+        id,
+        workspaceId: wid,
+        body: original.body,
+        initialPlacement: { x: spot.x, y: spot.y, width, height },
+      });
+      if (workspaceIdRef.current !== wid) return;
+      setSuggestionFlow(null);
+      setMovingNoteId(null);
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      setConnectMode(null);
+      setConnectDrag(null);
+      setRelationPopover(null);
+      setNoteMenu(null);
+      setFocusedEdgeId(null);
+      setSearchTag(null);
+      setStatsNoteId(null);
+      setSheet(null);
+      await refreshGraph();
+      if (workspaceIdRef.current !== wid) return;
+      showToast('Nota duplicada.');
+    } catch (e) {
+      notice({
+        title: 'No se pudo duplicar la nota',
+        message: e instanceof Error ? e.message : 'Intenta de nuevo.',
+      });
+    }
+  }, [loadingRef, notice, notesRef, refreshGraph, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSearchTag, setSelectedIds, setSelectionMode, setSheet, setStatsNoteId, setSuggestionFlow, showToast, workspaceIdRef]);
+
   const createNoteFromTemplate = useCallback(async (templateId: string) => {
     if (creatingTemplateNoteRef.current) return;
     const wid = workspaceIdRef.current;
@@ -517,6 +582,48 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     fitView();
   }, [fitView, menuPointRef, setSheet]);
 
+  const zoomResetFromMenu = useCallback(() => {
+    menuPointRef.current = null;
+    setSheet(null);
+    const vp = viewportRef.current;
+    const cx = vp.width / 2;
+    const cy = vp.height / 2;
+    const z0 = camZ.value;
+    if (Math.abs(z0 - 1) < 0.001) return;
+    const k = 1 / z0;
+    applyCamera({ z: 1, x: cx - (cx - camX.value) * k, y: cy - (cy - camY.value) * k }, true, true);
+  }, [applyCamera, camX, camY, camZ, menuPointRef, setSheet, viewportRef]);
+
+  const arrangeNotesInGrid = useCallback(async () => {
+    const wid = workspaceIdRef.current;
+    if (!wid || loadingRef.current) return;
+    menuPointRef.current = null;
+    setSheet(null);
+    const current = notesRef.current;
+    if (!current.length) return;
+    const columns = gridColumnsForViewport(viewportRef.current, current.length);
+    const arranged = arrangeInGrid(current, { columns });
+    const moved = arranged.filter((note, index) => {
+      const previous = current[index];
+      return !previous || previous.placement.x !== note.placement.x || previous.placement.y !== note.placement.y;
+    });
+    if (!moved.length) {
+      showToast('Las notas ya están alineadas.');
+      return;
+    }
+    notesRef.current = arranged;
+    setNotes(arranged);
+    try {
+      await Promise.all(moved.map((note) => updatePlacement(note.id, wid, { x: note.placement.x, y: note.placement.y })));
+      if (workspaceIdRef.current === wid) showToast('Notas alineadas en cuadrícula.');
+    } catch (e) {
+      if (workspaceIdRef.current !== wid) return;
+      notesRef.current = current;
+      setNotes(current);
+      showToast(e instanceof Error ? e.message : 'No se pudo guardar la cuadrícula.');
+    }
+  }, [loadingRef, menuPointRef, notesRef, setNotes, setSheet, showToast, viewportRef, workspaceIdRef]);
+
   return {
     openNote,
     openNewNoteAt,
@@ -540,11 +647,14 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     toggleSelectFromOutline,
     beginSelectionMode,
     exitSelection,
+    selectAllNotes,
+    deselectAllNotes,
     startMoving,
     finishMoving,
     moveNoteBy,
     confirmDeleteNote,
     copyReference,
+    duplicateNote,
     createLinkedNote,
     showNoteStats,
     closeNoteStats,
@@ -552,7 +662,9 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     exportWorkspace,
     exportNeighbors,
     zoomFromMenu,
+    zoomResetFromMenu,
     fitFromMenu,
+    arrangeNotesInGrid,
   };
 }
 
