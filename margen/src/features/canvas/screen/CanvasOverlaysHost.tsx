@@ -2,8 +2,10 @@ import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { Theme } from '@/design/theme';
+import { radius } from '@/design/tokens';
 import { Button, IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
+import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
 import { HintChip } from '@/features/canvas/CanvasOverlays';
@@ -47,6 +49,7 @@ export function CanvasOverlaysHost({
   onExportSelected, onExitSelection,
 }: CanvasOverlaysHostProps) {
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   return (
     <>
       {!loading && !loadError && notesCount === 0 ? (
@@ -55,30 +58,46 @@ export function CanvasOverlaysHost({
             accessibilityRole="button"
             accessibilityLabel="Toca para escribir. Crear nueva nota"
             onPress={onCreateNoteCentered}
-            style={({ pressed }) => [styles.hintButton, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+            onFocus={onFocus}
+            onBlur={onBlur}
+            style={({ pressed }) => [
+              styles.hintButton,
+              { backgroundColor: pressed ? c.subtle : 'transparent' },
+              focusRingStyle(c.accent, focused, 2),
+            ]}
           >
-            <Text style={[theme.typography.noteBody, { color: c.muted, fontSize: 16 }]}>Toca para escribir</Text>
+            <Text style={[theme.typography.canvasHint, { color: c.muted }]}>Toca para escribir</Text>
           </Pressable>
         </View>
       ) : null}
 
       {loading ? (
-        <View style={styles.centerOverlay} pointerEvents="none">
-          <ActivityIndicator color={c.muted} />
+        <View style={styles.centerOverlay} pointerEvents="none" accessible accessibilityRole="progressbar" accessibilityLabel="Cargando espacio">
+          <ActivityIndicator color={c.muted} accessible={false} />
         </View>
       ) : null}
 
       {loadError ? (
         <View style={[styles.centerOverlay, { backgroundColor: c.canvas, padding: 24 }]}>
-          <Text style={[theme.typography.noteHeading, { color: c.text, textAlign: 'center', marginBottom: 8, fontSize: 21 }]}>No se pudo abrir el espacio</Text>
+          <Text style={[theme.typography.sheetTitle, { color: c.text, textAlign: 'center', marginBottom: 8 }]}>No se pudo abrir el espacio</Text>
           <Text style={[theme.typography.noteBody, { color: c.muted, textAlign: 'center', marginBottom: 16 }]}>{loadError}</Text>
           <Button label="Reintentar" variant="primary" onPress={onRetry} />
         </View>
       ) : null}
 
       {suggestionView && !selectionMode && !movingNoteId && !loading ? (
-        <View style={[styles.suggestionWrap, { bottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
-          <View style={[styles.suggestionCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
+        <View
+          style={[
+            styles.suggestionWrap,
+            {
+              bottom: Math.max(insets.bottom, 12) + 8,
+              paddingLeft: Math.max(insets.left, 20),
+              paddingRight: Math.max(insets.right, 20),
+            },
+          ]}
+          pointerEvents="box-none"
+        >
+          <View style={[styles.suggestionCard, { backgroundColor: c.surface, borderColor: c.controlBorder }]} accessibilityLiveRegion="polite">
             <View style={styles.suggestionHead}>
               <Icon name="sparkle" size={16} color={c.accent} />
               <Text style={[theme.typography.caption, { color: c.accent, fontWeight: '700', flex: 1 }]}>
@@ -86,7 +105,7 @@ export function CanvasOverlaysHost({
               </Text>
               <IconButton icon="close" label="Ignorar sugerencias" onPress={onDismissSuggestion} size={36} iconSize={18} disabled={suggestBusy} />
             </View>
-            <Text style={[theme.typography.label, { color: c.text, fontSize: 15 }]} numberOfLines={2}>{suggestionView.targetTitle}</Text>
+            <Text style={[theme.typography.rowLabel, { color: c.text }]} numberOfLines={2}>{suggestionView.targetTitle}</Text>
             <Text style={[theme.typography.metadata, { color: c.muted }]}>{suggestionView.current.reason} Motor local por palabras clave; revisa antes de aceptar.</Text>
             <View style={styles.suggestionActions}>
               <Button label="Rechazar" onPress={() => onSuggestionDecision(false)} disabled={suggestBusy} style={{ flex: 1 }} />
@@ -97,12 +116,26 @@ export function CanvasOverlaysHost({
       ) : null}
 
       {movingNote && !selectionMode ? (
-        <View style={[styles.padWrap, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
-          <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.divider }]}>
+        <View
+          style={[
+            styles.padWrap,
+            {
+              paddingBottom: Math.max(insets.bottom, 12) + 8,
+              paddingLeft: Math.max(insets.left, 20),
+              paddingRight: Math.max(insets.right, 20),
+            },
+          ]}
+          pointerEvents="box-none"
+        >
+          <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.controlBorder }]}>
             <View style={styles.padHead}>
               <View style={{ flex: 1 }}>
                 <Text style={[theme.typography.label, { color: c.text }]}>Mover nota</Text>
-                <Text style={[theme.typography.metadata, { color: c.muted }]} numberOfLines={1}>
+                <Text
+                  style={[theme.typography.metadata, { color: c.muted }]}
+                  numberOfLines={2}
+                  accessibilityLiveRegion="polite"
+                >
                   {truncate(deriveSummary(movingNote.body).title, 34)} · X {Math.round(movingNote.placement.x)} · Y {Math.round(movingNote.placement.y)}
                 </Text>
               </View>
@@ -123,13 +156,25 @@ export function CanvasOverlaysHost({
           label="Toca otra nota o arrastra el punto azul para conectar"
           actionLabel="Cancelar"
           bottomInset={insets.bottom}
+          leftInset={insets.left}
+          rightInset={insets.right}
           onAction={onCancelConnect}
         />
       ) : null}
 
       {selectionMode && !movingNote && !connectMode ? (
-        <View style={[styles.padWrap, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
-          <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.divider }]}>
+        <View
+          style={[
+            styles.padWrap,
+            {
+              paddingBottom: Math.max(insets.bottom, 12) + 8,
+              paddingLeft: Math.max(insets.left, 20),
+              paddingRight: Math.max(insets.right, 20),
+            },
+          ]}
+          pointerEvents="box-none"
+        >
+          <View style={[styles.padCard, { backgroundColor: c.surface, borderColor: c.controlBorder }]}>
             <Text style={[theme.typography.label, { color: c.text }]} accessibilityLiveRegion="polite">
               {selectedIds.size === 0 ? 'Toca notas para seleccionarlas' : `${selectedIds.size} ${selectedIds.size === 1 ? 'seleccionada' : 'seleccionadas'}`}
             </Text>
@@ -153,9 +198,15 @@ export function CanvasOverlaysHost({
       ) : null}
 
       {busyLabel ? (
-        <View style={[styles.busyOverlay, { backgroundColor: c.backdrop }]}>
-          <View style={[styles.busyCard, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
-            <ActivityIndicator color={c.muted} />
+        <View style={[styles.busyOverlay, { backgroundColor: c.backdrop }]} accessibilityViewIsModal>
+          <View
+            style={[styles.busyCard, { backgroundColor: c.surface, borderColor: c.controlBorder }]}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={busyLabel}
+            accessibilityLiveRegion="polite"
+          >
+            <ActivityIndicator color={c.muted} accessible={false} />
             <Text style={[theme.typography.label, { color: c.text, marginTop: 10 }]}>{busyLabel}</Text>
           </View>
         </View>
@@ -166,17 +217,17 @@ export function CanvasOverlaysHost({
 
 const styles = StyleSheet.create({
   hintWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  hintButton: { minHeight: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  hintButton: { minHeight: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg },
   centerOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   suggestionWrap: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 20, alignItems: 'center' },
-  suggestionCard: { width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 },
+  suggestionCard: { width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: radius.lg, padding: 12, gap: 6 },
   suggestionHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   suggestionActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   padWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, alignItems: 'center' },
-  padCard: { width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: 12, padding: 12, gap: 10 },
+  padCard: { width: '100%', maxWidth: 520, borderWidth: 1, borderRadius: radius.lg, padding: 12, gap: 10 },
   padHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   dpadRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 10 },
   selectionActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   busyOverlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 50 },
-  busyCard: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 20, alignItems: 'center', minWidth: 200 },
+  busyCard: { borderWidth: 1, borderRadius: radius.lg, paddingHorizontal: 24, paddingVertical: 20, alignItems: 'center', minWidth: 200 },
 });

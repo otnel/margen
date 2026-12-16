@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useSharedValue } from 'react-native-reanimated';
 import type { ConfirmOptions } from '@/components/Dialog';
 import type { ToastOptions } from '@/components/Toast';
 import { EDGE_TYPE_INFO, isConnected } from '@/domain/graph';
@@ -45,12 +46,22 @@ export function useCanvasConnections({
 
   const connectionPendingRef = useRef<{ token: number; wid: string } | null>(null);
   const connectionSeqRef = useRef(0);
+  const connectDragActiveRef = useRef(false);
+  const connectTargetRef = useRef<string | null>(null);
+  // Shared preview point (world coordinates) written on the UI thread by
+  // ConnectionHandle. EdgesLayer reads it directly; the JS state only holds
+  // the source id and coarse target changes, so dragging does not re-render
+  // the canvas every frame.
+  const previewX = useSharedValue(0);
+  const previewY = useSharedValue(0);
   const workspaceKey = workspace?.id ?? null;
 
   // Cambiar de espacio invalida cualquier conexión pendiente del espacio anterior.
   useEffect(() => {
     connectionSeqRef.current += 1;
     connectionPendingRef.current = null;
+    connectDragActiveRef.current = false;
+    connectTargetRef.current = null;
   }, [workspaceKey]);
 
   const upsertEdge = useCallback((edge: Edge) => {
@@ -105,6 +116,8 @@ export function useCanvasConnections({
   }, [edgesRef, loadingRef, notesRef, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, showToast, upsertEdge, workspaceIdRef]);
 
   const cancelConnectMode = useCallback(() => {
+    connectDragActiveRef.current = false;
+    connectTargetRef.current = null;
     setConnectMode(null);
     setConnectDrag(null);
     setSelectionMode(false);
@@ -126,15 +139,32 @@ export function useCanvasConnections({
     if (!note) return;
     setNoteMenu(null);
     const r = rectForNote(note, hitContextRef.current.renderLevel);
-    setConnectDrag({ sourceId: id, x: r.x + r.w, y: r.y + r.h / 2 });
+    const ax = r.x + r.w;
+    const ay = r.y + r.h / 2;
+    connectDragActiveRef.current = true;
+    connectTargetRef.current = null;
+    previewX.value = ax;
+    previewY.value = ay;
+    setConnectDrag({ sourceId: id, x: ax, y: ay });
     haptics.impactLight();
-  }, [hitContextRef, notesRef, setConnectDrag, setNoteMenu]);
+  }, [hitContextRef, notesRef, previewX, previewY, setConnectDrag, setNoteMenu]);
 
+  // Coarse target tracking: run the JS hit test only to detect when the
+  // hovered note changes, never to drive the preview position. The preview
+  // line itself is rendered from previewX/previewY on the UI thread.
   const handleConnectDragMove = useCallback((id: string, worldX: number, worldY: number) => {
+    if (!connectDragActiveRef.current) return;
+    const targetId = findNoteAtWorld(worldX, worldY, id)?.id ?? null;
+    if (targetId === connectTargetRef.current) return;
+    connectTargetRef.current = targetId;
     setConnectDrag((prev) => (prev && prev.sourceId === id ? { ...prev, x: worldX, y: worldY } : { sourceId: id, x: worldX, y: worldY }));
-  }, [setConnectDrag]);
+  }, [findNoteAtWorld, setConnectDrag]);
 
   const handleConnectDragEnd = useCallback((sourceId: string, worldX: number, worldY: number) => {
+    // A hardware-back cancellation clears the active flag before the gesture ends.
+    if (!connectDragActiveRef.current) return;
+    connectDragActiveRef.current = false;
+    connectTargetRef.current = null;
     const target = findNoteAtWorld(worldX, worldY, sourceId);
     setConnectDrag(null);
     haptics.impactLight();
@@ -150,6 +180,8 @@ export function useCanvasConnections({
   }, [finalizeConnection, findNoteAtWorld, setConnectDrag, setConnectMode, setSelectedIds, showToast]);
 
   const handleConnectDragCancel = useCallback(() => {
+    connectDragActiveRef.current = false;
+    connectTargetRef.current = null;
     setConnectDrag(null);
   }, [setConnectDrag]);
 
@@ -332,6 +364,8 @@ export function useCanvasConnections({
   }, [setFocusedEdgeId, setRelationPopover, showToast, upsertEdge]);
 
   return {
+    previewX,
+    previewY,
     finalizeConnection,
     cancelConnectMode,
     activateConnectHandle,

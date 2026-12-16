@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   compassGuideToElement,
+  createArc,
   createSegment,
   duplicateElement,
   rulerFromParams,
@@ -9,6 +10,8 @@ import {
 } from '@/domain/geometry';
 import { addElement, replaceElement } from '@/domain/sketch';
 import type { GeometryElement, SketchDocument } from '@/domain/types';
+import * as haptics from '@/design/haptics';
+import { protractorArcParams, type ProtractorMeasurement } from '../sketchTools';
 import {
   compassFormFromGuide,
   elementFromForm,
@@ -35,6 +38,9 @@ export interface SketchInstrumentsApi {
   compassRef: RefObject<CompassGuide | null>;
   compassForm: CompassForm;
   compassError: string | null;
+  protractorError: string | null;
+  addProtractorArc: (measurement: ProtractorMeasurement | null) => void;
+  clearProtractorError: () => void;
   selectedElementId: string | null;
   selectedElement: GeometryElement | null;
   elementForm: ElementForm | null;
@@ -70,6 +76,7 @@ export function useSketchInstruments({
   const [rulerError, setRulerError] = useState<string | null>(null);
   const [compassForm, setCompassForm] = useState<CompassForm>({ x: '', y: '', r: '', start: '-90', sweep: '180' });
   const [compassError, setCompassError] = useState<string | null>(null);
+  const [protractorError, setProtractorError] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [elementForm, setElementForm] = useState<ElementForm | null>(null);
   const [elementError, setElementError] = useState<string | null>(null);
@@ -164,6 +171,7 @@ export function useSketchInstruments({
     try {
       const el = compassGuideToElement(guide);
       commitDoc(addElement(docRef.current, el));
+      haptics.impactLight();
     } catch (e) {
       setCompassError(e instanceof Error ? e.message : 'No se pudo crear el elemento.');
     }
@@ -175,8 +183,25 @@ export function useSketchInstruments({
     try {
       const el = createSegment(guide.p1.x, guide.p1.y, guide.p2.x, guide.p2.y);
       commitDoc(addElement(docRef.current, el));
+      haptics.impactLight();
     } catch (e) {
       setRulerError(e instanceof Error ? e.message : 'No se pudo crear el segmento.');
+    }
+  }, [commitDoc, docRef]);
+
+  const clearProtractorError = useCallback(() => setProtractorError(null), []);
+
+  /** Confirma un arco con el centro/ángulo medidos por el transportador. */
+  const addProtractorArc = useCallback((measurement: ProtractorMeasurement | null) => {
+    if (!measurement) return;
+    try {
+      const params = protractorArcParams(measurement.vertex, measurement.from, measurement.to);
+      const el = createArc(params.cx, params.cy, params.r, params.startRad, params.sweepRad);
+      commitDoc(addElement(docRef.current, el));
+      setProtractorError(null);
+      haptics.impactLight();
+    } catch (e) {
+      setProtractorError(e instanceof Error ? e.message : 'No se pudo crear el arco.');
     }
   }, [commitDoc, docRef]);
 
@@ -212,6 +237,7 @@ export function useSketchInstruments({
       commitDoc(replaceElement(docRef.current, updated));
       setElementForm(elementToForm(updated));
       setElementError(null);
+      haptics.impactLight();
     } catch (e) {
       setElementError(e instanceof Error ? e.message : 'Valores inválidos.');
     }
@@ -226,6 +252,7 @@ export function useSketchInstruments({
     };
     commitDoc(next);
     selectElement(null);
+    haptics.impactLight();
   }, [commitDoc, docRef, selectElement, selectedElementId]);
 
   const duplicateSelectedElement = useCallback(() => {
@@ -238,6 +265,7 @@ export function useSketchInstruments({
     setSelectedElementId(copy.id);
     setElementForm(elementToForm(copy));
     setElementError(null);
+    haptics.impactLight();
   }, [commitDoc, docRef, selectedElementId]);
 
   return {
@@ -249,6 +277,9 @@ export function useSketchInstruments({
     compassRef,
     compassForm,
     compassError,
+    protractorError,
+    addProtractorArc,
+    clearProtractorError,
     selectedElementId,
     selectedElement,
     elementForm,

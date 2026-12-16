@@ -1,6 +1,7 @@
 import {
   DEG_TO_RAD,
   RAD_TO_DEG,
+  TAU,
   clamp,
   formatNumber,
   isFiniteBounds,
@@ -13,7 +14,7 @@ import {
   type Bounds,
   type Point,
 } from '../../domain/geometry';
-import type { SegmentElement } from '../../domain/types';
+import type { GeometryElement, SegmentElement } from '../../domain/types';
 
 function assertPoint(point: Point, name: string): void {
   if (!isFinitePoint(point)) throw new Error(`${name} necesita coordenadas finitas.`);
@@ -65,6 +66,15 @@ export function measureSegment(el: SegmentElement, unitLabel = 'u'): Measurement
   return measureBetween({ x: el.x1, y: el.y1 }, { x: el.x2, y: el.y2 }, unitLabel);
 }
 
+/**
+ * Medición directa de un objeto geométrico: longitud de un segmento o radio
+ * de un círculo/arco (medido desde el centro hasta el punto cardinal derecho).
+ */
+export function measureElement(el: GeometryElement, unitLabel = 'u'): Measurement {
+  if (el.type === 'segment') return measureSegment(el, unitLabel);
+  return measureBetween({ x: el.cx, y: el.cy }, { x: el.cx + el.r, y: el.cy }, unitLabel);
+}
+
 export interface ProtractorMeasurement {
   vertex: Point;
   from: Point;
@@ -108,6 +118,45 @@ export function pointAtAngle(origin: Point, angleDeg: number, length: number): P
   if (!isFiniteNumber(length) || length < 0) throw new Error('La longitud debe ser un número finito no negativo.');
   const rad = normalizeRad(angleDeg * DEG_TO_RAD);
   return { x: origin.x + Math.cos(rad) * length, y: origin.y + Math.sin(rad) * length };
+}
+
+export interface ProtractorArcParams {
+  cx: number;
+  cy: number;
+  r: number;
+  startRad: number;
+  sweepRad: number;
+}
+
+/**
+ * Parámetros de arco (centro, radio, ángulo inicial y barrido firmado menor o
+ * igual a 180°) a partir de un vértice y dos rayos. Sirve para confirmar con
+ * `createArc` un arco que coincide con el ángulo medido.
+ */
+export function protractorArcParams(
+  vertex: Point,
+  from: Point,
+  to: Point,
+  radius?: number,
+): ProtractorArcParams {
+  assertPoint(vertex, 'Vértice');
+  assertPoint(from, 'Origen del ángulo');
+  assertPoint(to, 'Destino del ángulo');
+  const ax = from.x - vertex.x;
+  const ay = from.y - vertex.y;
+  const bx = to.x - vertex.x;
+  const by = to.y - vertex.y;
+  const al = Math.hypot(ax, ay);
+  const bl = Math.hypot(bx, by);
+  if (al <= 1e-9 || bl <= 1e-9) throw new Error('El arco necesita dos rayos con longitud.');
+  const startRad = normalizeRad(Math.atan2(ay, ax));
+  let sweepRad = normalizeRad(Math.atan2(by, bx) - startRad);
+  if (sweepRad > Math.PI) sweepRad -= TAU;
+  if (Math.abs(sweepRad) < 1e-9) throw new Error('El ángulo del arco debe ser mayor que cero.');
+  const r = radius === undefined ? Math.min(al, bl) : radius;
+  if (!isFiniteNumber(r)) throw new Error('El radio del arco debe ser un número finito.');
+  if (r <= 0) throw new Error('El radio del arco debe ser mayor que cero.');
+  return { cx: vertex.x, cy: vertex.y, r, startRad, sweepRad };
 }
 
 export interface GridLines {

@@ -30,10 +30,13 @@ export interface SketchInstrumentMeta {
   label: string;
   hint: string;
 }
-export const sketchAuxToolMeta: Readonly<Record<SketchAuxTool, SketchInstrumentMeta>> = {
-  measure: { label: 'Medir', hint: 'Mide la distancia entre dos puntos.' },
-  protractor: { label: 'Transportador', hint: 'Mide un ángulo o construye uno con valor definido.' },
-  grid: { label: 'Cuadrícula', hint: 'Ajusta y alinea los trazos a una cuadrícula opcional.' },
+export interface SketchAuxToolMeta extends SketchInstrumentMeta {
+  icon: IconName;
+}
+export const sketchAuxToolMeta: Readonly<Record<SketchAuxTool, SketchAuxToolMeta>> = {
+  measure: { icon: 'measure', label: 'Medir', hint: 'Mide la distancia entre dos puntos o un objeto.' },
+  protractor: { icon: 'protractor', label: 'Transportador', hint: 'Mide un ángulo o construye uno con valor definido.' },
+  grid: { icon: 'grid', label: 'Cuadrícula', hint: 'Ajusta y alinea los trazos a una cuadrícula opcional.' },
 };
 export type SketchInstrument = SketchTool | SketchAuxTool;
 export const sketchInstrumentMeta: Readonly<Record<SketchInstrument, SketchInstrumentMeta>> = {

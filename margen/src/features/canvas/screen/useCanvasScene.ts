@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Edge, NoteWithPlacement } from '@/domain/types';
 import { canvasEdges } from '@/domain/knowledge';
 import { connectionCounts, isConnected } from '@/domain/graph';
@@ -56,12 +56,15 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
   const screenRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height, 0), [renderCamera, viewportSize]);
   const drawnEdges = useMemo(() => canvasEdges(notes, edges), [notes, edges]);
+  // Target highlight updates change connectDrag x/y; keeping only the source id
+  // as a dependency avoids invalidating budgets and routes on each target change.
+  const connectDragSourceId = connectDrag?.sourceId ?? null;
 
   const renderPriorityIds = useMemo(() => {
     const ids = new Set<string>();
     for (const id of selectedIds) ids.add(id);
     if (connectMode) ids.add(connectMode.sourceId);
-    if (connectDrag) ids.add(connectDrag.sourceId);
+    if (connectDragSourceId) ids.add(connectDragSourceId);
     if (noteMenu) ids.add(noteMenu.noteId);
     if (locatedNoteId) ids.add(locatedNoteId);
     if (movingNoteId) ids.add(movingNoteId);
@@ -70,7 +73,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
       for (const item of suggestionFlow.items) ids.add(item.targetId);
     }
     return ids;
-  }, [selectedIds, connectMode, connectDrag, noteMenu, locatedNoteId, movingNoteId, suggestionFlow]);
+  }, [selectedIds, connectMode, connectDragSourceId, noteMenu, locatedNoteId, movingNoteId, suggestionFlow]);
 
   // Presupuesto de render: el detalle forzado en zoom bajo nunca monta nodos ilimitados.
   const queriedNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
@@ -103,29 +106,33 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     const ids = new Set<string>();
     if (focusedEdgeId) ids.add(focusedEdgeId);
     if (relationPopover) ids.add(relationPopover.edgeId);
-    if (!selectedIds.size && !connectMode && !connectDrag && !suggestionFlow) return ids;
+    if (!selectedIds.size && !connectMode && !connectDragSourceId && !suggestionFlow) return ids;
     const suggestionTargets = suggestionFlow ? new Set(suggestionFlow.items.map((s) => s.targetId)) : null;
     for (const e of drawnEdges) {
       if (selectedIds.has(e.sourceId) || selectedIds.has(e.targetId)) { ids.add(e.id); continue; }
       if (connectMode && (e.sourceId === connectMode.sourceId || e.targetId === connectMode.sourceId)) { ids.add(e.id); continue; }
-      if (connectDrag && (e.sourceId === connectDrag.sourceId || e.targetId === connectDrag.sourceId)) { ids.add(e.id); continue; }
+      if (connectDragSourceId && (e.sourceId === connectDragSourceId || e.targetId === connectDragSourceId)) { ids.add(e.id); continue; }
       if (suggestionFlow && suggestionTargets && (e.sourceId === suggestionFlow.sourceId || e.targetId === suggestionFlow.sourceId || suggestionTargets.has(e.targetId) || suggestionTargets.has(e.sourceId))) {
         ids.add(e.id);
       }
     }
     return ids;
-  }, [focusedEdgeId, relationPopover, selectedIds, connectMode, connectDrag, suggestionFlow, drawnEdges]);
+  }, [focusedEdgeId, relationPopover, selectedIds, connectMode, connectDragSourceId, suggestionFlow, drawnEdges]);
 
   const routeCache = useMemo(() => new RouteCache(2048), []);
   const routeRevision = useMemo(() => {
-    let hash = notes.length * 131 + edges.length;
-    for (const n of notes) {
-      hash = (hash * 31 + Math.round(n.placement.x * 10)) | 0;
-      hash = (hash * 31 + Math.round(n.placement.y * 10)) | 0;
-      hash = (hash * 31 + Math.round(n.placement.height * 10)) | 0;
+    // Hash the indexed rectangles (x, y, measured width/height) instead of only
+    // placement: note moves, height measurements and composition width changes
+    // all invalidate cached routes, while pan/zoom reuse the same revision.
+    let hash = spatialIndex.rects.size * 131 + edges.length;
+    for (const r of spatialIndex.rects.values()) {
+      hash = (hash * 31 + Math.round(r.x * 10)) | 0;
+      hash = (hash * 31 + Math.round(r.y * 10)) | 0;
+      hash = (hash * 31 + Math.round(r.w * 10)) | 0;
+      hash = (hash * 31 + Math.round(r.h * 10)) | 0;
     }
-    return `${notes.length}:${edges.length}:${hash}`;
-  }, [notes, edges]);
+    return `${spatialIndex.rects.size}:${edges.length}:${hash}`;
+  }, [spatialIndex, edges.length]);
 
   const routes = useMemo(
     () => detail === 'overview' ? [] : buildCanvasRoutes(
@@ -139,7 +146,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     [visibleNotes, visibleEdges, renderLevel, detail, portOffsets, spatialIndex, screenRect, priorityEdgeIds, routeCache, routeRevision],
   );
   const hitContextRef = useRef<HitContext>({ spatialIndex, routes, renderLevel, detail });
-  useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
+  useLayoutEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
 
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
   const overviewEdges = useMemo(() => detail === 'overview' ? groupConnections(notes, drawnEdges) : [], [notes, drawnEdges, detail]);
@@ -166,9 +173,25 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
 
   // Las aristas de resumen se dibujan en un SVG del tamaño del viewport (coordenadas de pantalla)
   // para no rasterizar un bitmap gigante en zoom lejano.
+  const overviewCacheRef = useRef<{
+    groups: typeof visibleGroups;
+    edges: typeof overviewEdges;
+    z: number;
+    routes: { key: string; d: string; width: number }[];
+  } | null>(null);
   const overviewRoutes = useMemo(() => {
     if (detail !== 'overview') return [] as { key: string; d: string; width: number }[];
     const z = Math.max(0.15, renderCamera.z);
+    const previous = overviewCacheRef.current;
+    if (
+      previous &&
+      previous.z === z &&
+      previous.edges === overviewEdges &&
+      previous.groups.length === visibleGroups.length &&
+      visibleGroups.every((group, index) => previous.groups[index] === group)
+    ) {
+      return previous.routes;
+    }
     const w = 96 / z;
     const h = 56 / z;
     const markers = new Map<string, Rect>();
@@ -184,6 +207,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
       const weight = Math.min(0.55, Math.log2(edge.count) * 0.14);
       out.push({ key: edge.source + '|' + edge.target, d: route.d, width: 1.05 + weight });
     }
+    overviewCacheRef.current = { groups: visibleGroups, edges: overviewEdges, z, routes: out };
     return out;
   }, [detail, visibleGroups, overviewEdges, renderCamera.z]);
 
@@ -241,10 +265,10 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
 
   const selectedHandleNote = useMemo(() => {
     if (movingNoteId || suggestionFlow || relationPopover || sheet) return null;
-    const id = connectDrag?.sourceId ?? (noteMenu?.mode === 'main' ? noteMenu.noteId : null) ?? ((selectionMode || connectMode) && selectedIds.size === 1 ? [...selectedIds][0] : null);
+    const id = connectDragSourceId ?? (noteMenu?.mode === 'main' ? noteMenu.noteId : null) ?? ((selectionMode || connectMode) && selectedIds.size === 1 ? [...selectedIds][0] : null);
     if (!id) return null;
     return notes.find((n) => n.id === id) ?? null;
-  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes, connectDrag?.sourceId]);
+  }, [selectedIds, movingNoteId, suggestionFlow, noteMenu, relationPopover, sheet, selectionMode, connectMode, notes, connectDragSourceId]);
 
   const connectHandleInfo = useMemo(() => {
     if (!selectedHandleNote) return null;

@@ -1,12 +1,36 @@
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '@/design/theme';
-import { controlPressedOpacity } from '@/design/tokens';
+import { controlPressedOpacity, radius } from '@/design/tokens';
 import { IconButton } from '@/components/buttons';
+import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER } from '@/domain/graph';
 import type { Edge, EdgeType, NoteWithPlacement } from '@/domain/types';
 import { deriveSummary, truncate } from '@/domain/text';
 import { AnchoredPopover } from './CanvasOverlays';
+
+type FocusPressableProps = Pick<
+  React.ComponentProps<typeof Pressable>,
+  'onPress' | 'accessibilityRole' | 'accessibilityLabel' | 'accessibilityState' | 'android_ripple'
+> & {
+  focusColor: string;
+  style: (pressed: boolean) => StyleProp<ViewStyle>;
+  children: React.ReactNode;
+};
+
+function FocusPressable({ focusColor, style, children, ...rest }: FocusPressableProps) {
+  const { focused, onFocus, onBlur } = useFocusRing();
+  return (
+    <Pressable
+      {...rest}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      style={({ pressed }) => [style(pressed), focusRingStyle(focusColor, focused, -2)]}
+    >
+      {children}
+    </Pressable>
+  );
+}
 
 export interface RelationPopoverState {
   edgeId: string;
@@ -54,16 +78,21 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
         <IconButton icon="close" label="Cerrar relación" onPress={onClose} size={touchMin} iconSize={18} />
       </View>
       <View style={[styles.direction, { backgroundColor: c.noteSurface, borderColor: c.noteHairline }]}>
-        <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]} numberOfLines={2}>
+        <Text
+          style={[theme.typography.metadata, { color: c.muted, flex: 1 }]}
+          numberOfLines={2}
+          accessibilityLabel={info.directed ? `De ${fromTitle} a ${toTitle}` : `Entre ${fromTitle} y ${toTitle}`}
+        >
           {info.directed ? `${fromTitle} → ${toTitle}` : `${fromTitle} — ${toTitle}`}
         </Text>
         {info.directed ? (
-          <Pressable
+          <FocusPressable
+            focusColor={c.accent}
             accessibilityRole="button"
             accessibilityLabel="Invertir dirección de la relación"
             onPress={onSwapDirection}
             android_ripple={{ color: c.subtle }}
-            style={({ pressed }) => [
+            style={(pressed) => [
               styles.swapBtn,
               {
                 minHeight: touchMin,
@@ -74,7 +103,7 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
             ]}
           >
             <Text style={[theme.typography.caption, { color: c.text, fontWeight: '600' }]}>Invertir</Text>
-          </Pressable>
+          </FocusPressable>
         ) : null}
       </View>
       <Text style={[theme.typography.metadata, { color: c.muted, marginHorizontal: 12, marginBottom: 5 }]}>Tipo de relación</Text>
@@ -83,14 +112,15 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
           const opt = EDGE_TYPE_INFO[type];
           const checked = type === currentType;
           return (
-            <Pressable
+            <FocusPressable
               key={type}
+              focusColor={c.accent}
               accessibilityRole="radio"
               accessibilityState={{ checked }}
               accessibilityLabel={`${opt.label}. ${opt.description}`}
               onPress={() => onChangeType(type)}
               android_ripple={{ color: c.subtle }}
-              style={({ pressed }) => [
+              style={(pressed) => [
                 styles.typeChip,
                 {
                   minHeight: touchMin,
@@ -100,36 +130,38 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
                 },
               ]}
             >
-              <Text style={[theme.typography.metadata, { color: checked ? c.accent : c.text, fontWeight: checked ? '600' : '500' }]} numberOfLines={1}>
+              <Text style={[theme.typography.metadata, { color: checked ? c.accent : c.text, fontWeight: checked ? '600' : '500', textAlign: 'center' }]} numberOfLines={2}>
                 {opt.label}
               </Text>
-            </Pressable>
+            </FocusPressable>
           );
         })}
       </View>
       <View style={styles.footer}>
-        <Pressable
+        <FocusPressable
+          focusColor={c.accent}
           accessibilityRole="button"
           accessibilityLabel="Quitar conexión"
           onPress={onRemove}
-          style={({ pressed }) => [
+          style={(pressed) => [
             styles.removeBtn,
             { minHeight: touchMin, backgroundColor: pressed ? c.subtle : 'transparent', opacity: pressed ? controlPressedOpacity : 1 },
           ]}
         >
           <Text style={[theme.typography.metadata, { color: c.danger, fontWeight: '500' }]}>Quitar conexión</Text>
-        </Pressable>
-        <Pressable
+        </FocusPressable>
+        <FocusPressable
+          focusColor={c.accent}
           accessibilityRole="button"
           accessibilityLabel="Listo"
           onPress={onClose}
-          style={({ pressed }) => [
+          style={(pressed) => [
             styles.doneBtn,
             { minHeight: touchMin, backgroundColor: c.accent, opacity: pressed ? controlPressedOpacity : 1 },
           ]}
         >
           <Text style={[theme.typography.label, { color: c.onAccent }]}>Listo</Text>
-        </Pressable>
+        </FocusPressable>
       </View>
     </AnchoredPopover>
   );
@@ -143,24 +175,25 @@ const styles = StyleSheet.create({
     gap: 8,
     marginHorizontal: 10,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: radius.control,
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginBottom: 8,
   },
-  swapBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8, borderWidth: 1 },
+  swapBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: radius.control, borderWidth: 1 },
   types: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 10 },
   typeChip: {
     width: '48%',
     flexGrow: 1,
     minHeight: 44,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: radius.control,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingTop: 10, paddingBottom: 6, gap: 8 },
-  removeBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, borderRadius: 8 },
-  doneBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, borderRadius: 8 },
+  removeBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, borderRadius: radius.control },
+  doneBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, borderRadius: radius.control },
 });

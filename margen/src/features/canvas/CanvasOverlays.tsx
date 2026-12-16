@@ -4,8 +4,9 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
-import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { controlPressedOpacity, radius, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { Icon, type IconName } from '@/components/Icon';
+import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { type PopoverMargins, type PopoverRect, placePopover } from './popover';
 
 interface AnchoredPopoverProps {
@@ -47,6 +48,7 @@ export function AnchoredPopover({ anchor, size, onClose, onRequestClose, childre
       <View
         testID={testID}
         accessibilityRole="menu"
+        accessibilityViewIsModal
         onAccessibilityEscape={onClose}
         accessibilityActions={[{ name: 'dismiss', label: 'Cerrar menú' }]}
         onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'dismiss') onClose(); }}
@@ -78,7 +80,9 @@ interface PopoverRowProps {
 export function PopoverRow({ icon, label, onPress, danger, disabled, testID, trailing }: PopoverRowProps) {
   const theme = useTheme();
   const c = theme.colors;
-  const fg = danger ? c.danger : c.text;
+  const { focused, onFocus, onBlur } = useFocusRing();
+  const labelColor = disabled ? c.disabledText : danger ? c.danger : c.text;
+  const iconColor = disabled ? c.disabledIcon : danger ? c.danger : c.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -86,21 +90,23 @@ export function PopoverRow({ icon, label, onPress, danger, disabled, testID, tra
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
+      onFocus={onFocus}
+      onBlur={onBlur}
       testID={testID}
-      android_ripple={{ color: c.subtle }}
+      android_ripple={disabled ? undefined : { color: c.subtle }}
       style={({ pressed }) => [
         styles.row,
         { minHeight: rowMinHeight, backgroundColor: pressed && !disabled ? c.subtle : 'transparent' },
         pressed && !disabled ? { opacity: controlPressedOpacity } : null,
-        disabled && styles.disabled,
+        focusRingStyle(c.accent, focused, -2),
       ]}
     >
       {icon ? (
         <View style={styles.rowIcon}>
-          <Icon name={icon} size={18} color={fg} />
+          <Icon name={icon} size={18} color={iconColor} />
         </View>
       ) : null}
-      <Text style={[theme.typography.label, { color: fg, flex: 1 }]} numberOfLines={1}>{label}</Text>
+      <Text style={[theme.typography.label, { color: labelColor, flex: 1 }]} numberOfLines={2}>{label}</Text>
       {trailing ?? null}
     </Pressable>
   );
@@ -222,6 +228,7 @@ export const ConnectionHandle = memo(function ConnectionHandle({
         accessibilityLabel="Conectar desde esta nota"
         accessibilityHint="Arrastra hasta otra nota o toca y luego elige una nota destino"
         accessibilityActions={[{ name: 'activate', label: 'Conectar' }]}
+        onAccessibilityTap={() => onActivate(sourceId)}
         onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'activate') onActivate(sourceId); }}
         testID={testID}
         style={[
@@ -257,22 +264,42 @@ interface HintChipProps {
   actionLabel: string;
   onAction: () => void;
   bottomInset: number;
+  /** Optional horizontal safe-area insets so the chip clears notches in landscape. */
+  leftInset?: number;
+  rightInset?: number;
 }
 
 /** Aviso discreto y temporal para el modo conectar / mover. */
-export function HintChip({ label, actionLabel, onAction, bottomInset }: HintChipProps) {
+export function HintChip({ label, actionLabel, onAction, bottomInset, leftInset = 0, rightInset = 0 }: HintChipProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   return (
-    <View pointerEvents="box-none" style={[styles.hintWrap, { bottom: Math.max(bottomInset, 12) + 12 }]}>
-      <View style={[styles.hintChip, { backgroundColor: c.surface, borderColor: c.divider }]} accessibilityLiveRegion="polite">
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.hintWrap,
+        {
+          bottom: Math.max(bottomInset, 12) + 12,
+          paddingLeft: Math.max(leftInset, 20),
+          paddingRight: Math.max(rightInset, 20),
+        },
+      ]}
+    >
+      <View style={[styles.hintChip, { backgroundColor: c.surface, borderColor: c.controlBorder }]} accessibilityLiveRegion="polite">
         <Text style={[theme.typography.metadata, { color: c.text, flexShrink: 1 }]}>{label}</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={actionLabel}
           onPress={onAction}
+          onFocus={onFocus}
+          onBlur={onBlur}
           hitSlop={6}
-          style={({ pressed }) => [styles.hintAction, { backgroundColor: pressed ? c.subtle : 'transparent' }]}
+          style={({ pressed }) => [
+            styles.hintAction,
+            { backgroundColor: pressed ? c.subtle : 'transparent' },
+            focusRingStyle(c.accent, focused, -2),
+          ]}
         >
           <Text style={[theme.typography.label, { color: c.accent }]}>{actionLabel}</Text>
         </Pressable>
@@ -286,7 +313,7 @@ const styles = StyleSheet.create({
   popover: {
     position: 'absolute',
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: radius.lg,
     paddingVertical: 4,
     overflow: 'hidden',
   },
@@ -299,19 +326,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   rowIcon: { width: 24, alignItems: 'center', justifyContent: 'center' },
-  disabled: { opacity: 0.45 },
   handle: { position: 'absolute', alignItems: 'center', justifyContent: 'center', zIndex: 6 },
-  hintWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: 20, zIndex: 12 },
+  hintWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 12 },
   hintChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderRadius: 22,
+    borderRadius: radius.full,
     paddingLeft: 16,
-    paddingRight: 6,
-    paddingVertical: 4,
+    paddingRight: 4,
+    paddingVertical: 0,
     maxWidth: 520,
   },
-  hintAction: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 16 },
+  hintAction: { minHeight: rowMinHeight, justifyContent: 'center', paddingHorizontal: 10, borderRadius: radius.full },
 });

@@ -2,8 +2,10 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { Theme } from '@/design/theme';
+import { radius } from '@/design/tokens';
 import { IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
+import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import type { Workspace } from '@/domain/types';
 
 interface CanvasTopBarProps {
@@ -29,6 +31,7 @@ export function CanvasTopBar({
   onOpenWorkspace, onOpenSearch, onOpenMenu,
 }: CanvasTopBarProps) {
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   return (
     <View style={[styles.topBar, { paddingTop: insets.top + 4, left: insets.left, right: insets.right }]} pointerEvents="box-none">
       {workspaces.length > 1 ? (
@@ -36,33 +39,39 @@ export function CanvasTopBar({
           accessibilityRole="button"
           accessibilityLabel={`Espacio activo: ${workspace?.name ?? 'Personal'}. Cambiar espacio`}
           onPress={onOpenWorkspace}
+          onFocus={onFocus}
+          onBlur={onBlur}
           disabled={loading}
           accessibilityState={{ disabled: loading }}
-          style={({ pressed }) => [styles.workspaceButton, { backgroundColor: pressed ? c.subtle : c.canvas }]}
+          style={({ pressed }) => [
+            styles.workspaceButton,
+            { backgroundColor: pressed ? c.subtle : c.canvas },
+            focusRingStyle(c.accent, focused, -2),
+          ]}
         >
-          <Text style={[theme.typography.label, { color: c.text, fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>
+          <Text style={[theme.typography.label, { color: loading ? c.disabledText : c.text, fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>
             {workspace?.name ?? ''}
           </Text>
-          <Icon name="chevron-down" size={16} color={c.muted} />
+          <Icon name="chevron-down" size={16} color={loading ? c.disabledIcon : c.muted} />
         </Pressable>
       ) : null}
       <View style={{ flex: 1 }} />
       <IconButton
         icon="search"
         label="Buscar notas"
+        variant="canvas"
         onPress={onOpenSearch}
         disabled={loading || hasError || selectionMode || !!movingNoteId || !!connectMode || !!suggestionFlow}
         testID="canvas-search"
-        style={{ backgroundColor: c.canvas }}
       />
       <IconButton
         icon="more"
         label="Acciones del lienzo"
+        variant="canvas"
         onPress={onOpenMenu}
         color={c.text}
         disabled={loading || hasError}
         testID="open-canvas-menu"
-        style={{ backgroundColor: c.canvas }}
       />
     </View>
   );
@@ -74,6 +83,6 @@ const styles = StyleSheet.create({
     paddingLeft: 12, paddingRight: 8, gap: 2,
   },
   workspaceButton: {
-    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: 8, flexShrink: 1, maxWidth: 240,
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderRadius: radius.control, flexShrink: 1, maxWidth: 240,
   },
 });

@@ -11,6 +11,7 @@ import { useTheme, type Theme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
 import { rulerParams, type CompassGuide, type RulerGuide } from '@/domain/geometry';
 import {
+  measureAngle,
   measureBetween,
   type Measurement,
 } from '../sketchTools';
@@ -276,6 +277,9 @@ export function MeasurePanel({
   const theme = useTheme();
   const c = theme.colors;
   const live = preview ? measureBetween(preview.start, preview.end) : measurement;
+  const liveSpan = live ? live.distance : 0;
+  const hasSpan = liveSpan > 0.5;
+  const pendingAnchor = !measurement && preview !== null && !hasSpan;
   return (
     <PanelShell leftInset={leftInset} rightInset={rightInset}>
       <View style={styles.panelTitleRow}>
@@ -285,7 +289,11 @@ export function MeasurePanel({
             accessibilityLiveRegion="polite"
             style={[theme.typography.metadata, { color: c.muted, fontVariant: ['tabular-nums'] }]}
           >
-            {live ? `${live.label} · ${live.angleLabel}` : 'Arrastra entre dos puntos para medir.'}
+            {hasSpan
+              ? `${live!.label} · ${live!.angleLabel}`
+              : pendingAnchor
+                ? 'Toca el segundo punto o arrastra para medir.'
+                : 'Arrastra entre dos puntos o toca un objeto para medir.'}
           </Text>
         </View>
         {live ? <Button label="Quitar medida" variant="ghost" onPress={onClear} /> : null}
@@ -300,27 +308,34 @@ export function MeasurePanel({
 interface ProtractorPanelProps {
   protractor: ProtractorState;
   gridEnabled: boolean;
+  error: string | null;
   leftInset: number;
   rightInset: number;
   onReset: () => void;
+  onAddArc: () => void;
 }
 
 export function ProtractorPanel({
   protractor,
   gridEnabled,
+  error,
   leftInset,
   rightInset,
   onReset,
+  onAddArc,
 }: ProtractorPanelProps) {
   const theme = useTheme();
   const c = theme.colors;
   const { points, measurement } = protractor;
+  const live = measurement
+    ?? (points.length >= 3 ? measureAngle(points[0], points[1], points[2]) : null);
   let summary: string;
-  if (measurement) summary = `Ángulo ${measurement.label}`;
+  if (live) summary = `Ángulo ${live.label}`;
   else if (points.length === 0) summary = 'Toca el vértice del ángulo.';
-  else if (points.length === 1) summary = 'Toca el primer rayo.';
-  else if (points.length === 2) summary = 'Toca el segundo rayo.';
+  else if (points.length === 1) summary = 'Toca o arrastra el primer rayo.';
+  else if (points.length === 2) summary = 'Toca o arrastra el segundo rayo.';
   else summary = 'Suelta para medir el ángulo.';
+  const canAddArc = measurement !== null;
   return (
     <PanelShell leftInset={leftInset} rightInset={rightInset}>
       <View style={styles.panelTitleRow}>
@@ -333,6 +348,15 @@ export function ProtractorPanel({
             {summary}
           </Text>
         </View>
+        {canAddArc ? (
+          <Button
+            label="Añadir arco"
+            variant="ghost"
+            onPress={onAddArc}
+            disabled={!!error}
+            testID="protractor-add-arc"
+          />
+        ) : null}
         {points.length > 0 || measurement ? (
           <Button label="Nueva medición" variant="ghost" onPress={onReset} />
         ) : null}
@@ -342,6 +366,11 @@ export function ProtractorPanel({
           ? 'Ajuste a cuadrícula activo. Toca o arrastra para colocar cada punto.'
           : 'Toca o arrastra para colocar el vértice y los dos rayos.'}
       </Text>
+      {error ? (
+        <Text style={[theme.typography.caption, { color: c.danger }]} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : null}
     </PanelShell>
   );
 }

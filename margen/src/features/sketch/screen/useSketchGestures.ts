@@ -14,6 +14,7 @@ import {
   compassHandleAt,
   createSegment,
   distance,
+  elementAtPoint,
   hitTestElement,
   MIN_RADIUS,
   moveElement,
@@ -30,6 +31,7 @@ import * as haptics from '@/design/haptics';
 import {
   measureAngle,
   measureBetween,
+  measureElement,
   snapDrawingPoint,
   type Measurement,
   type ProtractorMeasurement,
@@ -58,8 +60,8 @@ type GestureState =
   | { kind: 'compass-handle'; handle: 'center' | 'radius' | 'start' | 'end'; before: CompassGuide; lastAngle: number }
   | { kind: 'compass-draw'; before: CompassGuide }
   | { kind: 'element-move'; elementId: string; original: GeometryElement; element: GeometryElement; start: Point; before: SketchDocument; moved: boolean }
-  | { kind: 'measure'; start: Point; end: Point; before: Measurement | null }
-  | { kind: 'protractor'; start: Point; end: Point; before: ProtractorState }
+  | { kind: 'measure'; start: Point; end: Point; before: Measurement | null; docPoint: Point; fromAnchor: boolean }
+  | { kind: 'protractor'; start: Point; end: Point; before: ProtractorState; baseCount: number }
   | null;
 
 export interface UseSketchGesturesOptions {
@@ -147,6 +149,8 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
   const [protractor, setProtractorState] = useState<ProtractorState>(EMPTY_PROTRACTOR);
   const measurementRef = useRef<Measurement | null>(null);
   const protractorRef = useRef<ProtractorState>(EMPTY_PROTRACTOR);
+  /** Primer toque de una medición por dos toques (ancla pendiente). */
+  const measureAnchorRef = useRef<Point | null>(null);
   const gestureRef = useRef<GestureState>(null);
   const twoFingerRef = useRef<{ dist: number; mid: Point; view: SketchViewState } | null>(null);
   const ignoreTouchesRef = useRef(false);
@@ -181,6 +185,13 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       gridSize,
     }).point;
   }, [snapTargetsFor]);
+
+  /** Ajusta un punto sobre la regla solo si el ajuste respeta su borde. */
+  const snapAlongGuide = useCallback((point: Point, guide: RulerGuide): Point => {
+    if (!optionsRef.current.gridEnabled) return point;
+    const snapped = snapPoint(point);
+    return distance(snapped, projectOnRuler(snapped, guide)) <= 0.01 ? snapped : point;
+  }, [snapPoint]);
 
   const eraseAtPoint = useCallback((docPoint: Point, scale: number) => {
     const opts = optionsRef.current;
@@ -256,7 +267,8 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       gestureRef.current = { kind: 'hand', start: { x: touch.x, y: touch.y }, before: v };
     } else if (currentTool === 'pen') {
       const strokeId = newId('stroke');
-      liveInkStore.start({ x: docPoint.x, y: docPoint.y, p: touch.p }, DEFAULT_STROKE_WIDTH);
+      const start = snapPoint(docPoint);
+      liveInkStore.start({ x: start.x, y: start.y, p: touch.p }, DEFAULT_STROKE_WIDTH);
       gestureRef.current = { kind: 'pen', strokeId };
     } else if (currentTool === 'eraser') {
       gestureRef.current = { kind: 'eraser', before: doc, changed: false };
@@ -271,9 +283,10 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       } else if (distance(docPoint, middle) * v.scale <= 18) {
         gestureRef.current = { kind: 'ruler-move', start: docPoint, before: guide };
       } else {
-        const start = projectOnRuler(docPoint, guide);
+        const projected = projectOnRuler(docPoint, guide);
         // Touches far from the guide are not accidental straight strokes.
-        if (distance(docPoint, start) * v.scale > 24) return;
+        if (distance(docPoint, projected) * v.scale > 24) return;
+        const start = snapAlongGuide(projected, guide);
         gestureRef.current = { kind: 'ruler-draw', start, end: start };
         setRulerPreview({ start, end: start });
       }
@@ -290,7 +303,8 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         };
       } else {
         gestureRef.current = { kind: 'compass-draw', before: guide };
-        opts.updateCompassGuide({ ...guide, cx: docPoint.x, cy: docPoint.y, r: MIN_RADIUS });
+        const center = snapPoint(docPoint);
+        opts.updateCompassGuide({ ...guide, cx: center.x, cy: center.y, r: MIN_RADIUS });
       }
     } else if (currentTool === 'select') {
       const tol = 16 / v.scale;
@@ -314,19 +328,40 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         };
       }
     } else if (currentTool === 'measure') {
-      const start = snapPoint(docPoint);
-      gestureRef.current = { kind: 'measure', start, end: start, before: measurementRef.current };
-      setMeasurement(null);
-      setMeasurePreview({ start, end: start });
+      const snapped = snapPoint(docPoint);
+      const anchor = measureAnchorRef.current;
+      if (anchor) {
+        gestureRef.current = {
+          kind: 'measure',
+          start: anchor,
+          end: snapped,
+          before: measurementRef.current,
+          docPoint,
+          fromAnchor: true,
+        };
+        setMeasurePreview({ start: anchor, end: snapped });
+      } else {
+        gestureRef.current = {
+          kind: 'measure',
+          start: snapped,
+          end: snapped,
+          before: measurementRef.current,
+          docPoint,
+          fromAnchor: false,
+        };
+        setMeasurement(null);
+        setMeasurePreview({ start: snapped, end: snapped });
+      }
     } else if (currentTool === 'protractor') {
-      const start = snapPoint(docPoint);
+      const snapped = snapPoint(docPoint);
       const current = protractorRef.current;
       const basePoints = current.measurement ? [] : current.points;
-      const points = [...basePoints, start];
-      gestureRef.current = { kind: 'protractor', start, end: start, before: current };
-      setProtractor({ points, measurement: null });
+      const baseCount = basePoints.length >= 3 ? 0 : basePoints.length;
+      const base = baseCount === 0 ? [] : basePoints.slice(0, baseCount);
+      gestureRef.current = { kind: 'protractor', start: snapped, end: snapped, before: current, baseCount };
+      setProtractor({ points: [...base, snapped], measurement: null });
     }
-  }, [eraseAtPoint, liveInkStore, setMeasurement, setProtractor, snapPoint]);
+  }, [eraseAtPoint, liveInkStore, setMeasurement, setProtractor, snapAlongGuide, snapPoint]);
 
   const handleResponderGrant = useCallback((e: GestureResponderEvent) => {
     const opts = optionsRef.current;
@@ -365,9 +400,10 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     if (g.kind === 'hand') {
       opts.applyView({ ...g.before, tx: g.before.tx + touch.x - g.start.x, ty: g.before.ty + touch.y - g.start.y });
     } else if (g.kind === 'pen') {
+      const target = snapPoint(docPoint);
       const last = liveInkStore.getLastPoint();
-      if (last && Math.hypot(docPoint.x - last.x, docPoint.y - last.y) < 0.8) return;
-      liveInkStore.append({ x: docPoint.x, y: docPoint.y, p: touch.p });
+      if (last && Math.hypot(target.x - last.x, target.y - last.y) < 0.8) return;
+      liveInkStore.append({ x: target.x, y: target.y, p: touch.p });
     } else if (g.kind === 'eraser') {
       eraseAtPoint(docPoint, v.scale);
     } else if (g.kind === 'ruler-move') {
@@ -382,7 +418,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     } else if (g.kind === 'ruler-draw') {
       const guide = opts.rulerRef.current;
       if (!guide) return;
-      const end = projectOnRuler(docPoint, guide);
+      const end = snapAlongGuide(projectOnRuler(docPoint, guide), guide);
       g.end = end;
       setRulerPreview({ start: g.start, end });
     } else if (g.kind === 'compass-handle') {
@@ -435,11 +471,19 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
       const end = snapPoint(docPoint);
       g.end = end;
       const cur = protractorRef.current;
-      if (!cur.points.length) return;
-      const points = [...cur.points.slice(0, -1), end];
-      setProtractor({ points, measurement: null });
+      if (g.baseCount === 0) {
+        if (distance(g.start, end) * v.scale < 2) {
+          setProtractor({ points: [g.start], measurement: null });
+        } else {
+          setProtractor({ points: [g.start, end], measurement: null });
+        }
+      } else {
+        const base = cur.points.slice(0, g.baseCount);
+        if (base.length < g.baseCount) return;
+        setProtractor({ points: [...base, end], measurement: null });
+      }
     }
-  }, [beginTwoFinger, eraseAtPoint, liveInkStore, setProtractor, snapPoint, updateTwoFinger]);
+  }, [beginTwoFinger, eraseAtPoint, liveInkStore, setProtractor, snapAlongGuide, snapPoint, updateTwoFinger]);
 
   const finishGesture = useCallback(() => {
     const g = gestureRef.current;
@@ -465,11 +509,15 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         }
       }
     } else if (g.kind === 'eraser') {
-      if (g.changed) opts.commitLiveEdit(g.before);
+      if (g.changed) {
+        opts.commitLiveEdit(g.before);
+        haptics.impactLight();
+      }
     } else if (g.kind === 'element-move') {
       if (g.moved) {
         opts.syncElementForm(g.element);
         opts.commitLiveEdit(g.before);
+        haptics.impactLight();
       }
     } else if (g.kind === 'ruler-draw') {
       setRulerPreview(null);
@@ -477,23 +525,44 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
         try {
           const el = createSegment(g.start.x, g.start.y, g.end.x, g.end.y);
           opts.commitDoc(addElement(opts.docRef.current, el));
+          haptics.impactLight();
         } catch {
           // Segmento demasiado corto.
         }
       }
     } else if (g.kind === 'measure') {
-      setMeasurePreview(null);
-      if (distance(g.start, g.end) >= 0.5) {
+      const scale = Math.max(opts.viewRef.current.scale, 0.001);
+      const span = distance(g.start, g.end) * scale;
+      if (span >= 4) {
+        measureAnchorRef.current = null;
+        setMeasurePreview(null);
         setMeasurement(measureBetween(g.start, g.end));
-      } else {
-        setMeasurement(g.before);
+        haptics.selection();
+        return;
       }
+      // Toque sin arrastre: el segundo toque confirma la distancia.
+      if (g.fromAnchor) {
+        setMeasurePreview({ start: g.start, end: g.start });
+        return;
+      }
+      const el = elementAtPoint(opts.docRef.current.elements, g.docPoint, 16 / scale);
+      if (el) {
+        measureAnchorRef.current = null;
+        setMeasurePreview(null);
+        setMeasurement(measureElement(el));
+        haptics.selection();
+        return;
+      }
+      measureAnchorRef.current = g.start;
+      setMeasurePreview({ start: g.start, end: g.start });
+      setMeasurement(null);
     } else if (g.kind === 'protractor') {
       const state = protractorRef.current;
       if (state.points.length >= 3) {
         const points = state.points.slice(0, 3);
         const measured: ProtractorMeasurement = measureAngle(points[0], points[1], points[2]);
         setProtractor({ points, measurement: measured });
+        haptics.selection();
       }
     }
   }, [liveInkStore, setMeasurement, setProtractor]);
@@ -513,6 +582,7 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
   }, [cancelActiveGesture]);
 
   const clearMeasurement = useCallback(() => {
+    measureAnchorRef.current = null;
     setMeasurePreview(null);
     setMeasurement(null);
   }, [setMeasurement]);
@@ -525,10 +595,13 @@ export function useSketchGestures(options: UseSketchGesturesOptions): SketchGest
     gestureRef.current = null;
     twoFingerRef.current = null;
     ignoreTouchesRef.current = false;
+    measureAnchorRef.current = null;
     liveInkStore.reset();
     setRulerPreview(null);
     setMeasurePreview(null);
-  }, [liveInkStore]);
+    setMeasurement(null);
+    setProtractor(EMPTY_PROTRACTOR);
+  }, [liveInkStore, setMeasurement, setProtractor]);
 
   const isGestureActive = useCallback(() => gestureRef.current !== null || twoFingerRef.current !== null, []);
 

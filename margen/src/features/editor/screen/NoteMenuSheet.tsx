@@ -3,9 +3,19 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Sheet } from '@/components/Sheet';
 import { RowAction } from '@/components/buttons';
 import { useTheme } from '@/design/theme';
+import type { OutlineHeading } from '@/domain/knowledge';
+import { NOTE_TEMPLATES } from '@/domain/templates';
 import type { Attachment } from '@/domain/types';
+import { templateIcon } from './noteTools';
 
-export type EditorSheetName = 'menu' | 'connect' | 'retained-media' | null;
+export type EditorSheetName =
+  | 'menu'
+  | 'connect'
+  | 'retained-media'
+  | 'templates'
+  | 'note-info'
+  | 'outline'
+  | null;
 
 export interface NoteMenuSheetProps {
   sheet: EditorSheetName;
@@ -29,9 +39,17 @@ export interface NoteMenuSheetProps {
   onDelete: () => void;
   onRecover: (att: Attachment) => void;
   onPurge: (att: Attachment) => void;
+  outlineHeadings?: readonly OutlineHeading[];
+  onOpenTemplates?: () => void;
+  onOpenInfo?: () => void;
+  onOpenOutline?: () => void;
+  onInsertTemplate?: (templateId: string) => void;
+  onCopyMarkdown?: () => void;
+  onInsertDate?: () => void;
+  onDuplicate?: () => void;
 }
 
-/** Menú «Nota» y hoja de medios retirados, en superficies nativas propias. */
+/** Menú «Nota», plantillas y hoja de medios retirados, en superficies nativas propias. */
 export function NoteMenuSheet({
   sheet,
   previewMode,
@@ -54,9 +72,18 @@ export function NoteMenuSheet({
   onDelete,
   onRecover,
   onPurge,
+  outlineHeadings = [],
+  onOpenTemplates,
+  onOpenInfo,
+  onOpenOutline,
+  onInsertTemplate,
+  onCopyMarkdown,
+  onInsertDate,
+  onDuplicate,
 }: NoteMenuSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const hasOutline = outlineHeadings.length > 0;
   return (
     <>
       <Sheet visible={sheet === 'menu'} title="Nota" onClose={onClose}>
@@ -79,11 +106,56 @@ export function NoteMenuSheet({
               {!sourceMode ? (
                 <RowAction icon="check" label="Finalizar edición de bloque" onPress={onFinishBlock} />
               ) : null}
+              {onOpenTemplates ? (
+                <RowAction
+                  icon="template"
+                  label="Plantillas…"
+                  description="Inserta una estructura de nota en el cursor"
+                  testID="menu-templates"
+                  onPress={onOpenTemplates}
+                />
+              ) : null}
               <RowAction icon="image" label="Insertar imagen" onPress={onImage} />
               <RowAction icon="file" label="Insertar archivo" onPress={onFile} />
               <RowAction icon="sketch" label="Dibujar" onPress={onSketch} />
+              {onInsertDate ? (
+                <RowAction
+                  icon="clock"
+                  label="Insertar fecha de hoy"
+                  description="Escribe la fecha en el cursor"
+                  testID="menu-insert-date"
+                  onPress={onInsertDate}
+                />
+              ) : null}
               <RowAction icon="link" label="Conectar" onPress={onConnect} />
             </>
+          ) : null}
+          {hasOutline && onOpenOutline ? (
+            <RowAction
+              icon="list"
+              label="Esquema de la nota"
+              description="Revisa los encabezados por nivel"
+              testID="menu-outline"
+              onPress={onOpenOutline}
+            />
+          ) : null}
+          {onOpenInfo ? (
+            <RowAction
+              icon="stats"
+              label="Estadísticas"
+              description="Palabras, lectura, etiquetas y enlaces entrantes"
+              testID="menu-info"
+              onPress={onOpenInfo}
+            />
+          ) : null}
+          {onCopyMarkdown ? (
+            <RowAction
+              icon="copy"
+              label="Copiar Markdown"
+              description="Copia el texto fuente de la nota"
+              testID="menu-copy-markdown"
+              onPress={onCopyMarkdown}
+            />
           ) : null}
           <RowAction
             icon="undo"
@@ -107,6 +179,15 @@ export function NoteMenuSheet({
               onPress={onOpenRetained}
             />
           ) : null}
+          {onDuplicate ? (
+            <RowAction
+              icon="duplicate"
+              label="Duplicar nota"
+              description="Crea una copia en este espacio"
+              testID="menu-duplicate"
+              onPress={onDuplicate}
+            />
+          ) : null}
           <RowAction
             icon="trash"
             label="Eliminar nota"
@@ -114,6 +195,25 @@ export function NoteMenuSheet({
             destructive
             onPress={onDelete}
           />
+        </View>
+      </Sheet>
+
+      <Sheet visible={sheet === 'templates'} title="Plantillas" onClose={onClose} testID="note-templates-sheet">
+        <Text style={[theme.typography.metadata, { color: c.muted }]}>
+          Se inserta en la posición del cursor. Puedes deshacerlo.
+        </Text>
+        <View>
+          {NOTE_TEMPLATES.map((template, index) => (
+            <RowAction
+              key={template.id}
+              icon={templateIcon(template.icon)}
+              label={template.label}
+              description={template.description}
+              hideDivider={index === NOTE_TEMPLATES.length - 1}
+              testID={`template-${template.id}`}
+              onPress={() => onInsertTemplate?.(template.id)}
+            />
+          ))}
         </View>
       </Sheet>
 

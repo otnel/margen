@@ -1,7 +1,13 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useMemo, useRef } from 'react';
 import { StyleSheet, Text, type TextStyle } from 'react-native';
 import Svg, { Circle as SvgCircle, G, Path as SvgPath } from 'react-native-svg';
-import Animated, { useAnimatedProps, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedProps,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
 import { EDGE_TYPE_INFO } from '@/domain/graph';
 import type { Theme } from '@/design/theme';
@@ -227,6 +233,83 @@ function AnimatedConnectPreview({
   );
 }
 
+interface MarkerBase {
+  kind: 'arrow' | 'contradiction';
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+}
+
+interface MarkerBatch {
+  key: string;
+  color: string;
+  width: number;
+  markers: MarkerBase[];
+}
+
+interface LineBatch {
+  key: string;
+  color: string;
+  width: number;
+  d: string;
+}
+
+type StyledRoute = {
+  item: CanvasRoute;
+  animated: boolean;
+  color: string;
+  width: number;
+};
+
+interface StaticBatches {
+  lineBatches: LineBatch[];
+  markerBatches: MarkerBatch[];
+  animatedRoutes: StyledRoute[];
+}
+
+/** Zoom quantization for static arrowheads: ~2.5% steps keep them screen-constant without per-frame work. */
+const MARKER_ZOOM_STEPS = 40;
+
+/**
+ * Puntas y barras estáticas en el hilo de UI: los segmentos base se calculan una
+ * vez en JS y el tamaño dependiente del zoom se recalcula en un worklet cuando
+ * cambia el bucket de zoom, sin re-renderizar la capa en cada frame.
+ */
+const AnimatedMarkerBatch = memo(function AnimatedMarkerBatch({
+  markers, zoom, color, strokeWidthBase,
+}: {
+  markers: MarkerBase[];
+  zoom: SharedValue<number>;
+  color: string;
+  strokeWidthBase: number;
+}) {
+  const markerProps = useAnimatedProps(() => {
+    'worklet';
+    const z = Math.max(0.15, zoom.value);
+    let d = '';
+    for (let i = 0; i < markers.length; i += 1) {
+      const marker = markers[i];
+      const part = marker.kind === 'contradiction'
+        ? contradictionPath(marker.x, marker.y, marker.ux, marker.uy, z)
+        : arrowPathFromBase(marker.x, marker.y, marker.ux, marker.uy, z);
+      d = i === 0 ? part : `${d} ${part}`;
+    }
+    return { d };
+  });
+  return (
+    <AnimatedPath
+      animatedProps={markerProps}
+      stroke={color}
+      strokeWidth={strokeWidthBase}
+      vectorEffect="non-scaling-stroke"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  );
+});
+
 interface EdgeLabelProps {
   x: number;
   y: number;
@@ -305,7 +388,7 @@ interface EdgesLayerProps {
   previewX?: SharedValue<number>;
   previewY?: SharedValue<number>;
   /** Nota origen para la vista previa compartida cuando `connectPreview` es null. */
-  previewSourceId?: string;
+  previewSourceId?: string | null;
 }
 
 /**
@@ -313,10 +396,11 @@ interface EdgesLayerProps {
  * El mundo se proyecta con una matriz sobre el grupo SVG: nunca se asigna un bitmap
  * proporcional al tamaño del mundo/zoom, por lo que el uso de memoria es constante.
  *
- * Las conexiones estáticas se agrupan en unos pocos Path (una por color/grosor) sin
- * worklets; solo las conexiones de la nota arrastrada usan AnimatedPath. Las líneas
- * del mundo y las puntas dependientes del zoom se serializan por separado para que
- * el paneo no reconstruya cadenas.
+ * Las conexiones estáticas se agrupan en unos pocos Path (una por color/grosor); las
+ * puntas abiertas y barras de contradicción se dimensionan en el hilo de UI por
+ * bucket de zoom, y solo las conexiones de la nota arrastrada tienen worklets por
+ * arista. Las líneas del mundo se serializan una vez para que el paneo no
+ * reconstruya cadenas.
  */
 export const EdgesLayer = memo(function EdgesLayer({
   notes, routes, suggestion, dragId, dragX, dragY, camX, camY, camZ, camera, viewport, theme,
@@ -325,10 +409,30 @@ export const EdgesLayer = memo(function EdgesLayer({
   const c = theme.colors;
   const z = Math.max(0.15, camera.z);
   const groupProps = useCameraMatrix(camX, camY, camZ);
+  const markerZoom = useSharedValue(Math.round(z * MARKER_ZOOM_STEPS) / MARKER_ZOOM_STEPS);
 
+  // Keep static markers sized for the screen without a JS render per frame:
+  // the worklet only receives coarse zoom buckets on the UI thread.
+  useAnimatedReaction(
+    () => {
+      'worklet';
+      return Math.round(Math.max(0.15, camZ.value) * MARKER_ZOOM_STEPS) / MARKER_ZOOM_STEPS;
+    },
+    (bucket) => {
+      'worklet';
+      if (markerZoom.value !== bucket) markerZoom.value = bucket;
+    },
+  );
+
+  const rectCacheRef = useRef<{ byId: Map<string, NoteWithPlacement>; level: NoteRenderLevel; map: Map<string, Rect> } | null>(null);
   const rectMap = useMemo(() => {
+    const previous = rectCacheRef.current;
+    if (previous && previous.level === level && previous.byId.size === notes.length && notes.every((n) => previous.byId.get(n.id) === n)) {
+      return previous.map;
+    }
     const map = new Map<string, Rect>();
     for (const n of notes) map.set(n.id, rectForNote(n, level));
+    rectCacheRef.current = { byId: new Map(notes.map((n) => [n.id, n])), level, map };
     return map;
   }, [notes, level]);
 
@@ -365,50 +469,83 @@ export const EdgesLayer = memo(function EdgesLayer({
     return { item, animated, color: highlighted ? c.accent : c.connector, width: highlighted ? 1.7 : 1.15 };
   }), [routes, focusedEdgeId, highlightIds, draggingId, c.accent, c.connector]);
 
-  // Líneas del mundo: independientes del zoom y del paneo; se serializan una sola vez.
-  const lineBatches = useMemo(() => {
-    const batches = new Map<string, { key: string; color: string; width: number; parts: string[] }>();
-    for (const styled of styledRoutes) {
-      if (styled.animated) continue;
-      const key = styled.color + '|' + styled.width;
-      let batch = batches.get(key);
-      if (!batch) {
-        batch = { key, color: styled.color, width: styled.width, parts: [] };
-        batches.set(key, batch);
-      }
-      batch.parts.push(styled.item.route.d);
-    }
-    return [...batches.values()].map(({ key, color, width, parts }) => ({ key, color, width, d: parts.join(' ') }));
-  }, [styledRoutes]);
+  const batchCacheRef = useRef<{ byEdgeId: Map<string, StyledRoute>; count: number; result: StaticBatches } | null>(null);
 
-  // Puntas y barras: dependen del zoom (tamaño constante en pantalla), no del paneo.
-  const markerBatches = useMemo(() => {
-    const batches = new Map<string, { key: string; color: string; width: number; parts: string[] }>();
+  // Líneas del mundo y geometría base de puntas/barras: independientes del zoom
+  // y del paneo. Si las rutas cacheadas son las mismas (mismo objeto `route`),
+  // se reutilizan los lotes aunque el viewport haya cambiado de bucket.
+  const { lineBatches, markerBatches, animatedRoutes } = useMemo<StaticBatches>(() => {
+    const previous = batchCacheRef.current;
+    if (previous && previous.count === styledRoutes.length && styledRoutes.every((styled) => {
+      const prev = previous.byEdgeId.get(styled.item.edge.id);
+      return prev !== undefined
+        && prev.item.route === styled.item.route
+        && prev.item.edge === styled.item.edge
+        && prev.animated === styled.animated
+        && prev.color === styled.color
+        && prev.width === styled.width;
+    })) {
+      return previous.result;
+    }
+
+    const lines = new Map<string, { key: string; color: string; width: number; parts: string[] }>();
+    const markers = new Map<string, MarkerBatch>();
+    const animated: StyledRoute[] = [];
     for (const styled of styledRoutes) {
-      if (styled.animated) continue;
+      if (styled.animated) {
+        animated.push(styled);
+        continue;
+      }
+      const key = styled.color + '|' + styled.width;
+      let lineBatch = lines.get(key);
+      if (!lineBatch) {
+        lineBatch = { key, color: styled.color, width: styled.width, parts: [] };
+        lines.set(key, lineBatch);
+      }
+      lineBatch.parts.push(styled.item.route.d);
+
       const { edge, route } = styled.item;
       if (edge.type !== 'contradiccion' && !edge.directed) continue;
-      const key = styled.color + '|' + styled.width;
-      let batch = batches.get(key);
-      if (!batch) {
-        batch = { key, color: styled.color, width: styled.width, parts: [] };
-        batches.set(key, batch);
+      let markerBatch = markers.get(key);
+      if (!markerBatch) {
+        markerBatch = { key, color: styled.color, width: styled.width, markers: [] };
+        markers.set(key, markerBatch);
       }
       if (edge.type === 'contradiccion') {
-        batch.parts.push(contradictionPath(route.labelPoint.x, route.labelPoint.y, route.arrowBase.ux, route.arrowBase.uy, z));
+        markerBatch.markers.push({
+          kind: 'contradiction',
+          x: route.labelPoint.x,
+          y: route.labelPoint.y,
+          ux: route.arrowBase.ux,
+          uy: route.arrowBase.uy,
+        });
       }
       if (edge.directed) {
-        batch.parts.push(arrowPathFromBase(route.arrowBase.x, route.arrowBase.y, route.arrowBase.ux, route.arrowBase.uy, z));
+        markerBatch.markers.push({
+          kind: 'arrow',
+          x: route.arrowBase.x,
+          y: route.arrowBase.y,
+          ux: route.arrowBase.ux,
+          uy: route.arrowBase.uy,
+        });
         if (edge.reference === 'mutual') {
           const { x, y, ux, uy } = sourceArrowBase(route);
-          batch.parts.push(arrowPathFromBase(x, y, ux, uy, z));
+          markerBatch.markers.push({ kind: 'arrow', x, y, ux, uy });
         }
       }
     }
-    return [...batches.values()].map(({ key, color, width, parts }) => ({ key, color, width, d: parts.join(' ') }));
-  }, [styledRoutes, z]);
-
-  const animatedRoutes = useMemo(() => styledRoutes.filter(styled => styled.animated), [styledRoutes]);
+    const result: StaticBatches = {
+      lineBatches: [...lines.values()].map(({ key, color, width, parts }) => ({ key, color, width, d: parts.join(' ') })),
+      markerBatches: [...markers.values()],
+      animatedRoutes: animated,
+    };
+    batchCacheRef.current = {
+      byEdgeId: new Map(styledRoutes.map((styled) => [styled.item.edge.id, styled])),
+      count: styledRoutes.length,
+      result,
+    };
+    return result;
+  }, [styledRoutes]);
 
   const focusedItem = useMemo(
     () => (focusedEdgeId ? routes.find((it) => it.edge.id === focusedEdgeId) ?? null : null),
@@ -435,15 +572,12 @@ export const EdgesLayer = memo(function EdgesLayer({
             />
           ))}
           {markerBatches.map((batch) => (
-            <SvgPath
+            <AnimatedMarkerBatch
               key={'m-' + batch.key}
-              d={batch.d}
-              stroke={batch.color}
-              strokeWidth={batch.width}
-              vectorEffect="non-scaling-stroke"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+              markers={batch.markers}
+              zoom={markerZoom}
+              color={batch.color}
+              strokeWidthBase={batch.width}
             />
           ))}
           {animatedRoutes.map(({ item: { edge, route, sourceRect, targetRect }, color, width }) => (

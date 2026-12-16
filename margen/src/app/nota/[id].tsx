@@ -1,10 +1,11 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
 import { useToast } from '@/components/Toast';
 import { useDialog } from '@/components/Dialog';
+import { outlineFromBody } from '@/domain/knowledge';
 import { SearchSheet } from '@/features/search/SearchSheet';
 import { ConnectSheet } from '@/features/graph/ConnectSheet';
 import type { InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
@@ -20,6 +21,8 @@ import { EditorLoading } from '@/features/editor/screen/EditorLoading';
 import { NoteEditorBody, type EditorInputHandle } from '@/features/editor/screen/NoteEditorBody';
 import { EditorFooterBar } from '@/features/editor/screen/EditorFooterBar';
 import { NoteMenuSheet } from '@/features/editor/screen/NoteMenuSheet';
+import { NoteInfoSheet } from '@/features/editor/screen/NoteInfoSheet';
+import { NoteOutlineSheet } from '@/features/editor/screen/NoteOutlineSheet';
 import { ImageViewer } from '@/features/editor/screen/ImageViewer';
 function paramValue(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v[0] : v;
@@ -52,6 +55,7 @@ export default function NoteEditorScreen() {
     enabled: ui.inputFocused && !ui.previewMode && !ui.sheet && !ui.tag,
   });
   const actions = useNoteEditorHandlers({ noteId, doc, media, ui, editorRef, inputRef, router, dialog, showToast });
+  const outlineHeadings = useMemo(() => outlineFromBody(doc.body), [doc.body]);
   if (!doc.loaded) return <EditorLoading loadError={doc.loadError} onBack={doc.leaveScreen} />;
 
   const isNewDraft = paramValue(params.nuevo) === '1' || !doc.existingNote;
@@ -91,6 +95,18 @@ export default function NoteEditorScreen() {
         onSketch={() => void media.openNewSketch()} onConnect={() => void actions.openConnect()}
         onUndo={() => { doc.performUndo(); ui.closeSheets(); }} onRedo={() => { doc.performRedo(); ui.closeSheets(); }} onOpenRetained={() => ui.setSheet('retained-media')}
         onDelete={actions.requestDeleteNote} onRecover={media.recoverMedia} onPurge={media.purgeMedia}
+        outlineHeadings={outlineHeadings}
+        onOpenTemplates={actions.openTemplates} onOpenInfo={actions.openNoteInfo} onOpenOutline={actions.openOutline}
+        onInsertTemplate={actions.applyTemplate} onCopyMarkdown={() => void actions.copyMarkdown()}
+        onInsertDate={actions.insertTodayDate} onDuplicate={() => void actions.duplicateNote()}
+      />
+      <NoteOutlineSheet
+        visible={ui.sheet === 'outline'} headings={outlineHeadings} onClose={ui.closeSheets}
+      />
+      <NoteInfoSheet
+        visible={ui.sheet === 'note-info'} body={doc.body} noteId={noteId} workspaceId={doc.workspaceId}
+        onClose={ui.closeSheets}
+        onOpenNote={(targetId) => { ui.closeSheets(); void actions.openLink('note', targetId); }}
       />
       <ConnectSheet
         visible={ui.sheet === 'connect' && !!actions.connectState} onClose={ui.closeSheets}

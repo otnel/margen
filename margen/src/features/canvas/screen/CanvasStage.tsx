@@ -4,6 +4,7 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G as SvgG, Path as SvgPath } from 'react-native-svg';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import type { Theme } from '@/design/theme';
+import { radius } from '@/design/tokens';
 import { deriveSummary, truncate } from '@/domain/text';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import { NoteNode } from '@/features/canvas/NoteNode';
@@ -47,6 +48,7 @@ export function CanvasStage({
   const {
     selectedIds, selectionMode, connectDrag, noteMenu, locatedNoteId, draggingNoteId, focusedEdgeId,
   } = state;
+  const { previewX, previewY } = connections;
 
   const worldStyle = useAnimatedStyle(() => ({
     transform: [
@@ -96,7 +98,9 @@ export function CanvasStage({
           draggingId={draggingNoteId}
           highlightIds={selectedIds}
           focusedEdgeId={focusedEdgeId}
-          connectPreview={connectDrag ? { sourceId: connectDrag.sourceId, x: connectDrag.x, y: connectDrag.y } : null}
+          previewSourceId={connectDrag?.sourceId ?? null}
+          previewX={previewX}
+          previewY={previewY}
         />
       ) : null}
       <Animated.View
@@ -124,11 +128,11 @@ export function CanvasStage({
                 >
                   <View
                     pointerEvents="none"
-                    style={[styles.clusterSheet, { left: 4 / z, top: 4 / z, width: gx, height: gy, borderRadius: 8 / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z }]}
+                    style={[styles.clusterSheet, { left: 4 / z, top: 4 / z, width: gx, height: gy, borderRadius: radius.control / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z }]}
                   />
                   <View
                     pointerEvents="none"
-                    style={[styles.clusterSheet, { left: 0, top: 0, width: gx, height: gy, borderRadius: 8 / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z, padding: 10 / z, gap: 1 / z }]}
+                    style={[styles.clusterSheet, { left: 0, top: 0, width: gx, height: gy, borderRadius: radius.control / z, backgroundColor: c.noteSurface, borderColor: c.noteHairline, borderWidth: 1 / z, padding: 10 / z, gap: 1 / z }]}
                   >
                     <Text style={{ color: c.text, fontSize: 16 / z, lineHeight: 19 / z, fontWeight: '600', letterSpacing: -0.2 / z }}>{group.count}</Text>
                     <Text style={{ color: c.muted, fontSize: 11.5 / z, lineHeight: 15 / z }} numberOfLines={1}>
@@ -178,6 +182,8 @@ export function CanvasStage({
             onDragMove={connections.handleConnectDragMove}
             onDragEnd={connections.handleConnectDragEnd}
             onDragCancel={connections.handleConnectDragCancel}
+            previewX={previewX}
+            previewY={previewY}
             testID="connect-handle"
           />
         ) : null}

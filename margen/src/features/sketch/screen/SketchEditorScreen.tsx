@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -85,6 +85,9 @@ export function SketchEditorScreen() {
     compassRef,
     compassForm,
     compassError,
+    protractorError,
+    addProtractorArc,
+    clearProtractorError,
     selectedElementId,
     selectedElement,
     elementForm,
@@ -172,6 +175,7 @@ export function SketchEditorScreen() {
     setTool(next);
     clearTransientGuides();
     setElementError(null);
+    clearProtractorError();
     if (next !== 'select') clearSelection();
     if (next !== 'measure') clearMeasurement();
     if (next !== 'protractor') clearProtractor();
@@ -188,6 +192,7 @@ export function SketchEditorScreen() {
   }, [
     clearMeasurement,
     clearProtractor,
+    clearProtractorError,
     clearSelection,
     clearTransientGuides,
     compassRef,
@@ -205,6 +210,11 @@ export function SketchEditorScreen() {
     setGridEnabled((prev) => !prev);
     haptics.selection();
   }, []);
+
+  // Un error de arco pertenece a la medición vigente; al iniciar otra deja de aplicar.
+  useEffect(() => {
+    if (protractor.measurement === null && protractorError) clearProtractorError();
+  }, [protractor.measurement, protractorError, clearProtractorError]);
 
   const togglePrecision = useCallback(() => {
     setPrecisionOpen((open) => {
@@ -345,9 +355,14 @@ export function SketchEditorScreen() {
       <ProtractorPanel
         protractor={protractor}
         gridEnabled={gridEnabled}
+        error={protractorError}
         leftInset={insets.left}
         rightInset={insets.right}
-        onReset={clearProtractor}
+        onReset={() => {
+          clearProtractor();
+          clearProtractorError();
+        }}
+        onAddArc={() => addProtractorArc(protractor.measurement)}
       />
     );
   }

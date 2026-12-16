@@ -38,7 +38,7 @@ export function useCanvasGestures({
   const {
     camX, camY, camZ, pinching, panActive, panInterrupted,
     panStartX, panStartY, pinchStart, dragId, dragX, dragY, dragPending,
-    persistCameraFromShared,
+    persistCameraFromShared, resetDrag,
   } = camera;
   const { hitContextRef } = scene;
   const { openNote, openNewNoteAt, openCanvasMenuAt } = actions;
@@ -70,23 +70,37 @@ export function useCanvasGestures({
 
   const handleNodeDragCancel = useCallback(() => {
     setDraggingNoteId(null);
-  }, [setDraggingNoteId]);
+    resetDrag();
+  }, [resetDrag, setDraggingNoteId]);
 
   const handleDragEnd = useCallback((id: string, x: number, y: number) => {
     setDraggingNoteId(null);
     haptics.impactLight();
     const wid = workspaceIdRef.current;
-    if (!wid) return;
+    if (!wid) {
+      resetDrag();
+      return;
+    }
+    const previous = notesRef.current.find((n) => n.id === id)?.placement;
     const nx = Math.round(x * 10) / 10;
     const ny = Math.round(y * 10) / 10;
     const next = notesRef.current.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n));
     notesRef.current = next;
     setNotes(next);
     updatePlacement(id, wid, { x: nx, y: ny }).catch((error) => {
+      if (workspaceIdRef.current !== wid) return;
       showToast(error instanceof Error ? error.message : 'No se pudo guardar la posición.');
-      if (workspaceIdRef.current === wid) void refreshGraph();
+      // Release the UI-thread drag state and restore the confirmed placement
+      // so the note never stays visually parked at an unsaved position.
+      resetDrag();
+      if (previous) {
+        const reverted = notesRef.current.map((n) => (n.id === id ? { ...n, placement: { ...n.placement, x: previous.x, y: previous.y } } : n));
+        notesRef.current = reverted;
+        setNotes(reverted);
+      }
+      void refreshGraph();
     });
-  }, [notesRef, refreshGraph, setDraggingNoteId, setNotes, showToast, workspaceIdRef]);
+  }, [notesRef, refreshGraph, resetDrag, setDraggingNoteId, setNotes, showToast, workspaceIdRef]);
 
   const handleNodeHeight = useCallback((id: string, height: number) => {
     const rounded = Math.round(height);

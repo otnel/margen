@@ -52,6 +52,8 @@ export interface NoteDocumentApi {
   ensureNoteRow: () => Promise<boolean>;
   prepareForAttachment: () => Promise<boolean>;
   getInsertionOffset: () => number;
+  /** Selección vigente (o cursor al final si aún no hubo interacción) para inserciones que sustituyen. */
+  getInsertionSelection: () => TextSelection;
   getSelection: () => TextSelection;
   rememberMedia: (text: string) => void;
   getKnownMediaIds: () => ReadonlySet<string>;
@@ -403,6 +405,14 @@ export function useNoteDocument({
     hasSelectionRef.current ? Math.min(selRef.current.end, bodyRef.current.length) : bodyRef.current.length
   ), []);
 
+  const getInsertionSelection = useCallback((): TextSelection => {
+    const length = bodyRef.current.length;
+    if (!hasSelectionRef.current) return { start: length, end: length };
+    const low = Math.max(0, Math.min(Math.min(selRef.current.start, selRef.current.end), length));
+    const high = Math.max(low, Math.min(Math.max(selRef.current.start, selRef.current.end), length));
+    return { start: low, end: high };
+  }, []);
+
   const getSelection = useCallback(() => selRef.current, []);
 
   const getPlacement = useCallback(() => (
@@ -580,6 +590,7 @@ export function useNoteDocument({
     ensureNoteRow,
     prepareForAttachment,
     getInsertionOffset,
+    getInsertionSelection,
     getSelection,
     rememberMedia,
     getKnownMediaIds,

@@ -7,6 +7,7 @@ import { Icon } from '@/components/Icon';
 import type { NoteWithPlacement } from '@/domain/types';
 import { truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
+import { radius } from '@/design/tokens';
 import { canvasText, composeNote, type NoteRenderLevel } from './composition';
 import type { InlineSpan } from '@/domain/markdown';
 import { spanStyle } from '../editor/spanStyle';
@@ -258,7 +259,7 @@ export const NoteNode = memo(function NoteNode({
             pointerEvents="none"
             accessible={false}
             importantForAccessibility="no-hide-descendants"
-            style={[styles.selectionMark, { backgroundColor: c.accent, borderColor: selected ? c.accentSoft : c.noteSurface }]}
+            style={[styles.selectionMark, { backgroundColor: c.accent, borderColor: c.accentSoft }]}
           >
             <Icon name="check" size={10} color={c.onAccent} strokeWidth={2.6} />
           </View>
@@ -316,7 +317,7 @@ const styles = StyleSheet.create({
     right: 6,
     width: 16,
     height: 16,
-    borderRadius: 8,
+    borderRadius: radius.full,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',

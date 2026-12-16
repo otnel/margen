@@ -89,7 +89,7 @@ export function SketchToolsBar({
           pressedFeedback(pressed),
         ]}
       >
-        <Icon name={key === 'measure' ? 'measure' : 'protractor'} size={22} color={active ? c.accent : c.text} />
+        <Icon name={item.icon} size={22} color={active ? c.accent : c.text} />
         {active ? <View pointerEvents="none" style={[styles.activeMark, { backgroundColor: c.accent }]} /> : null}
       </Pressable>
     );

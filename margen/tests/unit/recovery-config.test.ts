@@ -42,11 +42,12 @@ describe('configuración Expo (app.json)', () => {
       resizeMode: 'contain',
       backgroundColor: '#FFFFFF',
       dark: {
-        image: './assets/splash-icon.png',
+        image: './assets/splash-icon-dark.png',
         backgroundColor: '#101010',
       },
     });
     expect(existsSync(resolve(root, 'assets/splash-icon.png'))).toBe(true);
+    expect(existsSync(resolve(root, 'assets/splash-icon-dark.png'))).toBe(true);
   });
 
   test('Android activa predictive back, resize de teclado y desactiva backup', () => {

@@ -1,15 +1,26 @@
-import { useCallback, useState, type ComponentRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Keyboard, TextInput } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import type { ImperativeRouter } from 'expo-router';
 import type { DialogContextValue } from '@/components/Dialog';
 import * as haptics from '@/design/haptics';
+import { motion } from '@/design/tokens';
+import { newId } from '@/domain/ids';
 import { applyMarkdownFormat, type FormatResult, type MarkdownFormatAction } from '@/domain/markdown';
+import { referencedAttachmentIds } from '@/domain/mediaTokens';
+import { insertTemplate } from '@/domain/templates';
 import type { Edge, NoteWithPlacement } from '@/domain/types';
-import { getNote, loadWorkspaceGraph } from '@/infrastructure/db/repository';
+import { getNote, getNoteWithPlacement, loadWorkspaceGraph, saveNote } from '@/infrastructure/db/repository';
 import type { InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
+import { formatSpanishDate } from './noteTools';
 import type { NoteDocumentApi } from './useNoteDocument';
 import type { NoteMediaApi } from './useNoteMedia';
 import type { EditorUiState } from './useEditorUiState';
+
+/** Espera a que la hoja termine su salida antes de devolver el foco al editor. */
+const FOCUS_RESTORE_DELAY_MS = motion.feedback + 60;
+/** Desplazamiento de una nota duplicada respecto a la original. */
+const DUPLICATE_OFFSET = 32;
 
 export interface UseNoteEditorHandlersOptions {
   noteId: string;
@@ -40,6 +51,13 @@ export interface NoteEditorHandlers {
   handleEditorBlur: () => void;
   toggleFormat: () => void;
   handleToolbarDone: () => void;
+  openTemplates: () => void;
+  openNoteInfo: () => void;
+  openOutline: () => void;
+  applyTemplate: (templateId: string) => void;
+  insertTodayDate: () => void;
+  copyMarkdown: () => Promise<void>;
+  duplicateNote: () => Promise<void>;
 }
 
 /** Acciones del editor: formato, tareas, referencias, conexiones, modos y borrado. */
@@ -65,6 +83,9 @@ export function useNoteEditorHandlers({
     ensureNoteRow,
     deleteCurrentNote,
     getSelection,
+    getInsertionOffset,
+    getInsertionSelection,
+    getPlacement,
     getAttachmentsCount,
     isMediaMutation,
     isLeaving,
@@ -84,6 +105,25 @@ export function useNoteEditorHandlers({
 
   const [connectState, setConnectState] = useState<{ sourceId: string } | null>(null);
   const [connectData, setConnectData] = useState<{ notes: NoteWithPlacement[]; edges: Edge[] }>({ notes: [], edges: [] });
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const duplicatingRef = useRef(false);
+
+  useEffect(() => () => {
+    if (focusTimerRef.current) {
+      clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleFocusRestore = useCallback(() => {
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
+      if (isLeaving()) return;
+      if (sourceMode) inputRef.current?.focus();
+      else editorRef.current?.focus();
+    }, FOCUS_RESTORE_DELAY_MS);
+  }, [isLeaving, sourceMode, inputRef, editorRef]);
 
   const applyFormat = useCallback((action: MarkdownFormatAction) => {
     if (isMediaMutation()) return;
@@ -161,6 +201,103 @@ export function useNoteEditorHandlers({
     closeFormat();
   }, [selectedMedia, clearSelected, editorRef, inputRef, closeFormat]);
 
+  const openTemplates = useCallback(() => setSheet('templates'), [setSheet]);
+  const openNoteInfo = useCallback(() => setSheet('note-info'), [setSheet]);
+  const openOutline = useCallback(() => setSheet('outline'), [setSheet]);
+
+  const applyTemplate = useCallback((templateId: string) => {
+    if (isMediaMutation() || isLeaving()) return;
+    const current = bodyRef.current;
+    const result = insertTemplate(current, getInsertionSelection(), templateId);
+    if (!result) {
+      showToast('La plantilla no está disponible.');
+      return;
+    }
+    if (result.text !== current) {
+      // En edición por bloques, activa el editor antes de editar para conservar la selección devuelta.
+      if (!sourceMode) editorRef.current?.focus();
+      applyDocumentEdit(result.text, result.selection);
+      haptics.selection();
+    }
+    closeSheets();
+    scheduleFocusRestore();
+  }, [
+    isMediaMutation, isLeaving, bodyRef, getInsertionSelection, showToast, sourceMode,
+    editorRef, applyDocumentEdit, closeSheets, scheduleFocusRestore,
+  ]);
+
+  const insertTodayDate = useCallback(() => {
+    if (isMediaMutation() || isLeaving()) return;
+    const current = bodyRef.current;
+    const dateLabel = formatSpanishDate(new Date());
+    if (!dateLabel) return;
+    const at = Math.max(0, Math.min(getInsertionOffset(), current.length));
+    const next = current.slice(0, at) + dateLabel + current.slice(at);
+    const caret = at + dateLabel.length;
+    if (!sourceMode) editorRef.current?.focus();
+    applyDocumentEdit(next, { start: caret, end: caret });
+    haptics.selection();
+    closeSheets();
+    scheduleFocusRestore();
+  }, [
+    isMediaMutation, isLeaving, bodyRef, getInsertionOffset, sourceMode,
+    editorRef, applyDocumentEdit, closeSheets, scheduleFocusRestore,
+  ]);
+
+  const copyMarkdown = useCallback(async () => {
+    try {
+      const copied = await Clipboard.setStringAsync(bodyRef.current);
+      if (copied === false) throw new Error('No se pudo copiar.');
+      closeSheets();
+      showToast('Markdown copiado al portapapeles.');
+    } catch {
+      showToast('No se pudo copiar el Markdown.');
+    }
+  }, [bodyRef, closeSheets, showToast]);
+
+  const duplicateNote = useCallback(async () => {
+    if (isMediaMutation() || isLeaving() || duplicatingRef.current) return;
+    const current = bodyRef.current;
+    const wid = workspaceIdRef.current;
+    if (!wid) {
+      showToast('No se encontró el espacio de la nota.');
+      return;
+    }
+    if (referencedAttachmentIds(current).size > 0) {
+      showToast('Las notas con medios adjuntos todavía no se pueden duplicar.');
+      return;
+    }
+    if (!current.trim()) {
+      showToast('Escribe algo primero en la nota.');
+      return;
+    }
+    duplicatingRef.current = true;
+    try {
+      if (!(await flushSave())) {
+        showToast('No se pudo guardar la nota antes de duplicarla.');
+        return;
+      }
+      const record = await getNoteWithPlacement(noteId);
+      const fallback = getPlacement();
+      const base = record?.placement ?? (fallback ? { x: fallback.x, y: fallback.y, width: 208, height: 104 } : null);
+      const copyId = newId('note');
+      const initialPlacement = base
+        ? { x: base.x + DUPLICATE_OFFSET, y: base.y + DUPLICATE_OFFSET, width: base.width, height: base.height }
+        : undefined;
+      await saveNote({ id: copyId, workspaceId: wid, body: current, initialPlacement });
+      closeSheets();
+      showToast('Nota duplicada.');
+      router.push({ pathname: '/nota/[id]', params: { id: copyId, workspaceId: wid, origen: 'nota' } });
+    } catch (e) {
+      showToast(e instanceof Error && e.message.trim() ? e.message : 'No se pudo duplicar la nota.');
+    } finally {
+      duplicatingRef.current = false;
+    }
+  }, [
+    isMediaMutation, isLeaving, bodyRef, workspaceIdRef, showToast, flushSave, noteId,
+    getPlacement, closeSheets, router,
+  ]);
+
   const openLink = useCallback(async (kind: 'tag' | 'note', value: string) => {
     if (isMediaMutation() || isLeaving()) return;
     Keyboard.dismiss();
@@ -235,5 +372,12 @@ export function useNoteEditorHandlers({
     handleEditorBlur,
     toggleFormat,
     handleToolbarDone,
+    openTemplates,
+    openNoteInfo,
+    openOutline,
+    applyTemplate,
+    insertTodayDate,
+    copyMarkdown,
+    duplicateNote,
   };
 }
