@@ -19,6 +19,7 @@ import {
 } from '@/features/canvas/spatial';
 import { edgeBounds, rectForNote, routeEdge, type Rect } from '@/features/canvas/layout';
 import type { NoteRenderLevel } from '@/features/canvas/composition';
+import { evaluateLens } from '@/features/lenses/lensPresentation';
 import { MAX_RENDERED_NODES } from './constants';
 import type { CanvasCamera } from './useCanvasCamera';
 import type { CanvasState } from './useCanvasState';
@@ -47,7 +48,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
   const {
     selectedIds, selectionMode, movingNoteId, suggestionFlow,
     connectMode, connectDrag, noteMenu, locatedNoteId,
-    relationPopover, focusedEdgeId, sheet,
+    relationPopover, focusedEdgeId, sheet, lens,
   } = state;
 
   const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
@@ -56,6 +57,12 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
   const screenRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height, 0), [renderCamera, viewportSize]);
   const drawnEdges = useMemo(() => canvasEdges(notes, edges), [notes, edges]);
+  // Énfasis de la lente activa: cálculo puro O(N + E) una vez por cambio de
+  // lente/grafo/selección; no altera visibilidad, presupuestos ni rutas.
+  const lensResult = useMemo(
+    () => evaluateLens({ lens, notes, edges: drawnEdges, selectedIds }),
+    [lens, notes, drawnEdges, selectedIds],
+  );
   // Target highlight updates change connectDrag x/y; keeping only the source id
   // as a dependency avoids invalidating budgets and routes on each target change.
   const connectDragSourceId = connectDrag?.sourceId ?? null;
@@ -332,6 +339,7 @@ export function useCanvasScene({ notes, edges, camera, state }: UseCanvasSceneOp
     visibleNotes,
     visibleIds,
     drawnEdges,
+    lensResult,
     visibleEdges,
     portOffsets,
     routes,

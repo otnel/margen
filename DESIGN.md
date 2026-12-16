@@ -1,7 +1,7 @@
 ---
 version: "alpha"
 name: Margen
-description: "Bloc de notas espacial, local-first, con dictado, bocetos y conexiones asistidas por IA."
+description: "Bloc de notas espacial, local-first, con dictado, bocetos, lentes de pensamiento y sugerencias locales de conexión."
 colors:
   canvas: "#FCFCFC"
   surface: "#FFFFFF"
@@ -174,7 +174,7 @@ components:
 # Margen — DESIGN.md
 
 **Documento de producto, sistema de diseño y especificación técnica del MVP.**  
-Revisión v0.5 del 16 de diciembre de 2026. Esta revisión precisa la edición en vivo y las referencias del cliente nativo. Los apartados del prototipo web y del plan de implementación conservan su alcance histórico.
+Revisión v0.7 del 16 de diciembre de 2026. Esta revisión sincroniza con la implementación los conectores, las lentes de pensamiento, desprender pensamiento, las naturalezas de nota, la continuidad visual de apertura y el copy honesto «Sugerencia local». Los apartados del prototipo web y del plan de implementación conservan su alcance histórico.
 Audiencia: diseño, ingeniería y agentes de programación. Idioma inicial: español, sin voseo; arquitectura preparada para internacionalización.
 
 ## Overview
@@ -261,8 +261,10 @@ Texto corto y descriptivo: «Nueva nota», «Volver al lienzo», «Guardar», «
 |---|---|
 | CanvasViewport | Pan/zoom, coordenadas, hit testing, nivel de detalle, retorno a la cámara anterior. |
 | NoteNode | Texto o miniatura, superficie blanca, borde fino, foco/selección distinguibles. Accesible como botón con nombre y resumen. |
-| Connector | Línea entre notas enlazadas. La dirección se expresa con puntas abiertas y texto equivalente en la lista accesible. |
-| SuggestedConnector | Línea discontinua, etiqueta IA, motivo, aceptar/rechazar; no se guarda como relación confirmada sin consentimiento. |
+| Connector | Línea entre notas enlazadas con puertos distribuidos (`1.25`/`2` px), punta abierta de `10.5 × 4.8` u solo en dirigidas y puntos sólidos de `2.75` u con semántica por tipo; etiqueta en píldora al enfocar y texto equivalente en la lista accesible. |
+| SuggestedConnector | Línea discontinua azul con punta abierta y punto en el origen; píldora «Sugerencia local», motivo, aceptar/rechazar; no se guarda como relación confirmada sin consentimiento. |
+| ThoughtLenses | Cinco lentes (Explorar, Preguntar, Relacionar, Recordar, Enfocar) que cambian solo el énfasis del mapa; píldora en la barra superior, hoja accesible y pista con «Salir»; no mueven notas, cámara ni selección. |
+| DetachAction | Píldora contextual sobre la selección del editor con «Desprender en nota nueva»; crea una nota enlazada a 48 u a la derecha con el fragmento y enlace `nota://`, sin modificar la fuente; toast con «Deshacer». |
 | Editor | Selección y cursor nativos, Markdown en vivo, regreso y autoguardado. El título es opcional. |
 | ContextActions | Menú nativo o popover con acciones del elemento activo; cerrar y devolver foco. |
 | FormatMenu | Aa aplica formato a la selección. `/` ofrece comandos, `@` busca notas y `#` sugiere etiquetas en una sola fila desplazable. |
@@ -287,7 +289,7 @@ Texto corto y descriptivo: «Nueva nota», «Volver al lienzo», «Guardar», «
 
 ## Composición espacial, conectores, zoom semántico, manipulación directa y documento nativo (v0.3)
 
-> **Nota v0.6:** donde esta sección difiera, prevalecen los tokens de `margen/src/design/tokens.ts` y la especificación «Design Excellence — hoja en blanco y precisión espacial» al final de este documento (lienzo `#FCFCFC`, nota `#FFFFFF` con borde `#E2E2E2`, radio 14, padding 16, conectores 1.25/2 px, área táctil de conexión 24–32 dp).
+> **Nota v0.7:** donde esta sección difiera, prevalecen los tokens de `margen/src/design/tokens.ts`, «Design Excellence — hoja en blanco y precisión espacial» e «Identidad — lentes de pensamiento, desprender, naturalezas y continuidad» al final de este documento (lienzo `#FCFCFC`, nota `#FFFFFF` con borde `#E2E2E2`, radio 14, padding 16, conectores 1.25/2 px, puntos sólidos de 2.75 u, flecha 10.5 u, área táctil de conexión 24–32 dp).
 
 Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no como un editor de diagramas genérico:
 
@@ -305,11 +307,13 @@ Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no
 
 ### 2. Conectores — líneas de dibujo arquitectónico
 
-- Puertos en las caras enfrentadas según el **hueco real** entre rectángulos, no solo la diferencia de centros.
-- Si las notas se solapan en el eje perpendicular se dibuja una **recta** en el centro de la banda compartida; si están en diagonal, una curva corta con tangentes perpendiculares a las caras y controles acotados (18–88 u).
-- **Enrutado con conciencia de obstáculos**: si la ruta natural cruza otra nota visible, se rodea por un pasillo superior/inferior (o izquierdo/derecho) con polilínea ortogonal de esquinas redondeadas (radio 10 u, holgura 10 u). Durante el arrastre se usa la ruta natural viva; al soltar se recalcula.
-- Grosor constante en pantalla: 1.15 px normal y 1.7 px al resaltar (notas seleccionadas o relación enfocada). **Puntas abiertas** (chevron de 8 px) solo en relaciones dirigidas; nunca triángulos rellenos. Las relaciones simétricas no llevan flecha.
-- Las descripciones de relación aparecen solo durante la interacción: chip con el tipo junto a la línea enfocada y hoja de conexiones; las sugerencias de IA mantienen línea discontinua y etiqueta.
+- Puertos en las caras enfrentadas según el **hueco real** entre rectángulos, no solo la diferencia de centros. Los anclajes se reparten por cara (`allocateConnectorPorts`, separación 16–32 u, margen 18 u y ancho útil completo con más de 6 conexiones) y cada conexión conserva su puerto.
+- Si las notas se solapan en el eje perpendicular se dibuja una **recta** en el centro de la banda compartida; si están en diagonal, una curva corta con tangentes perpendiculares a las caras. La longitud de control sale de `controlDistance(gap, lateral) = clamp(gap × 0.45 + lateral × 0.22 + 10, 24, 110)` u (**24–110 u** en `src/features/canvas/layout.ts`).
+- **Enrutado con conciencia de obstáculos**: si la ruta natural cruza otra nota visible, se rodea por un pasillo superior/inferior (o izquierdo/derecho) con polilínea ortogonal de esquinas redondeadas (radio 12 u, holgura 14 u). Durante el arrastre se usa la ruta natural viva; al soltar se recalcula.
+- Grosor constante en pantalla (`non-scaling-stroke`): `CONNECTOR_STROKE_WIDTH = 1.25` px normal y `CONNECTOR_HIGHLIGHT_STROKE_WIDTH = 2` px al resaltar (selección, foco o arrastre); opacidad base `CONNECTOR_BASE_OPACITY = 0.9`, rebajada a 0.82 en zoom compacto y 0.86 con ≥80 rutas visibles (`DENSE_CONNECTOR_VISUAL_THRESHOLD`). Con una lente activa, las aristas resaltadas usan azul a 1.5 px y el resto se atenúa a 0.18.
+- **Puntas abiertas** (chevron de `CONNECTOR_ARROW_LENGTH = 10.5` u × `CONNECTOR_ARROW_HALF_WIDTH = 4.8` u, retroceso `CONNECTOR_ARROW_PULL = 0.8` u, extremos y uniones redondeados, tamaño constante en pantalla) solo en relaciones dirigidas; nunca triángulos rellenos. Los marcadores se dibujan con el grosor de la línea **+ 0.35** (`connectorMarkerStrokeWidth`). Las relaciones simétricas no llevan flecha; la contradicción lleva una barra perpendicular de 5 u.
+- **Puntos de puerto sólidos** (`CONNECTOR_DOT_RADIUS = 2.75` u, sin contorno; `CONNECTOR_DOT_STROKE_WIDTH = 0` queda deprecado) con semántica por tipo (`connectorDotEndpoints`): **simétrica** → punto en ambos extremos; **dirigida simple** → solo en el origen (el destino ya lleva la punta); **referencia mutua** → ninguno (hay punta en ambos extremos). Usan los extremos reales de la ruta enrutada, sin materializar muestras.
+- Las descripciones de relación aparecen solo durante la interacción como **píldora** junto a la línea enfocada (tipo en mayúsculas, 12/16, superficie `surface` y borde `controlBorder`) y en la hoja de conexiones. La **sugerencia local** mantiene línea discontinua azul (1.5 px, guiones 6/6), chevron abierto y punto sólido en el origen, con una píldora azul suave «Sugerencia local»; el panel muestra el motivo y «Motor local por palabras clave · revisa antes de conectar». No se etiqueta como IA ni como certeza.
 
 #### Referencias entre notas
 
@@ -443,7 +447,7 @@ Objetivo web: WCAG 2.2 AA; en nativo, HIG, Android Accessibility y guía WCAG2IC
 - Texto normal ≥4.5:1, texto grande según definición WCAG ≥3:1, indicadores y límites funcionales necesarios ≥3:1. Validar también modo oscuro, foco, selección y estados interactivos; el borde decorativo tenue no sustituye un límite necesario.
 - Áreas táctiles objetivo: 44×44 pt iOS/iPadOS, 48×48 dp Android y 44×44 CSS px como objetivo propio web, por encima del mínimo general de 24 CSS px de WCAG 2.2 AA (con excepciones). Separar objetivos para evitar errores.
 - Dynamic Type y escalado de fuente; texto al 200% en web, pruebas con tamaños accesibles nativos. El mapa espacial puede requerir pan; editor, lista, búsqueda y sheets deben refluír sin recorte.
-- VoiceOver/TalkBack: nombres, roles, valor y estado; anunciar «Nota seleccionada», «2 conexiones» y «Sugerencia de IA»; no leer miles de líneas. Exponer una lista virtualizada semántica del grafo y una lista de vecinos. Skia por sí solo no es una jerarquía accesible.
+- VoiceOver/TalkBack: nombres, roles, valor y estado; anunciar «Nota seleccionada», «2 conexiones» y «Sugerencia local»; no leer miles de líneas. Exponer una lista virtualizada semántica del grafo y una lista de vecinos. Skia por sí solo no es una jerarquía accesible.
 - Teclado: foco visible, orden lógico, Enter/Espacio, Escape, cierre de modal y restauración del foco. Sin trampas ni foco oculto tras teclado. Hacer pruebas con teclado externo y control por voz.
 - No usar color, animación, gesto complejo o sonido como única señal. Alternativas a arrastrar y pellizcar. Boceto libre puede requerir trayectoria, pero su contenido debe permitir descripción textual, importación y exportación sin lápiz.
 - Instrumentos de precisión: nombres, valores y estados anunciados por lector de pantalla; ajustes numéricos y controles incrementales alternativos a rotación, arrastre y pinza. Mantener objetivos táctiles y foco, incluso cuando el dibujo está ampliado.
@@ -853,7 +857,7 @@ Donde esta sección difiera de valores anteriores (v0.3/v0.4), prevalece esta es
 | Texto | Texto `#171717`; atenuado `#666666`; deshabilitado `#6B6B6B` / `#858585` sin opacidad global. | `colors`, `disabled-text`, `disabled-icon` |
 | Tipografía | Cuerpo de nota 17/26; encabezado 28/36; título de nodo 18–22 con interlineado ≈1.4 (fragmento 20/28, prosa 19/27, encabezado 22/30, medio 18/26; código 15/23 monoespaciada); extracto 14–16 con interlineado 1.45–1.5; etiqueta 14/20; metadatos 13/19; leyenda 12/16. | `typography` |
 | Forma | Radio de nota 14, esquinas continuas; padding 16 y gap 6–8; controles 8; tarjetas/paneles 12; hojas 20; chips y opciones 999; píldora contextual flotante 28 (barra de escritura 24). Retícula base 4. | `radius`, `spacing`, `nodeMetrics` |
-| Conectores | Trazo gris `#767676` de 1.25 px constante en pantalla (`non-scaling-stroke`); 2 px y azul al seleccionar o enfocar; puntas abiertas (chevron 8 px) solo en relaciones dirigidas; puntos pequeños en los bordes de la nota (radio 3 u, contorno 1.25) en los puertos de salida y llegada; área táctil de 24–32 dp en espacio de pantalla; punto de conexión con caja táctil 44/48 y punto visible de 12. | `connector`, `hitArea` |
+| Conectores | Trazo gris `#767676` de 1.25 px constante en pantalla (`non-scaling-stroke`), opacidad base 0.9; 2 px y azul al seleccionar o enfocar; puntas abiertas (chevron 10.5 × 4.8 u, retroceso 0.8 u, marcador +0.35) solo en relaciones dirigidas; puntos de puerto sólidos de 2.75 u sin contorno (simétrica: ambos extremos; dirigida: solo origen; referencia mutua: ninguno); píldora de relación al enfocar; área táctil de 24–32 dp en espacio de pantalla; punto de conexión con caja táctil 44/48 y punto visible de 12. | `connector`, `hitArea` |
 | Objetivos táctiles | 44×44 pt iOS/iPadOS, 48×48 dp Android; separación suficiente; ninguna acción central solo por gesto complejo. | `touchTarget`, `touchTargetAndroid` |
 | Contraste | WCAG 2.2 AA: texto ≥4.5:1, texto grande ≥3:1, controles, conectores y estados interactivos ≥3:1; verificado en claro y oscuro por `tests/unit/design-contrast.test.ts`. | `design-contrast.test.ts` |
 | Movimiento | 120 ms feedback, 200 ms transición, 280 ms énfasis; solo cambios de estado y continuidad espacial; Reduce Motion desactiva animaciones y fades. | `motion`, `useReducedMotion` |
@@ -872,8 +876,8 @@ Las clases editoriales (`fragment`, `prose`, `heading`, `code`, `media`) siguen 
 ### Inteligencia espacial
 
 - **Asignación de puertos:** `allocateConnectorPorts` reparte los extremos que comparten cara a partir del grafo completo, incluidos extremos remotos (no solo lo montado), en orden determinista por posición natural del extremo opuesto e ID. Los anclajes se centran en la cara con separación 16–32 u y margen de 18 u desde las esquinas; con más de 6 conexiones en una cara se usa todo el ancho útil. Las conexiones paralelas no comparten punto de salida.
-- **Esquiva de obstáculos:** la ruta natural es recta en la banda compartida o curva corta con tangentes perpendiculares a las caras (controles 18–88 u). Si cruza una nota visible, `routeEdge` rodea por un pasillo superior/inferior o izquierdo/derecho con polilínea ortogonal, radio 12 u y holgura 14 u, y vuelve a la cara enfrentada cuando es posible. Presupuestos: 180 rutas con esquiva en detalle, presupuesto denso de 300 y total de 420, con prioridad para selección, foco, conexión en curso y sugerencias; el resto degrada a geometría natural. Caché acotada (2048) invalidada por geometría, obstáculos y revisión. En zoom compacto o con más de 80 rutas visibles, el trazo normal reduce su opacidad (0.82/0.86) para no competir con el contenido.
-- **Separación de aristas:** sin duplicados por par; referencias mutuas comparten una línea con punta en cada extremo; la relación manual prevalece sobre la referencia; las flechas apuntan al destino real y tocar una punta abre esa nota.
+- **Esquiva de obstáculos:** la ruta natural es recta en la banda compartida o curva corta con tangentes perpendiculares a las caras (controles 24–110 u, `controlDistance(gap, lateral)`). Si cruza una nota visible, `routeEdge` rodea por un pasillo superior/inferior o izquierdo/derecho con polilínea ortogonal, radio 12 u y holgura 14 u, y vuelve a la cara enfrentada cuando es posible. Presupuestos: 180 rutas con esquiva en detalle, presupuesto denso de 300 y total de 420, con prioridad para selección, foco, conexión en curso y sugerencias; el resto degrada a geometría natural. Caché acotada (2048) invalidada por geometría, obstáculos y revisión. En zoom compacto o con más de 80 rutas visibles, el trazo normal reduce su opacidad (0.82/0.86) para no competir con el contenido.
+- **Separación de aristas:** sin duplicados por par; referencias mutuas comparten una línea con punta en cada extremo; la relación manual prevalece sobre la referencia; las flechas apuntan al destino real y tocar una punta abre esa nota. Puntas abiertas de 10.5 u y puntos sólidos de 2.75 u sin contorno; ninguna punta ni punto en referencias mutuas.
 - **Zoom semántico:** detalle ≥65%, compacto 30–65%, resumen <34%, con histéresis 60–70% y 30–38% para evitar parpadeo. Compacto conserva la huella medida y la identidad del nodo; retira extracto y metadatos. Selección, movimiento, conexión y sugerencias fuerzan detalle (entrada ≥0.72) sin montar nodos ilimitados.
 - **Agregación:** en resumen, celdas estables de 768 u se dibujan como pilas de hojas con conteo y título representativo; las conexiones entre regiones se agregan sin dirección y se ponderan por volumen; tocar una pila acerca la cámara a 65%. No se reorganizan posiciones.
 - **Hit testing espacial:** índice de rejilla de 512 u y consulta por viewport con margen de 320 u; el toque sobre una conexión prueba la polilínea ruteada real, no la caja de los extremos; soltar una conexión acepta 16 px de tolerancia en pantalla; un toque libre crea la nota en el punto más cercano libre (`findFreeSpot`, separación 24 u) sin mover notas existentes.
@@ -924,3 +928,31 @@ Puntuar cada dimensión de 0 a 5; nota final = Σ(peso × puntuación / 5) sobre
 - [ ] **Prevención de accidentes:** umbral de arrastre 8 px, margen de toque junto a nota 4 u, pulsación larga 420 ms, la pinza no mueve nodos, borrados con confirmación o recuperación, sin gestos complejos como única vía.
 - [ ] **Estabilidad en grafos densos:** presupuestos de nodos y rutas, cachés acotadas, lotes SVG, caída controlada a geometría natural y pruebas con 20+ vecinos, obstáculos y >300 conexiones.
 - [ ] **Texto ampliado y pantallas pequeñas:** 320/360 dp sin desbordes, 200% de texto sin recortes, áreas seguras, modo oscuro con contraste AA; comprobar en dispositivo real.
+
+## Identidad — lentes de pensamiento, desprender, naturalezas y continuidad (v0.7)
+
+Implementado en `margen/src/features/lenses/`, `margen/src/features/editor/` y `margen/src/features/canvas/`. La exploración de concepto, sus brechas honestas y la hoja de ruta viven en [`margen/docs/IDENTITY_EXPLORATION.md`](margen/docs/IDENTITY_EXPLORATION.md); la síntesis operativa de investigación (HIG, Material, WCAG, UX espacial, suavidad RN/Expo) en [`margen/docs/RESEARCH_GUIDELINES.md`](margen/docs/RESEARCH_GUIDELINES.md) y las fuentes primarias en `margen/docs/research/*.md`. El margen interactivo persistente (anotaciones por bloque, esquema v5) y las constelaciones siguen **pendientes**.
+
+### Lentes de pensamiento
+
+- Cinco modos de percepción sobre el mismo grafo: **Explorar** (estado base), **Preguntar** (callout `?` con texto o primera línea significativa que termina en `?`, ignorando código), **Relacionar** (notas con conexiones o referencias `nota://` y todas las aristas dibujadas), **Recordar** (notas de ≥7 días; si no hay, el cuarto más antiguo, al menos una), y **Enfocar** (notas seleccionadas y sus vecinos directos).
+- `evaluateLens` (`lensPresentation.ts`) es puro y solo devuelve conjuntos de IDs a enfatizar (`highlightedNoteIds`, `highlightedEdgeIds`), `hint` y recuento. Nunca mueve notas, no cambia la cámara ni la selección y no desmonta nodos.
+- La lente es estado transitorio (`useCanvasState`). La píldora `LensPill` de la barra superior abre `LensSheet` (`radiogroup` con `RadioRow` e icono/descripción, «Mostrar todo», objetivos 44/48). Con una lente activa se muestra una pista superior «Lente · resultado» con acción «Salir»; el cambio se anuncia una sola vez con `useAnnounceChange` («Lente Preguntar. 3 de 10 notas destacadas…»). Atrás/Escape sale primero de la lente.
+- Énfasis: notas resaltadas con borde azul de 1.5 px; atenuadas con fondo `subtle` y aviso accesible «Atenuada por la lente activa»; selección y destino siempre tienen prioridad. Aristas resaltadas en azul a 1.5 px; el resto, `connector` con opacidad 0.18. En `overview` el énfasis se desactiva visualmente para no forzar el montaje de nodos (sin aviso textual específico de zoom). Sin animación de entrada.
+
+### Desprender pensamiento
+
+- Con selección de texto en edición en vivo aparece `DetachActionBar`: píldora con vista previa silenciosa y acción «Desprender en nota nueva» (44/48, estado ocupado «Desprendiendo…»). La misma acción existe en el menú de la nota («Desprender selección en nota nueva») como alternativa accesible sin arrastre.
+- `buildDetachedThought` (`detachThought.ts`) normaliza CRLF/CR, compacta líneas en blanco excesivas y construye `fragmento + "\n\n— Desprendido de [Título](nota://id)"` con el enlace Markdown estándar de `noteLink`; `canvasEdges`, `noteLinks` y `remapNoteLinks` derivan la línea dirigida y la restauración de paquetes la reconoce sin sintaxis nueva. La nota fuente se guarda antes (`flushSave`) y su cuerpo nunca se modifica. Si el fragmento deja una valla de código sin cerrar, la referencia queda dentro del bloque.
+- `detachedPlacement` coloca la nota nueva **48 u a la derecha** del origen (ancho por defecto 272). Se crea en el espacio activo con `saveNote`, háptica de éxito y toast «Pensamiento desprendido.» con acción «Deshacer» que elimina la nota hija y avisa si falla. No existe todavía tabla de anotaciones ni esquema v5.
+
+### Naturalezas de nota
+
+- `composeNote` añade `nature: 'standard' | 'question' | 'quote' | 'list'` mediante `detectNoteNature`, ortogonal a `kind` (`fragment`, `heading`, `prose`, `media`, `code`). Precedencia: cita > lista/tarea > pregunta; medios y separadores se ignoran y los bloques de código siempre son `standard`.
+- **Pregunta:** marca discreta `?` (`marker`, silenciosa para lector de pantalla; el prefijo accesible «Pregunta.» cubre el título sin interrogante). **Cita:** siempre papel/prosa, título y extracto en cursiva con peso 500, sin tracking y filete lateral. **Lista:** peso 500 conservando marcadores. `naturePrefix` completa la etiqueta accesible.
+- La caché por contenido de `composeNote` refleja la naturaleza. `comp.surface` (`ink`/`paper`/`media`) se calcula, pero `NoteNode` todavía pinta `noteSurface` en todos los casos: la promesa de fragmentos y medios sin tarjeta sigue pendiente.
+
+### Continuidad visual de apertura
+
+- Al abrir una nota desde el lienzo, `useCanvasActions.openNote` calcula el rect de la nota en pantalla (`rect × zoom + pan`) y lo pasa como `originX/Y/W/H` por la ruta `nota/[id]`. `enterTransition.ts` valida y acota esos parámetros (`parseOriginRect`), deriva la transformación origen→pantalla completa (`originTransform`) y la interpola con `enterTransformAt`/`enterOpacityAt`.
+- `EnteringPage` en `src/app/nota/[id].tsx` monta la animación solo cuando el documento ya está cargado: `ENTER_DURATION_MS = 220`, opacidad `0.4 → 1`, curva de salida suave; no bloquea foco, teclado ni el primer carácter. Con Reduce Motion, sin origen válido o sin dimensiones se muestra directamente. El regreso restaura cámara y posición (persistencia por espacio) sin animación.

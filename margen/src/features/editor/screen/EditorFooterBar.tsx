@@ -12,6 +12,7 @@ import type { NoteMediaApi } from './useNoteMedia';
 import type { EditorUiState } from './useEditorUiState';
 import type { NoteEditorHandlers } from './useNoteEditorHandlers';
 import { writingBarKey } from './useWritingTrigger';
+import { DetachActionBar } from './DetachActionBar';
 
 export interface EditorFooterBarProps {
   noteId: string;
@@ -23,9 +24,17 @@ export interface EditorFooterBarProps {
   bottomInset: number;
   trigger: Trigger | null;
   onDismissTrigger: () => void;
+  /** Texto seleccionado vigente para desprender; null si no hay selección visible. */
+  selectionFragment?: string | null;
+  /** Evita dobles envíos mientras se crea la nota desprendida. */
+  detaching?: boolean;
+  onDetachSelection?: () => void;
 }
 
-/** Fila contextual única: sugerencias de escritura o herramientas de formato/medios. */
+/**
+ * Fila contextual: sugerencias de escritura, herramientas de formato/medios y,
+ * cuando hay selección en edición en vivo, la acción de desprender encima.
+ */
 export function EditorFooterBar({
   noteId,
   doc,
@@ -36,6 +45,9 @@ export function EditorFooterBar({
   bottomInset,
   trigger,
   onDismissTrigger,
+  selectionFragment,
+  detaching = false,
+  onDetachSelection,
 }: EditorFooterBarProps) {
   const toolbarMode = editorToolbarMode({
     preview: ui.previewMode,
@@ -72,30 +84,42 @@ export function EditorFooterBar({
       </View>
     );
   }
-  if (toolbarMode === 'hidden' || ui.sheet) return null;
+  // Desprender pertenece solo a la edición en vivo y cede ante cualquier otra
+  // superficie contextual (formato, medio, hojas, etiquetas o sugerencias).
+  const showDetach = !!selectionFragment && !!selectionFragment.trim() && !!onDetachSelection
+    && !ui.previewMode && !ui.sourceMode && !ui.sheet && !ui.tag
+    && !trigger && !ui.formatOpen && !media.selectedMedia;
+  const detachBar = showDetach && selectionFragment && onDetachSelection ? (
+    <DetachActionBar fragment={selectionFragment} busy={detaching} onDetach={onDetachSelection} />
+  ) : null;
+  const showToolbar = toolbarMode !== 'hidden' && !ui.sheet;
+  if (!showToolbar && !detachBar) return null;
   return (
     <View style={[styles.footer, { paddingBottom: bottomInset }]}>
-      <EditorToolbar
-        mode={toolbarMode}
-        theme={theme}
-        bottomInset={0}
-        onToggleFormat={actions.toggleFormat}
-        onFormat={actions.applyFormat}
-        onImage={() => void media.handleAttachImage()}
-        onFile={() => void media.handleAttachFile()}
-        onSketch={() => void media.openNewSketch()}
-        onConnect={() => void actions.openConnect()}
-        onDone={actions.handleToolbarDone}
-        media={selected ? {
-          kind: selected.kind,
-          canMoveUp: canMoveMedia.up,
-          canMoveDown: canMoveMedia.down,
-          onOpen: () => media.openAttachment(selected),
-          onMove: (direction) => media.moveMedia(selected.id, direction),
-          onContinue: () => media.continueAfterMedia(selected.id),
-          onRemove: () => media.detachMedia(selected),
-        } : undefined}
-      />
+      {detachBar}
+      {showToolbar ? (
+        <EditorToolbar
+          mode={toolbarMode}
+          theme={theme}
+          bottomInset={0}
+          onToggleFormat={actions.toggleFormat}
+          onFormat={actions.applyFormat}
+          onImage={() => void media.handleAttachImage()}
+          onFile={() => void media.handleAttachFile()}
+          onSketch={() => void media.openNewSketch()}
+          onConnect={() => void actions.openConnect()}
+          onDone={actions.handleToolbarDone}
+          media={selected ? {
+            kind: selected.kind,
+            canMoveUp: canMoveMedia.up,
+            canMoveDown: canMoveMedia.down,
+            onOpen: () => media.openAttachment(selected),
+            onMove: (direction) => media.moveMedia(selected.id, direction),
+            onContinue: () => media.continueAfterMedia(selected.id),
+            onRemove: () => media.detachMedia(selected),
+          } : undefined}
+        />
+      ) : null}
     </View>
   );
 }

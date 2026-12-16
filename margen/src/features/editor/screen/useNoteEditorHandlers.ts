@@ -3,6 +3,7 @@ import { Keyboard, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { ImperativeRouter } from 'expo-router';
 import type { DialogContextValue } from '@/components/Dialog';
+import type { ToastOptions } from '@/components/Toast';
 import * as haptics from '@/design/haptics';
 import { motion } from '@/design/tokens';
 import { newId } from '@/domain/ids';
@@ -10,12 +11,15 @@ import { applyMarkdownFormat, type FormatResult, type MarkdownFormatAction } fro
 import { referencedAttachmentIds } from '@/domain/mediaTokens';
 import { insertTemplate } from '@/domain/templates';
 import type { Edge, NoteWithPlacement } from '@/domain/types';
-import { getNote, getNoteWithPlacement, loadWorkspaceGraph, saveNote } from '@/infrastructure/db/repository';
+import { deleteNote, getNote, getNoteWithPlacement, loadWorkspaceGraph, saveNote } from '@/infrastructure/db/repository';
+import { DEFAULT_NOTE_WIDTH } from '@/features/canvas/screen/constants';
+import { buildDetachedThought, detachedPlacement } from '@/features/editor/detachThought';
 import type { InlineEditorHandle } from '@/features/editor/InlineMarkdownEditor';
 import { formatSpanishDate } from './noteTools';
 import type { NoteDocumentApi } from './useNoteDocument';
 import type { NoteMediaApi } from './useNoteMedia';
 import type { EditorUiState } from './useEditorUiState';
+import { selectedFragment } from './DetachActionBar';
 import { afterSheetClose } from './sheetTransition';
 
 /** Espera a que la hoja termine su salida antes de devolver el foco al editor. */
@@ -32,7 +36,7 @@ export interface UseNoteEditorHandlersOptions {
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   router: ImperativeRouter;
   dialog: DialogContextValue;
-  showToast: (message: string) => void;
+  showToast: (message: string, options?: ToastOptions) => void;
   /** Indica si hay una hoja o búsqueda abierta para esperar su salida antes de navegar. */
   sheetOpen?: boolean;
 }
@@ -61,6 +65,9 @@ export interface NoteEditorHandlers {
   insertTodayDate: () => void;
   copyMarkdown: () => Promise<void>;
   duplicateNote: () => Promise<void>;
+  /** Verdadero mientras se crea la nota desprendida (evita dobles envíos). */
+  detaching: boolean;
+  detachSelection: () => Promise<void>;
 }
 
 /** Acciones del editor: formato, tareas, referencias, conexiones, modos y borrado. */
@@ -112,8 +119,10 @@ export function useNoteEditorHandlers({
 
   const [connectState, setConnectState] = useState<{ sourceId: string } | null>(null);
   const [connectData, setConnectData] = useState<{ notes: NoteWithPlacement[]; edges: Edge[] }>({ notes: [], edges: [] });
+  const [detaching, setDetaching] = useState(false);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const duplicatingRef = useRef(false);
+  const detachingRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -312,6 +321,87 @@ export function useNoteEditorHandlers({
     getPlacement, closeSheets, router,
   ]);
 
+  const detachSelection = useCallback(async () => {
+    if (isMediaMutation() || isLeaving() || detachingRef.current) return;
+    const currentBody = bodyRef.current;
+    // Se captura la selección antes de cualquier espera: los offsets pertenecen
+    // al texto vigente y la nota fuente no se modifica en ningún caso.
+    const selectedText = selectedFragment(currentBody, getSelection());
+    if (!selectedText) return;
+    const wid = workspaceIdRef.current;
+    if (!wid) {
+      showToast('No se encontró el espacio de la nota.');
+      return;
+    }
+    const thought = buildDetachedThought(selectedText, { id: noteId, body: currentBody });
+    if (!thought) {
+      showToast('No hay texto suficiente para desprender.');
+      return;
+    }
+    const hadSheet = sheetOpenRef.current;
+    if (hadSheet) closeSheets();
+    detachingRef.current = true;
+    setDetaching(true);
+    try {
+      // La fuente se persiste primero: el enlace `nota://` queda respaldado por
+      // una fila real aunque el usuario abandone justo después.
+      if (!(await flushSave()) || !(await ensureNoteRow())) {
+        if (aliveRef.current) showToast('No se guardó la nota antes de desprender.');
+        return;
+      }
+      let sourcePlacement: { x: number; y: number; width?: number; height?: number } = { x: 0, y: 0 };
+      const fallback = getPlacement();
+      if (fallback) sourcePlacement = { x: fallback.x, y: fallback.y };
+      try {
+        const record = await getNoteWithPlacement(noteId);
+        if (record) {
+          sourcePlacement = {
+            x: record.placement.x,
+            y: record.placement.y,
+            width: record.placement.width,
+            height: record.placement.height,
+          };
+        }
+      } catch {
+        // La colocación es opcional: sin registro se conserva la posición local o el origen.
+      }
+      const spot = detachedPlacement(sourcePlacement);
+      const detachedId = newId('note');
+      await saveNote({
+        id: detachedId,
+        workspaceId: wid,
+        body: thought.body,
+        initialPlacement: { x: spot.x, y: spot.y, width: DEFAULT_NOTE_WIDTH, height: 104 },
+      });
+      if (hadSheet) await afterSheetClose(hadSheet);
+      if (!aliveRef.current) return;
+      haptics.success();
+      showToast('Pensamiento desprendido.', {
+        actionLabel: 'Deshacer',
+        onAction: () => {
+          void (async () => {
+            try {
+              await deleteNote(detachedId, wid);
+              showToast('Pensamiento descartado.');
+            } catch {
+              showToast('No se pudo deshacer. Elimina la nota desde el lienzo.');
+            }
+          })();
+        },
+      });
+    } catch (e) {
+      if (aliveRef.current) {
+        showToast(e instanceof Error && e.message.trim() ? e.message : 'No se pudo desprender el pensamiento.');
+      }
+    } finally {
+      detachingRef.current = false;
+      if (aliveRef.current) setDetaching(false);
+    }
+  }, [
+    isMediaMutation, isLeaving, bodyRef, getSelection, workspaceIdRef, noteId, showToast,
+    closeSheets, flushSave, ensureNoteRow, getPlacement,
+  ]);
+
   const openLink = useCallback(async (kind: 'tag' | 'note', value: string) => {
     if (isMediaMutation() || isLeaving()) return;
     const hadSheet = sheetOpenRef.current;
@@ -407,5 +497,7 @@ export function useNoteEditorHandlers({
     insertTodayDate,
     copyMarkdown,
     duplicateNote,
+    detaching,
+    detachSelection,
   };
 }

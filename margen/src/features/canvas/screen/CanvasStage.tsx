@@ -7,7 +7,7 @@ import type { Theme } from '@/design/theme';
 import { radius } from '@/design/tokens';
 import { deriveSummary, truncate } from '@/domain/text';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
-import { NoteNode } from '@/features/canvas/NoteNode';
+import { NoteNode, type NoteLensState } from '@/features/canvas/NoteNode';
 import { ConnectionHandle } from '@/features/canvas/CanvasOverlays';
 import type { CanvasActions } from './useCanvasActions';
 import type { CanvasCamera } from './useCanvasCamera';
@@ -31,6 +31,12 @@ interface CanvasStageProps {
   actions: CanvasActions;
 }
 
+/** Énfasis de una nota bajo la lente activa; «explorar» no altera nada. */
+function lensStateFor(result: CanvasScene['lensResult'], noteId: string): NoteLensState {
+  if (result.lens === 'explorar') return 'normal';
+  return result.highlightedNoteIds.has(noteId) ? 'highlight' : 'muted';
+}
+
 /** Viewport interactivo: fondo de gestos, conectores, grupos de resumen, notas y punto de conexión. */
 export function CanvasStage({
   theme, loading, loadError, camera, scene, state, gestures, connections, actions,
@@ -43,13 +49,16 @@ export function CanvasStage({
   const {
     detail, visibleNotes, routes, overviewRoutes, visibleGroups,
     groupWidth, groupHeight, originX, originY, worldBounds,
-    connectTargetId, connectHandleInfo, counts, suggestionLine,
+    connectTargetId, connectHandleInfo, counts, suggestionLine, lensResult,
   } = scene;
   const {
     selectedIds, selectionMode, connectDrag, noteMenu, locatedNoteId, draggingNoteId, focusedEdgeId,
   } = state;
   const { previewX, previewY } = connections;
   const clusterZ = Math.max(0.15, renderCamera.z);
+  // En resumen no se pintan nodos ni conectores individuales: la lente queda
+  // inactiva visualmente sin tocar montaje, rutas ni posiciones.
+  const lensActive = detail !== 'overview' && lensResult.lens !== 'explorar';
 
   const worldStyle = useAnimatedStyle(() => ({
     transform: [
@@ -99,6 +108,8 @@ export function CanvasStage({
           draggingId={draggingNoteId}
           highlightIds={selectedIds}
           focusedEdgeId={focusedEdgeId}
+          lensActive={lensActive}
+          lensHighlightIds={lensActive ? lensResult.highlightedEdgeIds : null}
           previewSourceId={connectDrag?.sourceId ?? null}
           previewX={previewX}
           previewY={previewY}
@@ -146,6 +157,7 @@ export function CanvasStage({
                 originY={originY}
                 selected={selectedIds.has(note.id)}
                 targeted={connectDrag ? connectTargetId === note.id : noteMenu?.noteId === note.id || locatedNoteId === note.id}
+                lensState={lensActive ? lensStateFor(lensResult, note.id) : 'normal'}
                 selectionMode={selectionMode}
                 connections={counts.get(note.id) ?? 0}
                 theme={theme}

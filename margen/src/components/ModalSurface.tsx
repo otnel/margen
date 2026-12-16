@@ -16,7 +16,6 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
   runOnJS,
   useAnimatedStyle,
   useReducedMotion,
@@ -25,7 +24,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { motion, radius, spacing, touchTarget } from '@/design/tokens';
+import { motionTiming, timingConfig, timingConfigFor } from '@/design/motion';
+import { motion, motionCurves, motionDurations, radius, spacing, touchTarget } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import {
   createSurfaceId,
@@ -169,7 +169,7 @@ export function ModalSurface({
       if (reduceMotion) {
         progress.value = 1;
       } else {
-        progress.value = withTiming(1, { duration: motion.transition, easing: Easing.out(Easing.cubic) });
+        progress.value = withTiming(1, timingConfig('transition'));
       }
       return;
     }
@@ -179,10 +179,14 @@ export function ModalSurface({
       setMounted(false);
       return;
     }
-    progress.value = withTiming(0, { duration: motion.feedback, easing: Easing.in(Easing.cubic) }, (finished) => {
-      'worklet';
-      if (finished) runOnJS(setMounted)(false);
-    });
+    progress.value = withTiming(
+      0,
+      timingConfigFor(motionDurations.feedback, motionCurves.standardAccelerate),
+      (finished) => {
+        'worklet';
+        if (finished) runOnJS(setMounted)(false);
+      },
+    );
   }, [visible, mounted, reduceMotion, dragY, progress]);
 
   // Guarda (web) el control que tenía el foco al abrir para devolvérselo al cerrar.
@@ -298,9 +302,10 @@ export function ModalSurface({
     dragResetTimer.current = setTimeout(() => {
       dragResetTimer.current = null;
       if (!visibleRef.current) return;
-      dragY.value = withTiming(0, {
-        duration: reduceMotion ? 0 : motion.feedback,
-        easing: Easing.out(Easing.cubic),
+      dragY.value = motionTiming(0, {
+        duration: motionDurations.feedback,
+        curve: motionCurves.standard,
+        reduceMotion,
       });
     }, 0);
   }, [onClose, dragY, reduceMotion]);
@@ -320,12 +325,20 @@ export function ModalSurface({
           runOnJS(handleDragDismiss)();
           return;
         }
-        dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
+        dragY.value = motionTiming(0, {
+          duration: motionDurations.feedback,
+          curve: motionCurves.standard,
+          reduceMotion,
+        });
       })
       .onFinalize((_e, success) => {
         'worklet';
         if (!success) {
-          dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
+          dragY.value = motionTiming(0, {
+            duration: motionDurations.feedback,
+            curve: motionCurves.standard,
+            reduceMotion,
+          });
         }
       }),
     [isSheet, withHandle, dismissible, dragY, handleDragDismiss, reduceMotion],

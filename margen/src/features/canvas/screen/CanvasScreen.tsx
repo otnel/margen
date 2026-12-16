@@ -4,13 +4,17 @@ import { useRouter } from 'expo-router';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
+import * as haptics from '@/design/haptics';
 import { useDialog } from '@/components/Dialog';
 import { useToast } from '@/components/Toast';
+import { useAnnounceChange } from '@/hooks/useAnnounce';
 import { useHardwareBack } from '@/hooks/useHardwareBack';
 import { RelationPopover } from '@/features/canvas/RelationPopover';
 import { afterSheetClose, SHEET_DISMISS_DELAY_MS } from '@/features/editor/screen/sheetTransition';
+import { LENS_META, type LensId } from '@/features/lenses/lensPresentation';
 import { CanvasMenuSheet } from './CanvasMenuSheet';
 import { CanvasOverlaysHost } from './CanvasOverlaysHost';
+import { LensSheet } from './LensControl';
 import { CanvasSheets } from './CanvasSheets';
 import { CanvasStage } from './CanvasStage';
 import { CanvasTopBar } from './CanvasTopBar';
@@ -71,6 +75,11 @@ function useSerializedSheet(target: SheetName): SheetName {
   return displayed;
 }
 
+/** Añade punto final solo si la frase no termina ya en puntuación. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 /**
  * Pantalla del lienzo espacial. Compone hooks de sesión/cámara/escena y
  * componentes de presentación; la ruta `src/app/index.tsx` solo re-exporta esto.
@@ -84,6 +93,7 @@ export default function CanvasScreen() {
   const { confirm, notice } = useDialog();
 
   const state = useCanvasState();
+  const [lensSheet, setLensSheet] = useState(false);
   const displayedSheet = useSerializedSheet(state.sheet);
   const camera = useCanvasCamera({
     insets,
@@ -109,9 +119,43 @@ export default function CanvasScreen() {
 
   const { finishMoving, exitSelection } = actions;
   const { closeRelationPopover, cancelConnectMode, dismissSuggestion } = connections;
-  const { setNoteMenu, setFocusedEdgeId, clearMenuPoint, setSheet } = state;
+  const { lens, setLens, setNoteMenu, setFocusedEdgeId, clearMenuPoint, setSheet } = state;
+
+  // Resumen de la lente activa, anunciado una sola vez (coalescido) al cambiarla
+  // o cuando cambia su resultado. La pista del chip no se anuncia por duplicado.
+  const lensActive = lens !== 'explorar';
+  const previousLensRef = useRef<LensId>(lens);
+  const lensResult = scene.lensResult;
+  const highlightedSummary = `${lensResult.highlightedCount} de ${lensResult.totalCount} ${lensResult.totalCount === 1 ? 'nota destacada' : 'notas destacadas'}`;
+  const lensAnnouncement = lensActive
+    ? `Lente ${LENS_META[lens].label}. ${sentence(highlightedSummary)}${lensResult.hint ? ` ${sentence(lensResult.hint)}` : ''}`
+    : previousLensRef.current !== 'explorar'
+      ? 'Lente Explorar. Todas las notas.'
+      : null;
+  useAnnounceChange(lensAnnouncement);
+  useEffect(() => {
+    previousLensRef.current = lens;
+  }, [lens]);
+
+  const canvasSheetOpen = lensSheet || state.sheet !== null || displayedSheet !== null || state.statsNoteId !== null;
+
+  const handleSelectLens = useCallback((next: LensId) => {
+    if (next !== lens) {
+      setLens(next);
+      haptics.selection();
+    }
+    setLensSheet(false);
+  }, [lens, setLens]);
+
+  const handleExitLens = useCallback(() => {
+    if (lens !== 'explorar') {
+      setLens('explorar');
+      haptics.selection();
+    }
+  }, [lens, setLens]);
 
   const handleBack = useCallback((): boolean => {
+    if (lensSheet) { setLensSheet(false); return true; }
     if (state.busyLabel) return true;
     if (state.noteMenu) { setNoteMenu(null); return true; }
     if (state.relationPopover) { closeRelationPopover(); return true; }
@@ -120,11 +164,12 @@ export default function CanvasScreen() {
     if (state.movingNoteId) { finishMoving(); return true; }
     if (state.selectionMode || state.selectedIds.size > 0) { exitSelection(); return true; }
     if (state.focusedEdgeId) { setFocusedEdgeId(null); return true; }
+    if (lens !== 'explorar') { handleExitLens(); return true; }
     return false;
   }, [
-    state.busyLabel, state.noteMenu, state.relationPopover, state.connectMode, state.connectDrag,
+    lensSheet, state.busyLabel, state.noteMenu, state.relationPopover, state.connectMode, state.connectDrag,
     state.suggestionFlow, state.movingNoteId, state.selectionMode, state.selectedIds,
-    state.focusedEdgeId, setNoteMenu, setFocusedEdgeId,
+    state.focusedEdgeId, setNoteMenu, setFocusedEdgeId, lens, handleExitLens,
     finishMoving, exitSelection, closeRelationPopover, cancelConnectMode, dismissSuggestion,
   ]);
 
@@ -192,6 +237,10 @@ export default function CanvasScreen() {
         movingNoteId={state.movingNoteId}
         connectMode={state.connectMode}
         suggestionFlow={state.suggestionFlow}
+        lens={lens}
+        lensHighlightCount={scene.lensResult.highlightedCount}
+        lensTotal={scene.lensResult.totalCount}
+        onOpenLens={() => setLensSheet(true)}
         onOpenWorkspace={() => actions.gotoSheet('workspace')}
         onOpenSearch={() => actions.gotoSheet('search')}
         onOpenMenu={actions.openCanvasMenu}
@@ -227,6 +276,10 @@ export default function CanvasScreen() {
         onExitSelection={actions.exitSelection}
         onSelectAll={actions.selectAllNotes}
         onDeselectAll={actions.deselectAllNotes}
+        lens={lens}
+        lensHint={canvasSheetOpen ? null : scene.lensResult.hint}
+        onExitLens={handleExitLens}
+        announceLensHint={false}
       />
 
       {state.noteMenu && scene.noteMenuNote && scene.noteMenuAnchor ? (
@@ -299,6 +352,14 @@ export default function CanvasScreen() {
           const id = state.connectionsNoteId;
           if (id) connections.openConnectSheet(id);
         }}
+      />
+
+      <LensSheet
+        visible={lensSheet}
+        lens={lens}
+        result={scene.lensResult}
+        onSelect={handleSelectLens}
+        onClose={() => setLensSheet(false)}
       />
 
       <CanvasMenuSheet

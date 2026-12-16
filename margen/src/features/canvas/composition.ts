@@ -5,6 +5,12 @@ import { radius as radiusTokens } from '@/design/tokens';
 
 export type NoteCompositionKind = 'fragment' | 'heading' | 'prose' | 'media' | 'code';
 export type NoteRenderLevel = 'detail' | 'compact';
+/**
+ * Naturaleza editorial del primer bloque significativo. Es ortogonal a `kind`:
+ * una pregunta puede ser fragmento, prosa o encabezado; una cita se compone
+ * como prosa en papel; una lista conserva sus marcadores.
+ */
+export type NoteNature = 'standard' | 'question' | 'quote' | 'list';
 
 /** Split inline spans on hard line breaks so titles and excerpts stay separate. */
 function pushSpanLines(lines: InlineSpan[][], spans: InlineSpan[]): void {
@@ -82,6 +88,8 @@ export function canvasText(body: string, kind: NoteCompositionKind) {
  */
 export interface NoteComposition {
   kind: NoteCompositionKind;
+  /** Matiz editorial del contenido; `standard` para medios y código. */
+  nature: NoteNature;
   surface: 'ink' | 'paper' | 'media';
   width: number;
   radius: number;
@@ -93,6 +101,11 @@ export interface NoteComposition {
   titleFontWeight: '400' | '500' | '600';
   titleLetterSpacing: number;
   titleFontFamily?: 'monospace';
+  /** Citas: título y extracto en cursiva, sin cambiar métricas de altura. */
+  italicTitle: boolean;
+  italicExcerpt: boolean;
+  /** Marca discreta (`?`) para preguntas; nunca se anuncia por lector de pantalla. */
+  marker: '?' | null;
   excerptFontSize: number;
   excerptLineHeight: number;
   excerptFontFamily?: 'monospace';
@@ -153,6 +166,44 @@ function splitMultilineParagraph(body: string): { title: string; excerpt: string
   const restTitle = rest.title === 'Sin título' ? '' : rest.title;
   const excerpt = truncate([restTitle, rest.excerpt].filter(Boolean).join(' ').trim(), 240);
   return { title, excerpt };
+}
+
+const NATURE_SCAN_LIMIT = 4096;
+
+function spansPlainText(spans: InlineSpan[]): string {
+  return spans.map(span => span.text).join('');
+}
+
+function firstNonEmptyLine(text: string): string {
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) return trimmed;
+  }
+  return '';
+}
+
+/**
+ * Detecta la naturaleza a partir del primer bloque significativo, ignorando
+ * medios y separadores. Los bloques de código devuelven `standard` para que
+ * interrogantes, `>` o guiones dentro de un ejemplo nunca cambien la nota.
+ * Precedencia: cita > lista/tarea > pregunta.
+ */
+export function detectNoteNature(body: string): NoteNature {
+  const source = body.slice(0, NATURE_SCAN_LIMIT);
+  for (const block of parseMarkdown(source)) {
+    if (block.type === 'media' || block.type === 'rule') continue;
+    if (block.type === 'code') return 'standard';
+    if (block.type === 'quote') return spansPlainText(block.spans).trim() ? 'quote' : 'standard';
+    if (block.type === 'list' || block.type === 'task') return 'list';
+    if (block.type === 'callout') {
+      const text = spansPlainText(block.spans).trim();
+      if (block.mark === '?' && text) return 'question';
+      return firstNonEmptyLine(text).endsWith('?') ? 'question' : 'standard';
+    }
+    const line = firstNonEmptyLine(spansPlainText(block.spans));
+    return line.endsWith('?') ? 'question' : 'standard';
+  }
+  return 'standard';
 }
 
 interface CachedCompositionEntry {
@@ -252,6 +303,12 @@ function buildComposition(note: NoteCompositionInput): NoteComposition {
   else if (hasText && !displayExcerpt && summary.title.length <= 30 && !trimmed.includes('nota://') && note.attachmentCount === 0) kind = 'fragment';
   else kind = 'prose';
 
+  // Medios y código ya tienen su propia clase visual; el resto de notas puede
+  // matizarse como cita, pregunta o lista sin tocar título ni extracto.
+  const nature: NoteNature = kind === 'media' || kind === 'code' ? 'standard' : detectNoteNature(note.body);
+  // Las citas siempre respiran como prosa en papel, incluso si son breves.
+  if (nature === 'quote') kind = 'prose';
+
   let width: number;
   let paddingX: number;
   let paddingY: number;
@@ -303,6 +360,21 @@ function buildComposition(note: NoteCompositionInput): NoteComposition {
       break;
   }
 
+  let italicTitle = false;
+  let italicExcerpt = false;
+  let marker: '?' | null = null;
+  if (nature === 'quote') {
+    // Cita: peso medio en cursiva, sin tracking negativo; conserva ancho 272.
+    italicTitle = true;
+    italicExcerpt = true;
+    titleFontWeight = '500';
+    titleLetterSpacing = 0;
+  } else if (nature === 'question') {
+    marker = '?';
+  } else if (nature === 'list') {
+    titleFontWeight = '500';
+  }
+
   const showTitle = hasText || (!hasVisual && note.attachmentCount > 0);
   const metaText = !hasText && note.attachmentCount === 1 ? '' : metaFor(note, kind);
   // Brief thoughts and standalone drawings/images sit directly on the page.
@@ -336,6 +408,7 @@ function buildComposition(note: NoteCompositionInput): NoteComposition {
 
   return {
     kind,
+    nature,
     surface,
     width,
     radius,
@@ -347,6 +420,9 @@ function buildComposition(note: NoteCompositionInput): NoteComposition {
     titleFontWeight,
     titleLetterSpacing,
     titleFontFamily,
+    italicTitle,
+    italicExcerpt,
+    marker,
     excerptFontSize,
     excerptLineHeight,
     excerptFontFamily,

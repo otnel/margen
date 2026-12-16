@@ -219,10 +219,16 @@ function prefersHorizontal(a: Rect, b: Rect): boolean {
   return hGap > vGap || (hGap === vGap && Math.abs(dx) >= Math.abs(dy));
 }
 
-/** Longitud de control acotada (18–88 u) para curvas cortas entre hojas. */
-function controlDistance(gap: number): number {
+/**
+ * Longitud de control (24–110 u) para curvas entre hojas. Crece con el hueco
+ * entre caras enfrentadas y con el desplazamiento lateral de los puertos, de
+ * modo que las conexiones casi verticales/horizontales no se quiebren.
+ */
+export function controlDistance(gap: number, lateral = 0): number {
   'worklet';
-  return Math.max(18, Math.min(88, Math.abs(gap) * 0.42 + 8));
+  const g = Math.max(gap, 0);
+  const l = Math.abs(lateral);
+  return Math.max(24, Math.min(110, g * 0.45 + l * 0.22 + 10));
 }
 
 /**
@@ -250,7 +256,7 @@ export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
     }
     const p1y = acy;
     const p2y = bcy;
-    const c = controlDistance(gap);
+    const c = controlDistance(gap, p2y - p1y);
     const c1x = p1x + dir * c;
     const c2x = p2x - dir * c;
     return { kind: 'curve', p1x, p1y, c1x, c1y: p1y, c2x, c2y: p2y, p2x, p2y, labelX: (p1x + 3 * c1x + 3 * c2x + p2x) / 8, labelY: (p1y + 3 * p1y + 3 * p2y + p2y) / 8 };
@@ -267,7 +273,7 @@ export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
   }
   const p1x = acx;
   const p2x = bcx;
-  const c = controlDistance(gap);
+  const c = controlDistance(gap, p2x - p1x);
   const c1y = p1y + dir * c;
   const c2y = p2y - dir * c;
   return { kind: 'curve', p1x, p1y, c1x: p1x, c1y, c2x: p2x, c2y, p2x, p2y, labelX: (p1x + 3 * p1x + 3 * p2x + p2x) / 8, labelY: (p1y + 3 * c1y + 3 * c2y + p2y) / 8 };
@@ -286,13 +292,23 @@ export function edgePathD(a: Rect, b: Rect): string {
   return geometryToD(naturalGeometry(a, b));
 }
 
-/** Punta de flecha abierta (chevron) de tamaño constante en pantalla. Worklet. */
+/** Medidas de la punta de flecha abierta (chevron) en píxeles lógicos de pantalla. */
+export const CONNECTOR_ARROW_LENGTH = 10.5;
+export const CONNECTOR_ARROW_HALF_WIDTH = 4.8;
+/** Retroceso de la punta para que el trazo de la línea no asome por delante. */
+export const CONNECTOR_ARROW_PULL = 0.8;
+
+/**
+ * Punta de flecha abierta (chevron) de tamaño constante en pantalla.
+ * La longitud, semiancho y retroceso se dividen por el zoom para conservar
+ * su tamaño óptico y se dibujan con extremos y uniones redondeados. Worklet.
+ */
 export function arrowPathFromBase(tipX: number, tipY: number, ux: number, uy: number, zoom = 1): string {
   'worklet';
   const scale = Math.max(0.15, zoom);
-  const len = 8 / scale;
-  const half = 3.8 / scale;
-  const pull = 1 / scale;
+  const len = 10.5 / scale;
+  const half = 4.8 / scale;
+  const pull = 0.8 / scale;
   const bx = tipX - ux * len;
   const by = tipY - uy * len;
   const px = -uy;
@@ -384,10 +400,12 @@ export interface RoutedConnector {
 export const CONNECTOR_STROKE_WIDTH = 1.25;
 /** Grosor constante en pantalla del conector resaltado/enfocado (px lógicos). */
 export const CONNECTOR_HIGHLIGHT_STROKE_WIDTH = 2;
-/** Radio en unidades de mundo del punto de puerto en el borde de la nota. */
-export const CONNECTOR_DOT_RADIUS = 3;
-/** Grosor en pantalla del contorno del punto de puerto. */
-export const CONNECTOR_DOT_STROKE_WIDTH = 1.25;
+/** Opacidad serena de los conectores normales; el resaltado usa 1. */
+export const CONNECTOR_BASE_OPACITY = 0.9;
+/** Radio en unidades de mundo del punto de puerto sólido en el borde de la nota. */
+export const CONNECTOR_DOT_RADIUS = 2.75;
+/** @deprecated Los puntos son sólidos; se conserva el export por compatibilidad. */
+export const CONNECTOR_DOT_STROKE_WIDTH = 0;
 /** Opacidad suave de conectores normales en zoom compacto. */
 export const CONNECTOR_COMPACT_OPACITY = 0.82;
 /** Opacidad suave de conectores normales en grafos densos. */
@@ -404,11 +422,16 @@ export interface ConnectorVisual {
   opacity: number;
 }
 
+/** Grosor ligeramente mayor para puntas y barras: se leen mejor que la línea. */
+export function connectorMarkerStrokeWidth(width: number): number {
+  return width + 0.35;
+}
+
 /** Estilo visual determinista de un conector según foco, zoom y densidad. */
 export function connectorVisual(options: { highlighted?: boolean; level?: NoteRenderLevel; dense?: boolean }): ConnectorVisual {
   if (options.highlighted) return { width: CONNECTOR_HIGHLIGHT_STROKE_WIDTH, opacity: 1 };
-  let opacity = 1;
-  if (options.level === 'compact') opacity = CONNECTOR_COMPACT_OPACITY;
+  let opacity = CONNECTOR_BASE_OPACITY;
+  if (options.level === 'compact') opacity = Math.min(opacity, CONNECTOR_COMPACT_OPACITY);
   if (options.dense) opacity = Math.min(opacity, CONNECTOR_DENSE_OPACITY);
   return { width: CONNECTOR_STROKE_WIDTH, opacity };
 }
@@ -419,11 +442,29 @@ export function connectorEndpoints(route: RoutedConnector): [Point, Point] {
   return [{ x: start.x, y: start.y }, { x: route.arrowBase.x, y: route.arrowBase.y }];
 }
 
-/** Círculo en coordenadas de mundo para un punto de puerto. */
+/** Círculo en coordenadas de mundo para un punto de puerto sólido. */
 export function dotPathD(x: number, y: number, radius = CONNECTOR_DOT_RADIUS): string {
   const r = Math.max(0.5, radius);
   const d = 2 * r;
   return `M${fmt(x - r)} ${fmt(y)}a${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(d)} 0a${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(-d)} 0Z`;
+}
+
+export interface ConnectorDotEdge {
+  directed?: boolean;
+  reference?: 'single' | 'mutual';
+}
+
+/**
+ * Elige dónde lleva punto sólido una conexión:
+ * - simétrica (no dirigida): ambos extremos;
+ * - dirigida simple: solo el origen (el destino ya tiene punta de flecha);
+ * - referencia mutua: ninguno (hay punta en ambos extremos).
+ */
+export function connectorDotEndpoints(edge: ConnectorDotEdge, route: RoutedConnector): Point[] {
+  if (edge.reference === 'mutual') return [];
+  const [start, end] = connectorEndpoints(route);
+  if (edge.directed) return [start];
+  return [start, end];
 }
 
 /** The first tangent reflects the allocated port, even when a detour changes faces. */
@@ -495,6 +536,29 @@ function curveMayHitInflated(g: EdgeGeometry, o: Rect, inflate: number): boolean
   return maxX >= left && minX <= right && maxY >= top && minY <= bottom;
 }
 
+function applyCurveControls(g: EdgeGeometry, horizontalAxis: boolean, dir: number, c: number): void {
+  if (horizontalAxis) {
+    g.c1x = g.p1x + dir * c; g.c2x = g.p2x - dir * c;
+    g.c1y = g.p1y; g.c2y = g.p2y;
+  } else {
+    g.c1y = g.p1y + dir * c; g.c2y = g.p2y - dir * c;
+    g.c1x = g.p1x; g.c2x = g.p2x;
+  }
+}
+
+/**
+ * Con puertos desplazados, la curva debe quedarse en el corredor entre las caras
+ * enfrentadas: si el control supera ~3·hueco, la coordenada del eje puede
+ * sobrepasar la cara y volver a entrar en la propia nota. Se acota solo en ese
+ * caso; con huecos normales se conserva la longitud pedida por la fórmula.
+ */
+function fitCurveControls(
+  g: EdgeGeometry, horizontalAxis: boolean, dir: number, gap: number, desired: number,
+): void {
+  const safe = Math.max(0, gap * 2.95);
+  applyCurveControls(g, horizontalAxis, dir, Math.min(desired, safe));
+}
+
 function pathHitsRect(samples: Point[], rect: Rect, inflate: number): boolean {
   const left = rect.x - inflate, right = rect.x + rect.w + inflate;
   const top = rect.y - inflate, bottom = rect.y + rect.h + inflate;
@@ -515,6 +579,7 @@ function pathHitsRect(samples: Point[], rect: Rect, inflate: number): boolean {
 }
 
 function arrowBaseOfGeometry(g: EdgeGeometry): ArrowBase {
+  'worklet';
   let tx = g.kind === 'straight' ? g.p2x - g.p1x : g.p2x - g.c2x;
   let ty = g.kind === 'straight' ? g.p2y - g.p1y : g.p2y - g.c2y;
   let len = Math.hypot(tx, ty);
@@ -663,19 +728,23 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
       g.p1y = clampPort(g.p1y + sourceOffset, a.y, a.h);
       g.p2y = clampPort(g.p2y + targetOffset, b.y, b.h);
       g.c1y = g.p1y; g.c2y = g.p2y;
-      if (Math.abs(g.p1y - g.p2y) > 0.5 && g.kind === 'straight') {
+      if (g.kind === 'curve' || Math.abs(g.p1y - g.p2y) > 0.5) {
         const dir = g.p2x >= g.p1x ? 1 : -1;
-        const c = controlDistance(g.p2x - g.p1x);
-        g.kind = 'curve'; g.c1x = g.p1x + dir * c; g.c2x = g.p2x - dir * c;
+        const gap = Math.max(0, (g.p2x - g.p1x) * dir);
+        g.kind = 'curve';
+        const c = controlDistance(gap, g.p2y - g.p1y);
+        fitCurveControls(g, true, dir, gap, c);
       }
     } else {
       g.p1x = clampPort(g.p1x + sourceOffset, a.x, a.w);
       g.p2x = clampPort(g.p2x + targetOffset, b.x, b.w);
       g.c1x = g.p1x; g.c2x = g.p2x;
-      if (Math.abs(g.p1x - g.p2x) > 0.5 && g.kind === 'straight') {
+      if (g.kind === 'curve' || Math.abs(g.p1x - g.p2x) > 0.5) {
         const dir = g.p2y >= g.p1y ? 1 : -1;
-        const c = controlDistance(g.p2y - g.p1y);
-        g.kind = 'curve'; g.c1y = g.p1y + dir * c; g.c2y = g.p2y - dir * c;
+        const gap = Math.max(0, (g.p2y - g.p1y) * dir);
+        g.kind = 'curve';
+        const c = controlDistance(gap, g.p2x - g.p1x);
+        fitCurveControls(g, false, dir, gap, c);
       }
     }
     g.labelX = (g.p1x + 3 * g.c1x + 3 * g.c2x + g.p2x) / 8;

@@ -16,8 +16,9 @@ import type { NoteRenderLevel } from './composition';
 import { useCameraMatrix } from './cameraMatrix';
 import {
   arrowPathFromBase,
-  CONNECTOR_DOT_STROKE_WIDTH,
-  connectorEndpoints,
+  CONNECTOR_STROKE_WIDTH,
+  connectorDotEndpoints,
+  connectorMarkerStrokeWidth,
   connectorVisual,
   contradictionPath,
   DEFAULT_ROUTE_CLEARANCE,
@@ -101,7 +102,7 @@ function AnimatedArrow({
       animatedProps={arrowProps}
       stroke={color}
       strokeOpacity={opacity}
-      strokeWidth={strokeWidthBase}
+      strokeWidth={connectorMarkerStrokeWidth(strokeWidthBase)}
       vectorEffect="non-scaling-stroke"
       fill="none"
       strokeLinecap="round"
@@ -296,6 +297,9 @@ interface StaticBatches {
 
 /** Zoom quantization for static arrowheads: ~2.5% steps keep them screen-constant without per-frame work. */
 const MARKER_ZOOM_STEPS = 40;
+/** Énfasis de la lente activa: enlace resaltado 1.5 px azul; resto atenuado a 0.18. */
+const LENS_HIGHLIGHT_STROKE_WIDTH = 1.5;
+const LENS_MUTED_OPACITY = 0.18;
 
 /**
  * Puntas y barras estáticas en el hilo de UI: los segmentos base se calculan una
@@ -329,7 +333,7 @@ const AnimatedMarkerBatch = memo(function AnimatedMarkerBatch({
       animatedProps={markerProps}
       stroke={color}
       strokeOpacity={opacity}
-      strokeWidth={strokeWidthBase}
+      strokeWidth={connectorMarkerStrokeWidth(strokeWidthBase)}
       vectorEffect="non-scaling-stroke"
       fill="none"
       strokeLinecap="round"
@@ -350,10 +354,18 @@ interface EdgeLabelProps {
   textStyle: TextStyle;
   backgroundColor: string;
   label: string;
+  borderRadius?: number;
+  paddingHorizontal?: number;
+  paddingVertical?: number;
+  borderColor?: string;
+  borderWidth?: number;
 }
 
 /** Etiqueta en espacio de pantalla que sigue a un punto de mundo con la cámara animada. */
-function EdgeLabel({ x, y, width, lift, camera, camX, camY, camZ, textStyle, backgroundColor, label }: EdgeLabelProps) {
+function EdgeLabel({
+  x, y, width, lift, camera, camX, camY, camZ, textStyle, backgroundColor, label,
+  borderRadius = 999, paddingHorizontal = 10, paddingVertical = 4, borderColor, borderWidth = 0,
+}: EdgeLabelProps) {
   const z0 = Math.max(0.15, camera.z);
   const animatedStyle = useAnimatedStyle(() => {
     'worklet';
@@ -372,9 +384,12 @@ function EdgeLabel({ x, y, width, lift, camera, camX, camY, camZ, textStyle, bac
           width,
           left: x * z0 + camera.x - width / 2,
           top: y * z0 + camera.y - lift,
-          paddingVertical: 2,
-          borderRadius: 4,
+          paddingHorizontal,
+          paddingVertical,
+          borderRadius,
           backgroundColor,
+          borderColor,
+          borderWidth: borderColor ? borderWidth : 0,
         },
         animatedStyle,
       ]}
@@ -417,6 +432,10 @@ interface EdgesLayerProps {
   previewY?: SharedValue<number>;
   /** Nota origen para la vista previa compartida cuando `connectPreview` es null. */
   previewSourceId?: string | null;
+  /** Lente de pensamiento activa (distinta de explorar): atenúa los enlaces no resaltados. */
+  lensActive?: boolean;
+  /** Conexiones resaltadas por la lente activa. */
+  lensHighlightIds?: ReadonlySet<string> | null;
 }
 
 /**
@@ -433,6 +452,7 @@ interface EdgesLayerProps {
 export const EdgesLayer = memo(function EdgesLayer({
   notes, routes, suggestion, dragId, dragX, dragY, camX, camY, camZ, camera, viewport, theme,
   level = 'detail', draggingId = null, highlightIds, focusedEdgeId, connectPreview, previewX, previewY, previewSourceId,
+  lensActive = false, lensHighlightIds = null,
 }: EdgesLayerProps) {
   const c = theme.colors;
   const z = Math.max(0.15, camera.z);
@@ -495,9 +515,19 @@ export const EdgesLayer = memo(function EdgesLayer({
     const { edge } = item;
     const highlighted = edge.id === focusedEdgeId || !!highlightIds?.has(edge.sourceId) || !!highlightIds?.has(edge.targetId);
     const animated = draggingId != null && (edge.sourceId === draggingId || edge.targetId === draggingId);
+    if (highlighted) {
+      const visual = connectorVisual({ highlighted, level, dense: denseRoutes });
+      return { item, animated, color: c.accent, width: visual.width, opacity: visual.opacity };
+    }
+    if (lensActive && lensHighlightIds?.has(edge.id)) {
+      return { item, animated, color: c.accent, width: LENS_HIGHLIGHT_STROKE_WIDTH, opacity: 1 };
+    }
+    if (lensActive) {
+      return { item, animated, color: c.connector, width: CONNECTOR_STROKE_WIDTH, opacity: LENS_MUTED_OPACITY };
+    }
     const visual = connectorVisual({ highlighted, level, dense: denseRoutes });
-    return { item, animated, color: highlighted ? c.accent : c.connector, width: visual.width, opacity: visual.opacity };
-  }), [routes, focusedEdgeId, highlightIds, draggingId, level, denseRoutes, c.accent, c.connector]);
+    return { item, animated, color: c.connector, width: visual.width, opacity: visual.opacity };
+  }), [routes, focusedEdgeId, highlightIds, draggingId, level, denseRoutes, c.accent, c.connector, lensActive, lensHighlightIds]);
 
   const batchCacheRef = useRef<{ byEdgeId: Map<string, StyledRoute>; count: number; result: StaticBatches } | null>(null);
 
@@ -537,16 +567,19 @@ export const EdgesLayer = memo(function EdgesLayer({
       lineBatch.parts.push(styled.item.route.d);
 
       const { edge, route } = styled.item;
-      // Port dots on each note edge, batched by color/opacity. Suggestion and
-      // connect previews are drawn outside `routes` so they never get dots.
-      const dotKey = styled.color + '|' + styled.opacity;
-      let dotBatch = dots.get(dotKey);
-      if (!dotBatch) {
-        dotBatch = { key: dotKey, color: styled.color, opacity: styled.opacity, parts: [] };
-        dots.set(dotKey, dotBatch);
+      // Solid port dots only where an arrowhead does not already mark the end:
+      // symmetric edges get both ends, directed edges the source only, and
+      // mutual references none (an open arrow points into each note).
+      const dotPoints = connectorDotEndpoints(edge, route);
+      if (dotPoints.length > 0) {
+        const dotKey = styled.color + '|' + styled.opacity;
+        let dotBatch = dots.get(dotKey);
+        if (!dotBatch) {
+          dotBatch = { key: dotKey, color: styled.color, opacity: styled.opacity, parts: [] };
+          dots.set(dotKey, dotBatch);
+        }
+        for (const point of dotPoints) dotBatch.parts.push(dotPathD(point.x, point.y));
       }
-      const [startPoint, endPoint] = connectorEndpoints(route);
-      dotBatch.parts.push(dotPathD(startPoint.x, startPoint.y), dotPathD(endPoint.x, endPoint.y));
 
       if (edge.type !== 'contradiccion' && !edge.directed) continue;
       let markerBatch = markers.get(key);
@@ -620,11 +653,9 @@ export const EdgesLayer = memo(function EdgesLayer({
             <SvgPath
               key={'d-' + batch.key}
               d={batch.d}
-              fill={c.surface}
-              stroke={batch.color}
-              strokeOpacity={batch.opacity}
-              strokeWidth={CONNECTOR_DOT_STROKE_WIDTH}
-              vectorEffect="non-scaling-stroke"
+              fill={batch.color}
+              fillOpacity={batch.opacity}
+              stroke="none"
             />
           ))}
           {markerBatches.map((batch) => (
@@ -684,14 +715,38 @@ export const EdgesLayer = memo(function EdgesLayer({
             </>
           ) : null}
           {suggestionRoute ? (
-            <SvgPath
-              d={suggestionRoute.d}
-              stroke={c.accent}
-              strokeWidth={1.5 / z}
-              strokeDasharray={`${6 / z} ${6 / z}`}
-              fill="none"
-              strokeLinecap="butt"
-            />
+            <>
+              <SvgPath
+                d={suggestionRoute.d}
+                stroke={c.accent}
+                strokeWidth={1.5 / z}
+                strokeDasharray={`${6 / z} ${6 / z}`}
+                fill="none"
+                strokeLinecap="butt"
+              />
+              <SvgPath
+                d={arrowPathFromBase(
+                  suggestionRoute.arrowBase.x,
+                  suggestionRoute.arrowBase.y,
+                  suggestionRoute.arrowBase.ux,
+                  suggestionRoute.arrowBase.uy,
+                  z,
+                )}
+                stroke={c.accent}
+                strokeWidth={connectorMarkerStrokeWidth(1.5)}
+                vectorEffect="non-scaling-stroke"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <SvgPath
+                d={dotPathD(
+                  suggestionRoute.start?.x ?? suggestionRoute.samples[0].x,
+                  suggestionRoute.start?.y ?? suggestionRoute.samples[0].y,
+                )}
+                fill={c.accent}
+              />
+            </>
           ) : null}
         </AnimatedG>
       </Svg>
@@ -699,36 +754,38 @@ export const EdgesLayer = memo(function EdgesLayer({
         <EdgeLabel
           x={suggestionRoute.labelPoint.x}
           y={suggestionRoute.labelPoint.y}
-          width={120}
-          lift={22}
+          width={136}
+          lift={32}
           camera={camera}
           camX={camX}
           camY={camY}
           camZ={camZ}
           textStyle={{ color: c.accent, fontWeight: '600', fontSize: 12, lineHeight: 16 }}
-          backgroundColor={c.canvas}
-          label="Sugerencia de IA"
+          backgroundColor={c.accentSoft}
+          label="Sugerencia local"
         />
       ) : null}
       {focusedItem && focusedLabel ? (
         <EdgeLabel
           x={focusedItem.route.labelPoint.x}
           y={focusedItem.route.labelPoint.y}
-          width={140}
-          lift={24}
+          width={150}
+          lift={30}
           camera={camera}
           camX={camX}
           camY={camY}
           camZ={camZ}
           textStyle={{
-            color: c.accent,
-            fontWeight: '700',
-            fontSize: 10.5,
-            lineHeight: 14,
-            letterSpacing: 0.7,
+            color: c.text,
+            fontWeight: '600',
+            fontSize: 12,
+            lineHeight: 16,
+            letterSpacing: 0.4,
             textTransform: 'uppercase',
           }}
-          backgroundColor={c.canvas}
+          backgroundColor={c.surface}
+          borderColor={c.controlBorder}
+          borderWidth={StyleSheet.hairlineWidth}
           label={focusedLabel}
         />
       ) : null}
@@ -738,5 +795,5 @@ export const EdgesLayer = memo(function EdgesLayer({
 
 const styles = StyleSheet.create({
   svg: { position: 'absolute', left: 0, top: 0, overflow: 'hidden' },
-  overlayLabel: { position: 'absolute', alignItems: 'center' },
+  overlayLabel: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
 });

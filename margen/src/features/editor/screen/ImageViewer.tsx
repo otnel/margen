@@ -3,7 +3,6 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import Animated, {
-  Easing,
   runOnJS,
   useAnimatedStyle,
   useReducedMotion,
@@ -13,7 +12,8 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { IconButton } from '@/components/buttons';
 import { useTheme } from '@/design/theme';
-import { motion } from '@/design/tokens';
+import { timingConfig, timingConfigFor } from '@/design/motion';
+import { motionCurves, motionDurations } from '@/design/tokens';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
 import type { Attachment } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
@@ -54,7 +54,7 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
       }
       progress.value = reduceMotion
         ? 1
-        : withTiming(1, { duration: motion.transition, easing: Easing.out(Easing.cubic) });
+        : withTiming(1, timingConfig('transition'));
       return;
     }
     if (!mounted) return;
@@ -63,10 +63,14 @@ export function ImageViewer({ attachment, onClose, onShare }: ImageViewerProps) 
       setMounted(false);
       return;
     }
-    progress.value = withTiming(0, { duration: 160, easing: Easing.in(Easing.cubic) }, (finished) => {
-      'worklet';
-      if (finished) runOnJS(setMounted)(false);
-    });
+    progress.value = withTiming(
+      0,
+      timingConfigFor(motionDurations.feedback, motionCurves.standardAccelerate),
+      (finished) => {
+        'worklet';
+        if (finished) runOnJS(setMounted)(false);
+      },
+    );
   }, [attachment, mounted, reduceMotion, progress]);
 
   const fadeStyle = useAnimatedStyle(() => ({ opacity: progress.value }));

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Edge, NoteWithPlacement } from '@/domain/types';
 import type { RelationPopoverState } from '@/features/canvas/RelationPopover';
+import type { LensId } from '@/features/lenses/lensPresentation';
 import { LOCATED_HIGHLIGHT_MS } from './constants';
 import type {
   ConnectDragState,
@@ -37,6 +38,9 @@ export function useCanvasState() {
   const [connectState, setConnectState] = useState<ConnectState>(null);
   const [exportConfig, setExportConfig] = useState<ExportConfigState>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  // Lente de pensamiento activa: solo cambia el énfasis visual, nunca el contenido ni las posiciones.
+  const [lens, setLensState] = useState<LensId>('explorar');
+  const setLens = useCallback((next: LensId) => setLensState(next), []);
 
   const workspaceIdRef = useRef<string | null>(null);
   /** Espejo síncrono de `loading` para guards en callbacks. */
@@ -104,6 +108,7 @@ export function useCanvasState() {
     setConnectState(null);
     setExportConfig(null);
     setBusyLabel(null);
+    setLensState('explorar');
   }, [clearLocateTimer]);
 
   useEffect(() => () => {
@@ -131,6 +136,7 @@ export function useCanvasState() {
     connectState, setConnectState,
     exportConfig, setExportConfig,
     busyLabel, setBusyLabel,
+    lens, setLens,
     workspaceIdRef, loadingRef, notesRef, edgesRef,
     selectedRef, selectionModeRef, movingNoteIdRef, suggestionFlowRef, menuPointRef,
     clearLocatedNote, markLocated, clearMenuPoint, resetTransient,

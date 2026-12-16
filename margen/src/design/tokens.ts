@@ -127,6 +127,61 @@ export const motion = {
   slow: 280,
 } as const;
 
+/**
+ * Curvas M3 explícitas [x1, y1, x2, y2] para `Easing.bezier` (Reanimated y RN Animated).
+ * Las espaciales Standard pueden sobrepasar 1.0 en y1 (rebote ~1.06); el resto
+ * permanece en [0, 1]. Se mantienen como datos planos importables sin Reanimated.
+ */
+export const motionCurves = {
+  standard: [0.2, 0, 0, 1],
+  standardDecelerate: [0, 0, 0, 1],
+  standardAccelerate: [0.3, 0, 1, 1],
+  emphasizedDecelerate: [0.05, 0.7, 0.1, 1],
+  emphasizedAccelerate: [0.3, 0, 0.8, 0.15],
+  feedback: [0.31, 0.94, 0.34, 1],
+  transition: [0.34, 0.8, 0.34, 1],
+  slow: [0.34, 0.88, 0.34, 1],
+  spatialFast: [0.27, 1.06, 0.18, 1],
+  spatialDefault: [0.27, 1.06, 0.18, 1],
+  spatialSlow: [0.27, 1.06, 0.18, 1],
+} as const;
+
+/** Duraciones M3: conserva la escala de `motion` y añade los fallbacks espaciales. */
+export const motionDurations = {
+  feedback: 120,
+  transition: 200,
+  slow: 280,
+  spatialFast: 350,
+  spatialDefault: 500,
+  spatialSlow: 750,
+} as const;
+
+/**
+ * Muelles M3 para `withSpring`, siempre con `mass: 1` explícito.
+ * Espaciales: ζ≈0.9 (ligero rebote permitido). Efectos: ζ≥1 (nunca sobrepasan).
+ */
+export const springs = {
+  spatial: {
+    fast: { stiffness: 1400, damping: 67.3, mass: 1 },
+    default: { stiffness: 700, damping: 47.6, mass: 1 },
+    slow: { stiffness: 300, damping: 31.2, mass: 1 },
+  },
+  effects: {
+    fast: { stiffness: 3800, damping: 123.3, mass: 1 },
+    default: { stiffness: 1600, damping: 80, mass: 1 },
+    slow: { stiffness: 800, damping: 56.6, mass: 1 },
+  },
+} as const;
+
+/** Duración del cambio instantáneo con Reduce Motion (1 ms, nunca 0). */
+export const reducedMotionDuration = 1;
+
+export type MotionCurve = readonly [number, number, number, number];
+export type MotionCurveName = keyof typeof motionCurves;
+export type MotionTimingKind = keyof typeof motionDurations;
+export type SpringKind = keyof typeof springs;
+export type SpringSize = keyof typeof springs.spatial;
+
 export const iconSizes = {
   sm: 16,
   md: 18,

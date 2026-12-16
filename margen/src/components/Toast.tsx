@@ -1,8 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { motion, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import {
+  motionCurves,
+  motionDurations,
+  radius,
+  reducedMotionDuration,
+  spacing,
+  touchTarget,
+  touchTargetAndroid,
+} from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { focusRingStyle, useFocusRing, withAlpha } from './interaction';
 
@@ -32,6 +40,20 @@ const DEFAULT_DURATION = 3600;
 /** Con acción (p. ej. «Deshacer») el aviso permanece al menos 10 s (WCAG 2.2.1). */
 const ACTION_DURATION = 10000;
 const DEFAULT_OFFSET = 78;
+
+const FADE_DURATION = motionDurations.feedback;
+const FADE_CURVE = motionCurves.feedback;
+const FADE_EASING = Easing.bezier(FADE_CURVE[0], FADE_CURVE[1], FADE_CURVE[2], FADE_CURVE[3]);
+
+/** Fundido del toast con la curva/duración M3 de feedback; Reduce Motion usa 1 ms. */
+function fadeTiming(toValue: number, reduceMotion: boolean) {
+  return {
+    toValue,
+    duration: reduceMotion ? reducedMotionDuration : FADE_DURATION,
+    easing: FADE_EASING,
+    useNativeDriver: true,
+  };
+}
 
 const ToastContext = createContext<ToastContextValue>({ showToast: () => {} });
 
@@ -100,12 +122,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const dismiss = useCallback(() => {
     clearTimer();
     const id = activeId.current;
-    if (reduceMotion) {
-      opacity.setValue(0);
-      setToast((current) => (current && current.id === id ? null : current));
-      return;
-    }
-    Animated.timing(opacity, { toValue: 0, duration: motion.feedback, useNativeDriver: true }).start(({ finished }) => {
+    Animated.timing(opacity, fadeTiming(0, reduceMotion)).start(({ finished }) => {
       if (finished && activeId.current === id) {
         setToast((current) => (current && current.id === id ? null : current));
       }
@@ -137,11 +154,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       options?.actionLabel ? `${message}. ${options.actionLabel}` : message,
     );
     opacity.stopAnimation();
-    if (reduceMotion) {
-      opacity.setValue(1);
-    } else {
-      Animated.timing(opacity, { toValue: 1, duration: motion.feedback, useNativeDriver: true }).start();
-    }
+    Animated.timing(opacity, fadeTiming(1, reduceMotion)).start();
     const defaultDuration = options?.actionLabel ? ACTION_DURATION : DEFAULT_DURATION;
     schedule(Math.max(800, options?.duration ?? defaultDuration));
   }, [clearTimer, opacity, reduceMotion, schedule]);

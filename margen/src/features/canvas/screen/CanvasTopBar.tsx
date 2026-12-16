@@ -2,11 +2,13 @@ import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { Theme } from '@/design/theme';
-import { radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { iconSizes, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
 import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import type { Workspace } from '@/domain/types';
+import { LENS_META, type LensId } from '@/features/lenses/lensPresentation';
+import { LensPill } from './LensControl';
 
 interface CanvasTopBarProps {
   theme: Theme;
@@ -19,25 +21,59 @@ interface CanvasTopBarProps {
   movingNoteId: string | null;
   connectMode: unknown | null;
   suggestionFlow: unknown | null;
+  lens: LensId;
+  lensHighlightCount: number;
+  lensTotal: number;
+  onOpenLens: () => void;
   onOpenWorkspace: () => void;
   onOpenSearch: () => void;
   onOpenMenu: () => void;
 }
 
-/** Accesos discretos: espacio activo, búsqueda y acciones del lienzo. */
+/** Accesos discretos: lente activa, espacio activo, búsqueda y acciones del lienzo. */
 export function CanvasTopBar({
   theme, insets, workspaces, workspace, loading, hasError,
   selectionMode, movingNoteId, connectMode, suggestionFlow,
+  lens, lensHighlightCount, lensTotal, onOpenLens,
   onOpenWorkspace, onOpenSearch, onOpenMenu,
 }: CanvasTopBarProps) {
   const c = theme.colors;
   const { focused, onFocus, onBlur } = useFocusRing();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const actionTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
-  // Reserve room for the two icon actions, gaps and safe areas; grow with large text.
-  const workspaceMaxWidth = Math.max(96, Math.min(240, windowWidth - insets.left - insets.right - actionTarget * 2 - 40));
+  // Reserva el ancho aproximado de la píldora de lente (crece con el texto ampliado)
+  // además de las dos acciones de icono, huecos y safe areas.
+  const scale = Math.max(1, fontScale);
+  const lensActive = lens !== 'explorar';
+  const lensLabelWidth = LENS_META[lens].label.length
+    * theme.typography.label.fontSize * 0.62 * scale;
+  const lensCountWidth = lensActive
+    ? `${lensHighlightCount}/${lensTotal}`.length
+      * theme.typography.metadata.fontSize * 0.62 * scale
+    : 0;
+  const lensReserve = Math.min(
+    196,
+    Math.max(
+      112,
+      spacing.md * 2 + iconSizes.sm + spacing.xs + lensLabelWidth
+        + (lensActive ? spacing.xs + lensCountWidth : 0),
+    ),
+  );
+  const workspaceMaxWidth = Math.max(
+    80,
+    Math.min(
+      240,
+      windowWidth - insets.left - insets.right - actionTarget * 2 - 40 - lensReserve - spacing.xs,
+    ),
+  );
   return (
     <View style={[styles.topBar, { backgroundColor: c.canvas, paddingTop: insets.top + 4, paddingBottom: spacing.xs, paddingLeft: Math.max(insets.left, spacing.sm), paddingRight: Math.max(insets.right, spacing.sm) }]} pointerEvents="box-none">
+      <LensPill
+        lens={lens}
+        result={{ highlightedCount: lensHighlightCount, totalCount: lensTotal }}
+        onPress={onOpenLens}
+        disabled={loading || hasError}
+      />
       {workspaces.length > 1 ? (
         <Pressable
           accessibilityRole="button"

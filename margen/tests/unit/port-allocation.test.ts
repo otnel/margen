@@ -15,6 +15,7 @@ import {
   CONNECTOR_STROKE_WIDTH,
   connectorEndpoints,
   connectorVisual,
+  controlDistance,
   DEFAULT_ROUTE_CLEARANCE,
   DEFAULT_ROUTE_CORNER_RADIUS,
   dotPathD,
@@ -187,17 +188,25 @@ describe('asignación de puertos por cara', () => {
 });
 
 describe('geometría de conectores y puntos de puerto', () => {
-  test('los controles de las curvas permanecen acotados entre 18 y 88 u', () => {
+  test('los controles de las curvas permanecen acotados entre 24 y 110 u y crecen con el desplazamiento lateral', () => {
     const a = { x: 0, y: 0, w: 236, h: 104 };
     const far = naturalGeometry(a, { x: 800, y: 400, w: 236, h: 104 });
     expect(far.kind).toBe('curve');
-    expect(Math.abs(far.c1x - far.p1x)).toBeCloseTo(88);
-    expect(Math.abs(far.c1x - far.p1x)).toBeLessThanOrEqual(88 + 0.001);
+    // hueco 564, lateral 400 -> 564*0.45 + 400*0.22 + 10 = 351.8, acotado a 110.
+    expect(Math.abs(far.c1x - far.p1x)).toBeCloseTo(110);
+    expect(Math.abs(far.c1x - far.p1x)).toBeLessThanOrEqual(110 + 0.001);
 
     const near = naturalGeometry(a, { x: -230, y: 110, w: 236, h: 104 });
     expect(near.kind).toBe('curve');
-    expect(Math.abs(near.c1y - near.p1y)).toBeCloseTo(18);
-    expect(Math.abs(near.c1y - near.p1y)).toBeGreaterThanOrEqual(18 - 0.001);
+    // vertical: hueco 6, lateral 230 -> 2.7 + 50.6 + 10 = 63.3; no se quiebra.
+    expect(Math.abs(near.c1y - near.p1y)).toBeCloseTo(63.3);
+    expect(Math.abs(near.c1y - near.p1y)).toBeGreaterThan(24);
+
+    expect(controlDistance(0, 0)).toBe(24);
+    expect(controlDistance(16, 0)).toBeCloseTo(24);
+    expect(controlDistance(100, 0)).toBeCloseTo(55);
+    expect(controlDistance(1000, 0)).toBe(110);
+    expect(controlDistance(100, 100)).toBeGreaterThan(controlDistance(100, 0));
   });
 
   test('los puntos de puerto usan los extremos reales de la ruta sin materializar muestras', () => {
@@ -221,11 +230,11 @@ describe('geometría de conectores y puntos de puerto', () => {
     expect(connectorEndpoints(lazy)).toEqual([{ x: 0, y: 0 }, { x: 10, y: 0 }]);
   });
 
-  test('el trazado de puntos de puerto dibuja círculos del radio esperado', () => {
-    expect(CONNECTOR_DOT_RADIUS).toBe(3);
+  test('el trazado de puntos de puerto dibuja círculos sólidos del radio esperado', () => {
+    expect(CONNECTOR_DOT_RADIUS).toBe(2.75);
     const d = dotPathD(10, 20);
-    expect(d.startsWith('M7 20')).toBe(true);
-    expect(d).toContain('a3 3');
+    expect(d.startsWith('M7.25 20')).toBe(true);
+    expect(d).toContain('a2.75 2.75');
     expect(d.endsWith('Z')).toBe(true);
     expect(dotPathD(10, 20, 2)).toContain('a2 2');
   });
@@ -235,17 +244,18 @@ describe('estilo y área táctil de conectores', () => {
   test('grosor 1.25 normal, 2 resaltado y opacidad suave en compacto/denso', () => {
     expect(CONNECTOR_STROKE_WIDTH).toBe(1.25);
     expect(CONNECTOR_HIGHLIGHT_STROKE_WIDTH).toBe(2);
-    expect(CONNECTOR_DOT_STROKE_WIDTH).toBe(1.25);
-    expect(connectorVisual({})).toEqual({ width: 1.25, opacity: 1 });
+    // Los puntos son sólidos: sin contorno.
+    expect(CONNECTOR_DOT_STROKE_WIDTH).toBe(0);
+    expect(connectorVisual({})).toEqual({ width: 1.25, opacity: 0.9 });
     expect(connectorVisual({ highlighted: true })).toEqual({ width: 2, opacity: 1 });
     expect(connectorVisual({ highlighted: true, level: 'compact', dense: true })).toEqual({ width: 2, opacity: 1 });
     const compact = connectorVisual({ level: 'compact' });
     expect(compact.width).toBe(1.25);
-    expect(compact.opacity).toBeLessThan(1);
+    expect(compact.opacity).toBeLessThan(0.9);
     expect(compact.opacity).toBeGreaterThan(0.7);
     const dense = connectorVisual({ dense: true });
     expect(dense.width).toBe(1.25);
-    expect(dense.opacity).toBeLessThan(1);
+    expect(dense.opacity).toBeLessThan(0.9);
     expect(dense.opacity).toBeGreaterThan(0.7);
     expect(connectorVisual({ level: 'compact', dense: true }).opacity).toBeLessThanOrEqual(compact.opacity);
   });

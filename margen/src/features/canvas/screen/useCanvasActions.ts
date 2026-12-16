@@ -13,7 +13,7 @@ import * as haptics from '@/design/haptics';
 import { deleteNote, saveNote, updatePlacement } from '@/infrastructure/db/repository';
 import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
 import { arrangeInGrid, gridColumnsForViewport } from '@/features/canvas/arrange';
-import { estimateNodeHeight, findFreeSpot } from '@/features/canvas/layout';
+import { estimateNodeHeight, findFreeSpot, rectForNote } from '@/features/canvas/layout';
 import { afterSheetClose } from '@/features/editor/screen/sheetTransition';
 import { DEFAULT_NOTE_WIDTH } from './constants';
 import type { SheetName } from './types';
@@ -73,9 +73,30 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
   }, []);
 
   const openNote = useCallback((id: string) => {
-    if (loadingRef.current || !notesRef.current.some((note) => note.id === id)) return;
+    if (loadingRef.current) return;
+    const note = notesRef.current.find((item) => item.id === id);
+    if (!note) return;
     const hadSheet = sheetOpenRef.current;
     const wid = workspaceIdRef.current;
+    // Rectángulo de la nota en pantalla con la cámara actual: pantalla =
+    // mundo * zoom + pan. Alimenta la continuidad visual lienzo → editor; si
+    // no hay cámara/viewport utilizable se omiten los parámetros y el editor
+    // abre sin animación.
+    const originParams: { originX?: string; originY?: string; originW?: string; originH?: string } = {};
+    const vp = viewportRef.current;
+    const x = camX.value;
+    const y = camY.value;
+    const z = camZ.value;
+    if (
+      vp.width > 0 && vp.height > 0
+      && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && z > 0
+    ) {
+      const rect = rectForNote(note);
+      originParams.originX = String(Math.round(rect.x * z + x));
+      originParams.originY = String(Math.round(rect.y * z + y));
+      originParams.originW = String(Math.max(1, Math.round(rect.w * z)));
+      originParams.originH = String(Math.max(1, Math.round(rect.h * z)));
+    }
     clearLocatedNote();
     setSuggestionFlow(null);
     setFocusedEdgeId(null);
@@ -88,9 +109,9 @@ export function useCanvasActions({ router, state, session, camera, showToast, co
     setSheet(null);
     void navigateAfterSheet(hadSheet, () => {
       if (workspaceIdRef.current !== wid) return;
-      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid ?? '' } });
+      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid ?? '', ...originParams } });
     });
-  }, [clearLocatedNote, loadingRef, navigateAfterSheet, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId, setSuggestionFlow, workspaceIdRef]);
+  }, [camX, camY, camZ, clearLocatedNote, loadingRef, navigateAfterSheet, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSearchTag, setSheet, setStatsNoteId, setSuggestionFlow, viewportRef, workspaceIdRef]);
 
   const openNewNoteAt = useCallback((x: number, y: number) => {
     const wid = workspaceIdRef.current;

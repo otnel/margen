@@ -80,13 +80,13 @@ Antes de adoptar:
 ## Búsqueda espacial
 - Acceso directo en el encabezado del lienzo, sin barra nueva; deshabilitado durante selección, movimiento y conexión. Resultado editorial con extracto cercano a una coincidencia y acción independiente de localizar. Centrar y señalar temporalmente el nodo sin abrirlo. Mantener la opción de abrir nota y recuperar su ubicación. Rechazar resultados de otro workspace, invalidar respuestas al cambiar consulta durante debounce y deduplicar páginas sin alterar offset SQL. QA: escritura rápida, borrar, cerrar/reabrir, paginación, nota eliminada, cambio de espacio, texto ampliado, lector de pantalla y cámara a zoom bajo. Búsqueda sigue siendo textual local, sin embeddings.
 
-## Estado verificado final (2026-12-16)
+## Estado verificado final (2026-12-16, cierre de identidad y conectores)
 
 Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispositivo físico (sustituyen al corte anterior de la misma fecha):
 
-- `npm test` (`bun test tests/unit`): **813 pruebas en 60 archivos, 0 fallos** (9 388 aserciones).
+- `npm test` (`bun test tests/unit`): **895 pruebas en 66 archivos, 0 fallos** (10 411 aserciones).
 - `npm run typecheck` (`tsc --noEmit`): **0 errores** (salida vacía, código 0).
-- `npm run lint` (`expo lint`): **0 errores, 0 advertencias** (salida vacía, código 0).
+- `npm run lint` (`expo lint`): **0 errores; 0 advertencias**.
 - `npx expo-doctor`: **20/20** comprobaciones sin avisos.
 - Exportación de bundles Metro/Hermes en `dist/verification/`: `metadata.json`, bundles `_expo/static/js/ios/*.hbc` y `_expo/static/js/android/*.hbc` y assets (36 archivos, ~11 MB). Confirma que ambos bundles compilan; no es un build nativo. Los APK previos de `dist/` no se recompilaron en esta ronda.
 - Benchmarks de dominio: [`BENCHMARKS.md`](BENCHMARKS.md) (escritorio, datos sintéticos; no mide SQLite, render ni dispositivo).
@@ -100,6 +100,14 @@ Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispos
 - Boceto: geometría, regla/compás, `sketchTools` (medir, transportador, cuadrícula/snap), `LiveInkStore`, viewport/exportación, presentación y revisión atómica.
 - Shell y plataforma: `app.json` (splash claro/oscuro, permisos bloqueados, backup, plugins, assets de marca), arranque idempotente, `ErrorBoundary`, `usePreventRemove` condicional en nota/boceto, `useHardwareBack`, anuncios `useAnnounce`, hápticas seguras con mapeo Android (`recovery-haptics`).
 - Splits de arquitectura completados: `features/canvas/screen/*`, `features/editor/screen/*` y `features/sketch/screen/*`; `infrastructure/db/repositories/*` tras la fachada `repository.ts`; rutas delgadas; kit de diálogos/menús en `components/` (incluido diálogo anidado dentro de `ModalSurface` vía `dialogHost`) sin usos de `Alert.alert` en `src/`; kit compartido (`Checkbox`, `RadioRow`, `ChoiceChip`, `SectionLabel`, `StatTile`, `FloatingPanel`, `BusyOverlay`, `useAnnounce`).
+- **Design e identidad (esta ronda):**
+  - *Conectores* (`connector-visual.test.ts`, `port-allocation.test.ts`, `canvas-layout.test.ts`): puertos distribuidos por cara (16–32 u, margen 18, ancho útil con >6), controles de curva 24–110 u (`controlDistance`), enrutado con holgura 14 u y radio 12 u, trazo 1.25/2 px con opacidad base 0.9 (0.82 compacto, 0.86 denso con ≥80 rutas), chevron abierto 10.5 × 4.8 u con retroceso 0.8 u y marcador +0.35, puntos sólidos de 2.75 u sin contorno y semántica por tipo (simétrica: ambos extremos; dirigida simple: solo origen; referencia mutua: ninguno).
+  - *Sugerencia local* (`graph-suggestions.test.ts`, `redesign.test.ts`): línea discontinua azul con punta abierta y punto en el origen, píldora y panel «Sugerencia local», aviso «Motor local por palabras clave · revisa antes de conectar», anuncio accesible honesto; sin lenguaje de IA ni certeza.
+  - *Lentes de pensamiento* (`lens-presentation.test.ts`): `evaluateLens` puro con Explorar/Preguntar/Relacionar/Recordar/Enfocar; solo énfasis (notas `highlight`/`muted`, aristas azul 1.5 px o atenuadas 0.18), sin mover notas/cámara/selección ni desmontar nodos; `LensPill`/`LensSheet` con `radiogroup`, 44/48, pista con «Salir», un anuncio con `useAnnounceChange`, atrás/Escape sale primero de la lente; en `overview` se desactiva el énfasis visual.
+  - *Desprender pensamiento* (`detach-thought.test.ts`): `buildDetachedThought` y `detachedPlacement` (48 u a la derecha, ancho 272), `DetachActionBar` sobre la selección y acción equivalente en `NoteMenuSheet`; la fuente no cambia, la nota hija enlaza con `nota://` y el toast «Pensamiento desprendido.» ofrece «Deshacer»; sin tabla de anotaciones (esquema v4).
+  - *Naturalezas de nota* (`note-natures.test.ts`): `detectNoteNature`/`composeNote` con `question` (marca `?`), `quote` (cursiva, peso 500, sin tracking, papel) y `list` (peso 500); precedencia cita > lista > pregunta; código y medios siempre estándar; `NoteNode` aplica marca, cursiva y filete y anuncia «Pregunta.»/«Cita.». Brecha conocida: `comp.surface` aún no se consume en `NoteNode`.
+  - *Continuidad de apertura* (`enter-transition.test.ts`): `useCanvasActions.openNote` pasa `originX/Y/W/H`; `parseOriginRect`/`originTransform`/`enterTransformAt`/`enterOpacityAt` con `ENTER_DURATION_MS = 220` y opacidad 0.4→1; `EnteringPage` no bloquea foco, teclado ni primer carácter; Reduce Motion y origen inválido muestran directo.
+  - *Movimiento M3* (`motion-tokens.test.ts`): `src/design/motion.ts` con `timingConfig`/`motionTiming`/`motionSpring`/`springConfig` y tokens `motionCurves`/`motionDurations`/`springs` (`mass: 1`); Reduce Motion cae a 1 ms lineal; adoptado en `ModalSurface`, `Toast` e `ImageViewer`.
 
 ### Requiere verificación en dispositivo/nativo (no certificado aquí)
 
@@ -110,4 +118,5 @@ Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispos
 - Gestos: pan/pinch/arrastre de nota, arrastre de conexión con vista previa en hilo de UI, swipe-back iOS, predictive back Android, lápiz/presión, palm rejection, regla/compás, medir/transportador/cuadrícula, limpiar con deshacer, IME/teclado visible.
 - Herramientas: hub de herramientas y hojas (Etiquetas, Plantillas, Duplicados, Más conectadas) a texto grande y 320 dp; duplicar nota (editor y lienzo) con y sin medios; alinear en cuadrícula en espacios grandes; localizar desde búsqueda/lista/herramientas con «Volver»; copiar Markdown y portapapeles; compartir/exportar/importar con archivos reales.
 - Rendimiento real: frame time/jank de pan/zoom y conexión, SQLite de extremo a extremo, apertura/guardado, memoria/batería, tinta/borrador y export/import; el benchmark es de dominio en escritorio y no certifica 60 fps ni 1M de notas.
+- Identidad: contraste real del atenuado de lentes (notas `subtle`, aristas a 0.18) en claro/oscuro y con texto ampliado; anuncio único al cambiar lente y salida con atrás; foco/lector en `LensSheet`, `DetachActionBar`, `NoteMenuSheet` y toast «Deshacer»; animación de apertura interrumpida y con Reduce Motion; hápticas del desprender; en `overview` comprobar que la lente no altera la escena.
 - Evidencia visual antes/después en iPhone y Android, modo oscuro, video de interacciones con cancelación y pruebas manuales de retirada/recuperación de medios y migraciones desde builds previos.

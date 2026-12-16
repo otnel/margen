@@ -49,6 +49,11 @@ export interface NoteMenuSheetProps {
   onCopyMarkdown?: () => void;
   onInsertDate?: () => void;
   onDuplicate?: () => void;
+  /** Hay texto seleccionado elegible para desprender en una nota nueva. */
+  hasSelection?: boolean;
+  /** Evita dobles envíos mientras se crea la nota desprendida. */
+  detaching?: boolean;
+  onDetachSelection?: () => void;
   /** Se llama cuando termina la salida de una hoja para encadenar la siguiente. */
   onSheetHidden?: () => void;
 }
@@ -84,6 +89,9 @@ export function NoteMenuSheet({
   onCopyMarkdown,
   onInsertDate,
   onDuplicate,
+  hasSelection = false,
+  detaching = false,
+  onDetachSelection,
   onSheetHidden,
 }: NoteMenuSheetProps) {
   const theme = useTheme();
@@ -116,6 +124,16 @@ export function NoteMenuSheet({
               />
               {!sourceMode ? (
                 <RowAction icon="check" label="Finalizar edición de bloque" onPress={onFinishBlock} />
+              ) : null}
+              {hasSelection && onDetachSelection ? (
+                <RowAction
+                  icon="expand"
+                  label="Desprender selección en nota nueva"
+                  description="Crea una nota enlazada con el fragmento seleccionado"
+                  disabled={detaching}
+                  testID="menu-detach-selection"
+                  onPress={onDetachSelection}
+                />
               ) : null}
             </>
           ) : null}

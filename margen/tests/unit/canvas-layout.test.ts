@@ -1,8 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  arrowPathFromBase,
   cameraCenteredOnNote,
   clampZoom,
   computeFitCamera,
+  CONNECTOR_ARROW_HALF_WIDTH,
+  CONNECTOR_ARROW_LENGTH,
+  CONNECTOR_ARROW_PULL,
+  controlDistance,
   edgeArrowD,
   edgeLabelPoint,
   edgePathD,
@@ -90,6 +95,62 @@ describe('layout del lienzo', () => {
       const [x, y] = pair.trim().split(' ').map(Number);
       expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
     }
+  });
+
+  test('chevron: 10.5 u de largo, 4.8 de semiancho, 0.8 de retroceso y simetría', () => {
+    expect(CONNECTOR_ARROW_LENGTH).toBe(10.5);
+    expect(CONNECTOR_ARROW_HALF_WIDTH).toBe(4.8);
+    expect(CONNECTOR_ARROW_PULL).toBe(0.8);
+    expect(arrowPathFromBase(100, 50, 1, 0, 1)).toBe('M89.5 54.8L99.2 50L89.5 45.2');
+    // Con zoom 2 las medidas en mundo se reducen a la mitad.
+    expect(arrowPathFromBase(100, 50, 1, 0, 2)).toBe('M94.75 52.4L99.6 50L94.75 47.6');
+    // Dirección diagonal: las dos alas equidistan del eje y la punta queda atrás.
+    const diag = arrowPathFromBase(100, 50, 0.6, 0.8, 1);
+    const pts = diag.slice(1).split('L').map((pair) => pair.trim().split(' ').map(Number) as [number, number]);
+    expect(pts).toHaveLength(3);
+    const [left, tip, right] = pts;
+    const tipDist = Math.hypot(tip[0] - 100, tip[1] - 50);
+    expect(tipDist).toBeCloseTo(0.8, 4);
+    const leftDist = Math.hypot(left[0] - 100, left[1] - 50);
+    const rightDist = Math.hypot(right[0] - 100, right[1] - 50);
+    expect(leftDist).toBeCloseTo(rightDist, 4);
+    expect(leftDist).toBeCloseTo(Math.hypot(10.5, 4.8), 4);
+  });
+
+  test('curva natural: controles simétricos, tangentes perpendiculares y sensibles al desfase lateral', () => {
+    const a = { x: 0, y: 0, w: 236, h: 104 };
+    const b = { x: 320, y: 120, w: 236, h: 104 };
+    const g = naturalGeometry(a, b);
+    expect(g.kind).toBe('curve');
+    // Sale y entra horizontal: las caras enfrentadas son verticales.
+    expect(g.p1x).toBe(a.x + a.w);
+    expect(g.p2x).toBe(b.x);
+    expect(g.c1y).toBe(g.p1y);
+    expect(g.c2y).toBe(g.p2y);
+    expect(g.labelX).toBeCloseTo((g.p1x + g.p2x) / 2, 6);
+    expect(g.labelY).toBeCloseTo((g.p1y + g.p2y) / 2, 6);
+    const handle = Math.abs(g.c1x - g.p1x);
+    expect(Math.abs(g.c2x - g.p2x)).toBeCloseTo(handle);
+    expect(handle).toBeCloseTo(controlDistance(b.x - (a.x + a.w), (b.y + b.h / 2) - (a.y + a.h / 2)));
+    // Un desfase lateral mayor alarga los manejadores (misma separación horizontal).
+    const farY = naturalGeometry(a, { x: 320, y: 160, w: 236, h: 104 });
+    expect(farY.kind).toBe('curve');
+    expect(Math.abs(farY.c1x - farY.p1x)).toBeGreaterThan(handle);
+
+    // Cara horizontal: la tangente es vertical en ambos extremos.
+    const below = naturalGeometry(a, { x: 320, y: 400, w: 236, h: 104 });
+    expect(below.kind).toBe('curve');
+    expect(below.c1x).toBe(below.p1x);
+    expect(below.c2x).toBe(below.p2x);
+    expect(below.p1y).toBe(a.y + a.h);
+    expect(below.p2y).toBe(400);
+
+    // La punta usa la tangente real de la curva en t=1 (p2 - c2).
+    const arrow = edgeArrowD(a, b, 1);
+    expect(arrow).toBe(arrowPathFromBase(g.p2x, g.p2y, Math.sign(g.p2x - g.c2x), 0, 1));
+    // Recta solo cuando las caras se solapan en el eje perpendicular.
+    const aligned = naturalGeometry(a, { x: 520, y: 30, w: 236, h: 104 });
+    expect(aligned.kind).toBe('straight');
   });
 
   test('findFreeSpot evita solapamientos con el ancho compuesto', () => {

@@ -12,6 +12,7 @@ import { focusRingStyle, useFocusRing } from '@/components/interaction';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { NoteWithPlacement } from '@/domain/types';
 import { useAnnounceChange } from '@/hooks/useAnnounce';
+import { LENS_META, type LensId } from '@/features/lenses/lensPresentation';
 import { MOVE_STEP } from './constants';
 import type { CanvasScene } from './useCanvasScene';
 
@@ -19,6 +20,8 @@ const EMPTY_TITLE = 'Toca para escribir';
 const EMPTY_HINT = 'Mantén pulsada una nota para conectar · pellizca para acercar';
 const CONNECT_HINT = 'Toca otra nota o arrastra el punto azul para conectar';
 const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+/** Barra superior (control de 48 + paddings 4/4) más un respiro de 4. */
+const LENS_HINT_TOP_OFFSET = 60;
 
 interface CanvasOverlaysHostProps {
   theme: Theme;
@@ -51,6 +54,14 @@ interface CanvasOverlaysHostProps {
   onSelectAll?: () => void;
   /** Acción opcional para vaciar la selección; sin callback el botón no se muestra. */
   onDeselectAll?: () => void;
+  /** Lente de pensamiento activa; con «explorar» no se muestra pista adicional. */
+  lens?: LensId;
+  /** Pista de la lente activa; sin un texto no se muestra el chip. */
+  lensHint?: string | null;
+  /** Salir de la lente activa y volver a «Explorar»; sin callback no se muestra «Salir». */
+  onExitLens?: () => void;
+  /** Anunciar la pista del chip; desactivarlo si el lienzo ya anuncia el resumen de la lente. */
+  announceLensHint?: boolean;
 }
 
 /** Capas superpuestas del lienzo: estados vacío/carga/error, sugerencias, mover, selección y trabajo en curso. */
@@ -61,9 +72,11 @@ export function CanvasOverlaysHost({
   onRetry, onCreateNoteCentered, onDismissSuggestion, onSuggestionDecision, onSuggestionNext,
   onMoveBy, onFinishMoving, onCancelConnect, onStartMoving, onConnectSelected,
   onExportSelected, onExitSelection, onSelectAll, onDeselectAll,
+  lens, lensHint, onExitLens, announceLensHint = true,
 }: CanvasOverlaysHostProps) {
   const c = theme.colors;
   const { focused, onFocus, onBlur } = useFocusRing();
+  const { focused: lensExitFocused, onFocus: onLensExitFocus, onBlur: onLensExitBlur } = useFocusRing();
   const { height: windowHeight } = useWindowDimensions();
   const cardMaxHeight = Math.max(140, windowHeight - insets.top - insets.bottom - 140);
   // FloatingPanel ya respeta las safe areas; aquí el llamador las recibe como prop,
@@ -91,7 +104,7 @@ export function CanvasOverlaysHost({
 
   const suggestionVisible = !!suggestionView && !selectionMode && !movingNoteId && !loading;
   const suggestionMessage = suggestionView && suggestionVisible
-    ? `Sugerencia de IA: ${suggestionView.targetTitle}. ${suggestionView.total} ${suggestionView.total === 1 ? 'conexión' : 'conexiones'}`
+    ? `Sugerencia local: ${suggestionView.targetTitle}. ${suggestionView.total} ${suggestionView.total === 1 ? 'conexión' : 'conexiones'}`
     : null;
   useAnnounceChange(suggestionMessage);
 
@@ -115,6 +128,14 @@ export function CanvasOverlaysHost({
   const selectionCountLabel = selectedIds.size === 0
     ? 'Toca notas para seleccionarlas'
     : `${selectedIds.size} ${selectedIds.size === 1 ? 'seleccionada' : 'seleccionadas'}`;
+
+  const activeLensMeta = lens && lens !== 'explorar' ? LENS_META[lens] : null;
+  const activeLensHint = lensHint?.trim() ?? '';
+  const showLensHint = !!activeLensMeta && activeLensHint.length > 0 && !loading && !loadError;
+  const lensHintMessage = showLensHint && activeLensMeta
+    ? `Lente ${activeLensMeta.label}. ${activeLensHint}${/[.!?]$/.test(activeLensHint) ? '' : '.'}`
+    : null;
+  useAnnounceChange(announceLensHint ? lensHintMessage : null);
 
   return (
     <>
@@ -164,6 +185,46 @@ export function CanvasOverlaysHost({
         </View>
       ) : null}
 
+      {showLensHint && activeLensMeta ? (
+        <FloatingPanel
+          position="top"
+          insetsTop={insets.top}
+          topOffset={LENS_HINT_TOP_OFFSET}
+          insetsLeft={Math.max(insets.left, spacing.lg)}
+          insetsRight={Math.max(insets.right, spacing.lg)}
+          maxWidth={480}
+          padding={0}
+          panelStyle={styles.lensHintPanel}
+          accessibilityLiveRegion="polite"
+          testID="lens-hint-chip"
+        >
+          <View style={styles.lensHintRow}>
+            <Icon name={activeLensMeta.icon} size={iconSizes.sm} color={c.accent} />
+            <Text style={[theme.typography.metadata, { color: c.muted, flex: 1 }]} numberOfLines={2}>
+              <Text style={{ color: c.accent, fontWeight: '600' }}>{activeLensMeta.label}</Text>
+              <Text>{` · ${activeLensHint}`}</Text>
+            </Text>
+            {onExitLens ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Salir de la lente y mostrar todas las notas"
+                onPress={onExitLens}
+                onFocus={onLensExitFocus}
+                onBlur={onLensExitBlur}
+                android_ripple={{ color: c.subtle }}
+                style={({ pressed }) => [
+                  styles.lensHintAction,
+                  { minHeight: minimumTarget, backgroundColor: pressed ? c.subtle : 'transparent' },
+                  focusRingStyle(c.accent, lensExitFocused, -2),
+                ]}
+              >
+                <Text style={[theme.typography.label, { color: c.accent }]}>Salir</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </FloatingPanel>
+      ) : null}
+
       {loadError ? (
         <View
           style={[
@@ -201,7 +262,7 @@ export function CanvasOverlaysHost({
               <View style={styles.suggestionEyebrow}>
                 <Icon name="sparkle" size={iconSizes.sm} color={c.accent} />
                 <Text style={[theme.typography.caption, styles.eyebrowText, { color: c.accent }]} numberOfLines={1}>
-                  Sugerencia de IA
+                  Sugerencia local
                 </Text>
                 <Text style={[theme.typography.caption, { color: c.muted }]} numberOfLines={1}>
                   · {suggestionView.total === 1 ? '1 de 1' : `1 de ${suggestionView.total}`}
@@ -396,5 +457,21 @@ const styles = StyleSheet.create({
   selectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   selectionActions: {
     flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm,
+  },
+  lensHintPanel: { borderRadius: radius.pill },
+  lensHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: minimumTarget,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+  },
+  lensHintAction: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
   },
 });

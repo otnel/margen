@@ -17,6 +17,9 @@ import { CanvasSketchPreview } from './CanvasSketchPreview';
 /** Cap dynamic type inside fixed-geometry canvas nodes so text does not clip. */
 const NODE_MAX_FONT_SCALE = 1.3;
 
+/** Énfasis visual de la lente de pensamiento activa sobre una nota. */
+export type NoteLensState = 'highlight' | 'muted' | 'normal';
+
 interface NoteNodeProps {
   note: NoteWithPlacement;
   originX: number;
@@ -24,6 +27,8 @@ interface NoteNodeProps {
   selected: boolean;
   /** Nota destino mientras se arrastra una conexión nueva. */
   targeted?: boolean;
+  /** Énfasis de la lente activa; selección y destino siempre tienen prioridad. */
+  lensState?: NoteLensState;
   selectionMode: boolean;
   connections: number;
   theme: Theme;
@@ -51,7 +56,7 @@ interface NoteNodeProps {
 }
 
 export const NoteNode = memo(function NoteNode({
-  note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY, dragPending,
+  note, originX, originY, selected, targeted = false, lensState = 'normal', selectionMode, connections, theme, camZ, dragId, dragX, dragY, dragPending,
   level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragStart, onDragEnd, onDragCancel, onHeight, onDragMove,
 }: NoteNodeProps) {
   const c = theme.colors;
@@ -200,10 +205,28 @@ export const NoteNode = memo(function NoteNode({
     if (level === 'detail') onHeight(note.id, e.nativeEvent.layout.height);
   }, [level, note.id, onHeight]);
 
-  const a11yLabel = `${comp.displayTitle}${comp.displayExcerpt ? '. ' + truncate(comp.displayExcerpt, 120) : ''}. ${connections} ${connections === 1 ? 'conexión' : 'conexiones'}.${comp.metaText ? ' ' + comp.metaText + '.' : ''}`;
+  // La naturaleza visual se anuncia con texto cuando el título no la expresa
+  // (por ejemplo, callouts `?` cuyo prefijo no forma parte del resumen).
+  const naturePrefix = comp.nature === 'question'
+    ? (comp.displayTitle.includes('?') || /^pregunta\b/i.test(comp.displayTitle) ? '' : 'Pregunta. ')
+    : comp.nature === 'quote' && !/^cita\b/i.test(comp.displayTitle)
+      ? 'Cita. '
+      : '';
+  const a11yLabel = `${naturePrefix}${comp.displayTitle}${comp.displayExcerpt ? '. ' + truncate(comp.displayExcerpt, 120) : ''}. ${connections} ${connections === 1 ? 'conexión' : 'conexiones'}.${comp.metaText ? ' ' + comp.metaText + '.' : ''}`;
 
   const accentState = selected || targeted;
-  const frameBorderWidth = accentState ? 2 : 1;
+  const questionMark = comp.marker && !accentState ? comp.marker : null;
+  // Selección y destino mandan sobre la lente. La lente solo cambia borde y
+  // fondo: el texto conserva sus tokens de contraste en ambos temas.
+  const frameBorderWidth = accentState ? 2 : lensState === 'highlight' ? 1.5 : 1;
+  const frameBackground = accentState ? c.accentSoft : lensState === 'muted' ? c.subtle : c.noteSurface;
+  const frameBorderColor = accentState ? c.accent : lensState === 'highlight' ? c.accent : c.noteHairline;
+  const baseHint = selectionMode
+    ? 'Toca para seleccionar o deseleccionar'
+    : 'Toca para abrir la nota; mantén presionado para ver acciones';
+  const a11yHint = lensState === 'muted' && !accentState
+    ? `${baseHint}. Atenuada por la lente activa`
+    : baseHint;
   // Screen-space minimum for compact titles: never below ~14 dp, bounded so a
   // low zoom does not inflate text beyond its editorial scale.
   const compactFont = Math.min(
@@ -236,6 +259,7 @@ export const NoteNode = memo(function NoteNode({
     fontWeight: comp.titleFontWeight,
     letterSpacing: comp.titleLetterSpacing,
     fontFamily: comp.titleFontFamily,
+    fontStyle: comp.italicTitle ? 'italic' : 'normal',
   } as const;
 
   return (
@@ -249,8 +273,8 @@ export const NoteNode = memo(function NoteNode({
             width: comp.width,
             borderRadius: comp.radius,
             borderWidth: frameBorderWidth,
-            backgroundColor: accentState ? c.accentSoft : c.noteSurface,
-            borderColor: accentState ? c.accent : c.noteHairline,
+            backgroundColor: frameBackground,
+            borderColor: frameBorderColor,
           },
           level === 'compact' ? { height: noteHeight(note, level) } : null,
           animatedStyle,
@@ -258,11 +282,7 @@ export const NoteNode = memo(function NoteNode({
         accessible
         accessibilityRole="button"
         accessibilityLabel={a11yLabel}
-        accessibilityHint={
-          selectionMode
-              ? 'Toca para seleccionar o deseleccionar'
-              : 'Toca para abrir la nota; mantén presionado para ver acciones'
-        }
+        accessibilityHint={a11yHint}
         accessibilityState={{ selected }}
         accessibilityActions={[
           { name: 'activate', label: selectionMode ? (selected ? 'Deseleccionar' : 'Seleccionar') : 'Abrir nota' },
@@ -286,6 +306,31 @@ export const NoteNode = memo(function NoteNode({
           </View>
         ) : null}
 
+        {comp.nature === 'quote' ? (
+          <View
+            pointerEvents="none"
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.quoteRule, { backgroundColor: c.noteHairline }]}
+          />
+        ) : null}
+
+        {questionMark ? (
+          <View
+            pointerEvents="none"
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={styles.questionMark}
+          >
+            <Text
+              allowFontScaling={false}
+              style={[styles.questionGlyph, { color: c.muted }]}
+            >
+              {questionMark}
+            </Text>
+          </View>
+        ) : null}
+
         {visual}
         {level === 'compact' ? (
           <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, paddingBottom: comp.paddingY, overflow: 'hidden' }}>
@@ -306,6 +351,7 @@ export const NoteNode = memo(function NoteNode({
                     fontSize: comp.excerptFontSize,
                     lineHeight: comp.excerptLineHeight,
                     fontFamily: comp.excerptFontFamily,
+                    fontStyle: comp.italicExcerpt ? 'italic' : 'normal',
                   }}
                   numberOfLines={comp.maxExcerptLines}
                   maxFontSizeMultiplier={NODE_MAX_FONT_SCALE}
@@ -349,5 +395,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,
+  },
+  quoteRule: {
+    position: 'absolute',
+    left: spacing.sm,
+    top: spacing.md,
+    bottom: spacing.md,
+    width: 2,
+    borderRadius: radius.full,
+    zIndex: 1,
+  },
+  questionMark: {
+    position: 'absolute',
+    top: spacing.md,
+    // Dentro del margen derecho de 16 u: no pisa el texto ni altera la altura.
+    right: spacing.xs,
+    zIndex: 1,
+  },
+  questionGlyph: {
+    fontSize: 17,
+    lineHeight: 20,
+    fontWeight: '600',
   },
 });
