@@ -32,6 +32,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
   const requestRef=useRef(0);
   const timerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const loadingRef=useRef(false);
+  const failedPageRef=useRef<{text:string;offset:number;append:boolean}|null>(null);
   useEffect(()=>()=>{requestRef.current++;if(timerRef.current)clearTimeout(timerRef.current);},[]);
 
   const runSearch=useCallback(async(text:string,offset:number,append:boolean,request:number)=>{
@@ -39,6 +40,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
     try {
       const page=await searchNotes(workspaceId,text,PAGE_SIZE,offset);
       if(!searchRequestIsCurrent(request,requestRef.current))return;
+      failedPageRef.current=null;
       setResults(prev=>({
         items:appendUniqueResults(append?prev.items:[],page.items),
         offset:offset+page.items.length,hasMore:page.hasMore&&page.items.length>0,
@@ -46,6 +48,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
       }));
     } catch(error) {
       if(!searchRequestIsCurrent(request,requestRef.current))return;
+      failedPageRef.current={text,offset,append};
       setResults(prev=>({...prev,loading:false,error:error instanceof Error?error.message:'No se pudo buscar.'}));
     } finally {
       if(searchRequestIsCurrent(request,requestRef.current))loadingRef.current=false;
@@ -57,6 +60,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
     const request=++requestRef.current;
     if(timerRef.current)clearTimeout(timerRef.current);
     timerRef.current=null;
+    failedPageRef.current=null;
     setQuery(text);
     const trimmed=text.trim();
     loadingRef.current=!!trimmed;
@@ -68,6 +72,16 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
       void runSearch(trimmed,0,false,request);
     },220);
   },[runSearch]);
+
+  const retrySearch=()=>{
+    if(loadingRef.current)return;
+    const failed=failedPageRef.current;
+    if(!failed || failed.text!==query.trim()) {changeQuery(query,true);return;}
+    loadingRef.current=true;
+    const request=++requestRef.current;
+    setResults(prev=>({...prev,loading:true,error:null}));
+    void runSearch(failed.text,failed.offset,failed.append,request);
+  };
 
   const loadMore=()=>{
     if(loadingRef.current||!results.hasMore||!query.trim())return;
@@ -90,7 +104,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
     {!query.trim()?<Text style={[theme.typography.metadata,{color:c.muted}]}>Busca palabras de tus notas. Puedes abrir un resultado o localizarlo sin salir del lienzo.</Text>:null}
     {results.error?<View accessibilityLiveRegion="polite" style={styles.message}>
       <Text style={[theme.typography.metadata,{color:c.danger}]}>{results.error}</Text>
-      <Button label="Reintentar" variant="ghost" onPress={()=>changeQuery(query,true)}/>
+      <Button label="Reintentar" variant="ghost" onPress={retrySearch}/>
     </View>:null}
     {results.loading&&!results.items.length?<View style={styles.message} accessibilityLiveRegion="polite">
       <ActivityIndicator color={c.muted}/><Text style={[theme.typography.metadata,{color:c.muted}]}>Buscando…</Text>
