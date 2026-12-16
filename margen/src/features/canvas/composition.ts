@@ -12,6 +12,7 @@ export type NoteRenderLevel = 'detail' | 'compact';
  */
 export interface NoteComposition {
   kind: NoteCompositionKind;
+  surface: 'ink' | 'paper' | 'media';
   width: number;
   radius: number;
   paddingX: number;
@@ -67,7 +68,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   const hasImage = !!note.imageUri;
   const hasVisual = hasImage || !!note.sketchAttachmentId;
   const explicitHeading = /^#{1,6}\s+/.test(trimmed);
-  const isCode = trimmed.startsWith('```');
+  const isCode = /^ {0,3}(?:`{3,}|~{3,})/.test(trimmed);
   const hasText = summary.title !== 'Sin título';
   const fallbackTitle = hasImage ? 'Imagen' : note.hasSketch ? 'Boceto' : note.attachmentCount > 0 ? 'Archivo adjunto' : 'Sin título';
   let displayTitle = hasText ? summary.title : fallbackTitle;
@@ -136,8 +137,11 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   }
 
   const showTitle = hasText || (!hasVisual && note.attachmentCount > 0);
-  const innerWidth = Math.max(80, width - paddingX * 2);
   const metaText = !hasText && note.attachmentCount === 1 ? '' : metaFor(note, kind);
+  // Brief thoughts and standalone drawings/images sit directly on the page.
+  const surface = kind === 'fragment' ? 'ink' : kind === 'media' && !showTitle && !metaText ? 'media' : 'paper';
+  if (surface === 'media') { paddingX = 0; paddingY = 0; }
+  const innerWidth = Math.max(80, width - paddingX * 2);
 
   const titleChars = charsPerLine(innerWidth, titleFontSize, titleFontFamily === 'monospace');
   const excerptChars = charsPerLine(innerWidth, excerptFontSize, excerptFontFamily === 'monospace');
@@ -161,10 +165,11 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   estimatedHeight = Math.max(40, Math.round(estimatedHeight));
 
   const compactHeight = estimatedHeight;
-  const radius = 8;
+  const radius = surface === 'paper' ? 8 : 4;
 
   return {
     kind,
+    surface,
     width,
     radius,
     paddingX,

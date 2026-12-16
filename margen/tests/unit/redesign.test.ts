@@ -227,3 +227,25 @@ test('connector ports remain stable when another neighbor leaves the viewport', 
   expect(subset[0].route.samples[0]).toEqual(all[0].route.samples[0]);
   expect(subset[0].route.arrowBase).toEqual(all[0].route.arrowBase);
 });
+
+test('an incident connector retains its offscreen endpoint without mounting the other note', () => {
+  const a=note('A',{id:'a'}), b=note('B',{id:'b'});
+  b.placement.x=12000;
+  const edge={id:'edge',workspaceId:'w',sourceId:'a',targetId:'b',type:'relacionada',directed:false,provenance:'manual',createdAt:''} as const;
+  const rects=new Map([a,b].map(n=>[n.id,rectForNote(n)]));
+  const route=buildCanvasRoutes([a],[edge],'detail',allocateConnectorPorts(rects,[edge]),rects);
+  expect(route.length).toBe(1);
+  expect(route[0].targetRect).toEqual(rects.get('b')!);
+  expect(route[0].route.samples.at(-1)?.x).toBeGreaterThan(10000);
+});
+
+test('brief thoughts and standalone media do not require permanent cards', () => {
+  expect(composeNote(note('Memoria')).surface).toBe('ink');
+  expect(composeNote(note('# Título\n\nTexto')).surface).toBe('paper');
+  const image=composeNote(note('',{imageUri:'file:///photo.png',attachmentCount:1}));
+  expect(image.surface).toBe('media');
+  expect(image.paddingY).toBe(0);
+  expect(image.estimatedHeight).toBe(image.mediaHeight!);
+  expect(composeNote(note('Fotografía con texto',{imageUri:'file:///photo.png',attachmentCount:1})).surface).toBe('paper');
+  expect(composeNote(note('~~~js\nconst a=1;\n~~~')).kind).toBe('code');
+});
