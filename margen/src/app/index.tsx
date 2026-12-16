@@ -671,9 +671,26 @@ export default function CanvasScreen() {
     return null;
   }, []);
 
+  const connectionPendingRef = useRef(false);
   const finalizeConnection = useCallback(async (sourceId: string, targetId: string) => {
     const wid = workspaceIdRef.current;
-    if (!wid || sourceId === targetId) return;
+    if (!wid || loadingWorkspaceRef.current || sourceId === targetId || connectionPendingRef.current) return;
+    if (!notesRef.current.some((note) => note.id === sourceId) || !notesRef.current.some((note) => note.id === targetId)) {
+      showToast('Una de las notas ya no está disponible.');
+      return;
+    }
+    const existing = edgesRef.current.find((edge) =>
+      (edge.sourceId === sourceId && edge.targetId === targetId) ||
+      (edge.sourceId === targetId && edge.targetId === sourceId));
+    if (existing) {
+      setConnectMode(null);
+      setConnectDrag(null);
+      setNoteMenu(null);
+      setFocusedEdgeId(existing.id);
+      setRelationPopover({ edgeId: existing.id, fromId: existing.sourceId, toId: existing.targetId });
+      return;
+    }
+    connectionPendingRef.current = true;
     try {
       const edge = await addEdge({ workspaceId: wid, sourceId, targetId, type: 'relacionada', provenance: 'manual' });
       setEdges((prev) => (prev.some((e) => e.id === edge.id) ? prev : [...prev, edge]));
@@ -687,6 +704,8 @@ export default function CanvasScreen() {
     } catch (e) {
       setConnectDrag(null);
       showToast(e instanceof Error ? e.message : 'No se pudo guardar la conexión.');
+    } finally {
+      connectionPendingRef.current = false;
     }
   }, [showToast]);
 
