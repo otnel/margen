@@ -10,6 +10,7 @@ import type { NoteRenderLevel } from './composition';
 import {
   arrowPathFromBase,
   edgeArrowD,
+  edgeLabelPoint,
   edgePathD,
   rectForNote,
   routeEdge,
@@ -30,6 +31,8 @@ interface AnimatedEdgeProps {
   color: string;
   strokeWidthBase: number;
   routeD: string;
+  markerX: number;
+  markerY: number;
   arrowX: number;
   arrowY: number;
   arrowUx: number;
@@ -38,7 +41,7 @@ interface AnimatedEdgeProps {
 
 function AnimatedEdge({
   edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
-  routeD, arrowX, arrowY, arrowUx, arrowUy,
+  routeD, markerX, markerY, arrowX, arrowY, arrowUx, arrowUy,
 }: AnimatedEdgeProps) {
   const pathProps = useAnimatedProps(() => {
     'worklet';
@@ -68,9 +71,34 @@ function AnimatedEdge({
     }
     return { d: arrowPathFromBase(arrowX, arrowY, arrowUx, arrowUy, camZ.value), strokeWidth: sw };
   });
+  const contradictionProps = useAnimatedProps(() => {
+    'worklet';
+    const movingSource = dragId.value === edge.sourceId && (dragX.value !== sourceRect.x || dragY.value !== sourceRect.y);
+    const movingTarget = dragId.value === edge.targetId && (dragX.value !== targetRect.x || dragY.value !== targetRect.y);
+    const scale = Math.max(0.15, camZ.value);
+    let x = markerX, y = markerY;
+    if (movingSource || movingTarget) {
+      const a = { ...sourceRect }, b = { ...targetRect };
+      if (movingSource) { a.x = dragX.value; a.y = dragY.value; }
+      if (movingTarget) { b.x = dragX.value; b.y = dragY.value; }
+      const point = edgeLabelPoint(a, b);
+      x = point.x; y = point.y;
+    }
+    const half = 5 / scale;
+    return { d: `M${x - half} ${y - half}L${x + half} ${y + half}`, strokeWidth: strokeWidthBase / scale };
+  });
   return (
     <>
       <AnimatedPath animatedProps={pathProps} stroke={color} strokeWidth={strokeWidthBase} fill="none" strokeLinecap="round" />
+      {edge.type === 'contradiccion' ? (
+        <AnimatedPath
+          animatedProps={contradictionProps}
+          stroke={color}
+          strokeWidth={strokeWidthBase}
+          strokeLinecap="round"
+          fill="none"
+        />
+      ) : null}
       {edge.directed ? (
         <AnimatedPath
           animatedProps={arrowProps}
@@ -176,6 +204,8 @@ export function EdgesLayer({
               color={color}
               strokeWidthBase={width}
               routeD={route.d}
+              markerX={route.labelPoint.x}
+              markerY={route.labelPoint.y}
               arrowX={route.arrowBase.x}
               arrowY={route.arrowBase.y}
               arrowUx={route.arrowBase.ux}
