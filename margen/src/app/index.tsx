@@ -670,15 +670,28 @@ export default function CanvasScreen() {
   }, [openNote, showToast]);
 
   const findNoteAtWorld = useCallback((x: number, y: number, excludeId?: string): NoteWithPlacement | null => {
-    const candidates = queryNotes(hitContextRef.current.spatialIndex, { x: x - 12, y: y - 12, w: 24, h: 24 });
-    for (let i = candidates.length - 1; i >= 0; i -= 1) {
-      const note = candidates[i];
+    // A drop target is forgiving in screen pixels, not world units: zoom must not
+    // make connecting notes arbitrarily difficult or accidentally generous.
+    const slop = 16 / Math.max(0.15, camZ.value);
+    const candidates = queryNotes(hitContextRef.current.spatialIndex, {
+      x: x - slop, y: y - slop, w: slop * 2, h: slop * 2,
+    });
+    let closest: NoteWithPlacement | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const note of candidates) {
       if (note.id === excludeId) continue;
       const r = rectForNote(note, hitContextRef.current.renderLevel);
-      if (x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6) return note;
+      const dx = Math.max(r.x - x, 0, x - r.x - r.w);
+      const dy = Math.max(r.y - y, 0, y - r.y - r.h);
+      const distance = Math.hypot(dx, dy);
+      if (distance <= slop && distance < bestDistance) {
+        bestDistance = distance;
+        closest = note;
+      }
     }
+    return closest;
     return null;
-  }, []);
+  }, [camZ]);
 
   const connectionPendingRef = useRef(false);
   const finalizeConnection = useCallback(async (sourceId: string, targetId: string) => {
@@ -742,8 +755,16 @@ export default function CanvasScreen() {
   const handleConnectDragEnd = useCallback((sourceId: string, worldX: number, worldY: number) => {
     const target = findNoteAtWorld(worldX, worldY, sourceId);
     setConnectDrag(null);
-    if (target) void finalizeConnection(sourceId, target.id);
-  }, [findNoteAtWorld, finalizeConnection]);
+    if (target) {
+      void finalizeConnection(sourceId, target.id);
+    } else {
+      // Keep the selected source and allow a tap-based retry instead of
+      // silently discarding the connection gesture.
+      setConnectMode({ sourceId });
+      setSelectedIds(new Set([sourceId]));
+      showToast('No se encontró una nota destino. Toca otra nota para conectarla.');
+    }
+  }, [findNoteAtWorld, finalizeConnection, showToast]);
 
   const handleConnectDragCancel = useCallback(() => {
     setConnectDrag(null);
