@@ -32,13 +32,15 @@ interface NoteNodeProps {
   onOpen: (id: string) => void;
   onLongPress: (id: string) => void;
   onToggleSelect: (id: string) => void;
+  onDragStart: (id: string) => void;
   onDragEnd: (id: string, x: number, y: number) => void;
+  onDragCancel: () => void;
   onHeight: (id: string, height: number) => void;
 }
 
 export const NoteNode = memo(function NoteNode({
   note, originX, originY, selected, targeted = false, selectionMode, connections, theme, camZ, dragId, dragX, dragY, dragPending,
-  level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragEnd, onHeight,
+  level = 'detail', zoom = 1, onOpen, onLongPress, onToggleSelect, onDragStart, onDragEnd, onDragCancel, onHeight,
 }: NoteNodeProps) {
   const c = theme.colors;
   const { body, attachmentCount, imageUri, hasSketch, sketchAttachmentId } = note;
@@ -60,6 +62,14 @@ export const NoteNode = memo(function NoteNode({
     onDragEnd(note.id, nx, ny);
   }, [note.id, onDragEnd]);
 
+  const beginDrag = useCallback(() => {
+    onDragStart(note.id);
+  }, [note.id, onDragStart]);
+
+  const abortDrag = useCallback(() => {
+    onDragCancel();
+  }, [onDragCancel]);
+
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .enabled(!selectionMode)
@@ -73,6 +83,7 @@ export const NoteNode = memo(function NoteNode({
         dragX.value = startX.value;
         dragY.value = startY.value;
         dragId.value = note.id;
+        runOnJS(beginDrag)();
       })
       .onUpdate((e) => {
         'worklet';
@@ -83,7 +94,7 @@ export const NoteNode = memo(function NoteNode({
       .onEnd((e, success) => {
         'worklet';
         if (!success || dragId.value !== note.id) return;
-        if (e.numberOfPointers > 1) { dragId.value = ''; dragPending.value = false; return; }
+        if (e.numberOfPointers > 1) { dragId.value = ''; dragPending.value = false; runOnJS(abortDrag)(); return; }
         const nx = Math.round((startX.value + e.translationX / camZ.value) * 10) / 10;
         const ny = Math.round((startY.value + e.translationY / camZ.value) * 10) / 10;
         // Keep the absolute visual position until the parent acknowledges it.
@@ -97,6 +108,7 @@ export const NoteNode = memo(function NoteNode({
         if (!success && dragId.value === note.id) {
           dragId.value = '';
           dragPending.value = false;
+          runOnJS(abortDrag)();
         }
       });
     const longPress = Gesture.LongPress()
@@ -114,7 +126,7 @@ export const NoteNode = memo(function NoteNode({
         if (success) runOnJS(handleTap)();
       });
     return Gesture.Race(pan, longPress, tap);
-  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, dragPending, startX, startY, commitDrag, handleLongPress, handleTap, selectionMode]);
+  }, [note.id, note.placement.x, note.placement.y, camZ, dragId, dragX, dragY, dragPending, startX, startY, commitDrag, beginDrag, abortDrag, handleLongPress, handleTap, selectionMode]);
 
   const animatedStyle = useAnimatedStyle(() => {
     const dragging = dragId.value === note.id;

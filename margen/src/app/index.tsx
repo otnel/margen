@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Svg, { Path as SvgPath } from 'react-native-svg';
+import Svg, { G as SvgG, Path as SvgPath } from 'react-native-svg';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
@@ -37,6 +37,7 @@ import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
 import { allocateConnectorPorts, buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
+import { useCameraMatrix } from '@/features/canvas/cameraMatrix';
 import {
   cameraCenteredOnNote,
   clampZoom,
@@ -61,6 +62,9 @@ import { RelationPopover, type RelationPopoverState } from '@/features/canvas/Re
 
 type SheetName = 'workspace' | 'search' | 'outline' | 'menu' | 'export' | 'connect' | 'connections' | null;
 type NoteMenuState = { noteId: string; mode: 'main' | 'more' };
+
+const AnimatedG = Animated.createAnimatedComponent(SvgG);
+type AnimatedGProps = React.ComponentProps<typeof AnimatedG>;
 
 const MOVE_STEP = 24;
 const DEFAULT_NOTE_WIDTH = 236;
@@ -104,6 +108,7 @@ export default function CanvasScreen() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
   const [movingNoteId, setMovingNoteId] = useState<string | null>(null);
+  const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
   const [suggestionFlow, setSuggestionFlow] = useState<{ sourceId: string; items: Suggestion[] } | null>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
 
@@ -148,6 +153,7 @@ export default function CanvasScreen() {
   const camX = useSharedValue(0);
   const camY = useSharedValue(0);
   const camZ = useSharedValue(1);
+  const overviewMatrix = useCameraMatrix(camX, camY, camZ);
   const pinching = useSharedValue(false);
   const panActive = useSharedValue(false);
   const panInterrupted = useSharedValue(false);
@@ -228,6 +234,7 @@ export default function CanvasScreen() {
     clearLocatedNote();
     dragPending.value = false;
     dragId.value = '';
+    setDraggingNoteId(null);
     notesRef.current = [];
     edgesRef.current = [];
     setNotes([]);
@@ -329,6 +336,7 @@ export default function CanvasScreen() {
   const spatialIndex = useMemo(() => indexNotes(notes), [notes]);
   const detail = selectionMode || movingNoteId || suggestionFlow || connectMode ? 'detail' : renderCamera.level;
   const viewRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height), [renderCamera, viewportSize]);
+  const screenRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height, 0), [renderCamera, viewportSize]);
   const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
   const visibleIds = useMemo(() => new Set(visibleNotes.map(n => n.id)), [visibleNotes]);
   const edgeIndex = useMemo(() => {
@@ -349,7 +357,10 @@ export default function CanvasScreen() {
   }, [visibleIds, edgeIndex]);
   const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
   const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, edges), [spatialIndex, edges]);
-  const routes = useMemo(() => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets, spatialIndex.rects), [visibleNotes, visibleEdges, renderLevel, detail, portOffsets, spatialIndex]);
+  const routes = useMemo(
+    () => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets, spatialIndex.rects, { viewport: screenRect }),
+    [visibleNotes, visibleEdges, renderLevel, detail, portOffsets, spatialIndex, screenRect],
+  );
   const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
   useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
@@ -371,14 +382,12 @@ export default function CanvasScreen() {
   const overviewRoutes = useMemo(() => {
     if (detail !== 'overview') return [] as { key: string; d: string; width: number }[];
     const z = Math.max(0.15, renderCamera.z);
+    const w = 96 / z;
+    const h = 56 / z;
+    // Trayectorias en coordenadas de mundo: el grupo SVG animado las proyecta con la cámara.
     const markers = new Map<string, Rect>();
     for (const g of visibleGroups) {
-      markers.set(g.id, {
-        x: g.x * z + renderCamera.x - 48,
-        y: g.y * z + renderCamera.y - 28,
-        w: 96,
-        h: 56,
-      });
+      markers.set(g.id, { x: g.x - w / 2, y: g.y - h / 2, w, h });
     }
     const out: { key: string; d: string; width: number }[] = [];
     for (const edge of overviewEdges) {
@@ -387,12 +396,12 @@ export default function CanvasScreen() {
       if (!a || !b) continue;
       const obstacles: Rect[] = [];
       for (const [id, r] of markers) if (id !== edge.source && id !== edge.target) obstacles.push(r);
-      const route = routeEdge(a, b, obstacles, { clearance: 8, cornerRadius: 8 });
+      const route = routeEdge(a, b, obstacles, { clearance: 8 / z, cornerRadius: 8 / z });
       const weight = Math.min(0.55, Math.log2(edge.count) * 0.14);
       out.push({ key: edge.source + '|' + edge.target, d: route.d, width: 1.05 + weight });
     }
     return out;
-  }, [detail, visibleGroups, overviewEdges, renderCamera.x, renderCamera.y, renderCamera.z]);
+  }, [detail, visibleGroups, overviewEdges, renderCamera.z]);
 
   const worldStyle = useAnimatedStyle(() => ({
     transform: [
@@ -823,6 +832,7 @@ export default function CanvasScreen() {
   }, [relationPopover]);
 
   const handleDragEnd = useCallback((id: string, x: number, y: number) => {
+    setDraggingNoteId(null);
     const wid = workspaceIdRef.current;
     if (!wid) return;
     const nx = Math.round(x * 10) / 10;
@@ -835,6 +845,14 @@ export default function CanvasScreen() {
       if (workspaceIdRef.current === wid) void refreshGraph();
     });
   }, [refreshGraph, showToast]);
+
+  const handleNodeDragStart = useCallback((id: string) => {
+    setDraggingNoteId(id);
+  }, []);
+
+  const handleNodeDragCancel = useCallback(() => {
+    setDraggingNoteId(null);
+  }, []);
 
   const handleNodeHeight = useCallback((id: string, height: number) => {
     const rounded = Math.round(height);
@@ -1097,41 +1115,46 @@ export default function CanvasScreen() {
         </GestureDetector>
         {detail === 'overview' && viewportSize.width > 0 ? (
           <Svg pointerEvents="none" width={viewportSize.width} height={viewportSize.height} style={styles.overviewEdges}>
-            {overviewRoutes.map((r) => (
-              <SvgPath
-                key={r.key}
-                d={r.d}
-                stroke={c.connector}
-                strokeWidth={r.width}
-                fill="none"
-                strokeLinecap="round"
-              />
-            ))}
+            <AnimatedG animatedProps={overviewMatrix as unknown as AnimatedGProps['animatedProps']}>
+              {overviewRoutes.map((r) => (
+                <SvgPath
+                  key={r.key}
+                  d={r.d}
+                  stroke={c.connector}
+                  strokeWidth={r.width}
+                  vectorEffect="non-scaling-stroke"
+                  fill="none"
+                  strokeLinecap="round"
+                />
+              ))}
+            </AnimatedG>
           </Svg>
+        ) : null}
+        {detail !== 'overview' && viewportSize.width > 0 ? (
+          <EdgesLayer
+            notes={visibleNotes}
+            routes={routes}
+            camX={camX}
+            camY={camY}
+            camZ={camZ}
+            camera={renderCamera}
+            viewport={viewportSize}
+            suggestion={suggestionLine}
+            dragId={dragId}
+            dragX={dragX}
+            dragY={dragY}
+            theme={theme}
+            level={detail === 'compact' ? 'compact' : 'detail'}
+            draggingId={draggingNoteId}
+            highlightIds={selectedIds}
+            focusedEdgeId={focusedEdgeId}
+            connectPreview={connectDrag ? { sourceId: connectDrag.sourceId, x: connectDrag.x, y: connectDrag.y } : null}
+          />
         ) : null}
         <Animated.View
           pointerEvents={loading || loadError ? 'none' : 'box-none'}
           style={[styles.world, { width: worldBounds.w, height: worldBounds.h }, worldStyle]}
         >
-          {detail !== 'overview' ? (
-            <EdgesLayer
-              notes={visibleNotes}
-              clipBounds={viewRect}
-              routes={routes}
-              camZ={camZ}
-              zoom={renderCamera.z}
-              suggestion={suggestionLine}
-              origin={{ x: originX, y: originY }}
-              dragId={dragId}
-              dragX={dragX}
-              dragY={dragY}
-              theme={theme}
-              level={detail === 'compact' ? 'compact' : 'detail'}
-              highlightIds={selectedIds}
-              focusedEdgeId={focusedEdgeId}
-              connectPreview={connectDrag ? { sourceId: connectDrag.sourceId, x: connectDrag.x, y: connectDrag.y } : null}
-            />
-          ) : null}
           {detail === 'overview'
             ? visibleGroups.map((group) => {
                 const z = Math.max(0.15, renderCamera.z);
@@ -1188,7 +1211,9 @@ export default function CanvasScreen() {
                   onOpen={handleNoteOpen}
                   onLongPress={handleNoteLongPress}
                   onToggleSelect={toggleSelect}
+                  onDragStart={handleNodeDragStart}
                   onDragEnd={handleDragEnd}
+                  onDragCancel={handleNodeDragCancel}
                   onHeight={handleNodeHeight}
                 />
               ))}

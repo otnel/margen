@@ -249,6 +249,13 @@ export function arrowPathFromBase(tipX: number, tipY: number, ux: number, uy: nu
   return `M${fmt(lx)} ${fmt(ly)}L${fmt(tx)} ${fmt(ty)}L${fmt(rx)} ${fmt(ry)}`;
 }
 
+/** Barra perpendicular de "contradicción", de tamaño constante en pantalla. Worklet. */
+export function contradictionPath(x: number, y: number, ux: number, uy: number, zoom = 1): string {
+  'worklet';
+  const half = 5 / Math.max(0.15, zoom);
+  return `M${fmt(x + uy * half)} ${fmt(y - ux * half)}L${fmt(x - uy * half)} ${fmt(y + ux * half)}`;
+}
+
 export function edgeArrowD(a: Rect, b: Rect, zoom = 1): string {
   'worklet';
   const g = naturalGeometry(a, b);
@@ -264,6 +271,7 @@ export function edgeArrowD(a: Rect, b: Rect, zoom = 1): string {
 }
 
 export function edgeLabelPoint(a: Rect, b: Rect): Point {
+  'worklet';
   const g = naturalGeometry(a, b);
   return { x: g.labelX, y: g.labelY };
 }
