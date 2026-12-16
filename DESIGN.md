@@ -170,7 +170,7 @@ La primera línea puede ser texto normal o un encabezado elegido por el usuario.
 
 ### Lienzo y controles
 
-El lienzo ocupa toda el área segura. En estado vacío, una sola indicación tenue: «Toca para escribir». Debe existir una alternativa de nueva nota accesible por teclado, lector de pantalla y toque simple; no depender de gestos ocultos. El selector de workspace y búsqueda pueden existir como controles discretos, no como una barra de navegación. El botón contextual «Acciones del lienzo» permite abrir búsqueda, lista accesible, selección y exportación. Si la prueba de descubribilidad exige un control visible, se mantiene; no se oculta una acción esencial solo por estética.
+El lienzo ocupa toda el área segura. En estado vacío, una sola indicación tenue: «Toca para escribir». Debe existir una alternativa de nueva nota accesible por teclado, lector de pantalla y toque simple; no depender de gestos ocultos. El selector de workspace y un icono de búsqueda son controles discretos, no una barra de navegación. La búsqueda ofrece dos destinos explícitos: abrir la nota o localizarla en el mapa conservando el contexto espacial. El botón contextual «Acciones del lienzo» permite abrir búsqueda, lista accesible, selección y exportación. Si la prueba de descubribilidad exige un control visible, se mantiene; no se oculta una acción esencial solo por estética.
 
 En edición: márgenes iniciales 24, botón de regreso de 44 pt iOS/48 dp Android, texto en flujo vertical, teclado nativo. No se muestran el mapa ni los paneles de IA. Los controles de formato, adjunto, lápiz y dictado aparecen al editar o a petición del usuario; desaparecen al leer. En iPad se preserva un editor cómodo, no se fuerza una vista de dos columnas.
 
@@ -663,3 +663,81 @@ Referencias consultadas o utilizadas para orientar las decisiones; el código lo
 ## Document surface — contextual instruments
 
 Una sola fila contextual de herramientas durante la edición. Formato sustituye escritura, no añade una segunda fila. Seleccionar multimedia muestra las acciones de ese medio fuera del flujo documental; los controles de tamaño permanecen sobre el objeto. La selección no cambia sus dimensiones. La salida de la fila permanece accesible aunque las herramientas necesiten desplazamiento horizontal. Deshacer/rehacer se muestran en el encabezado si hay historial. Papel sin foco y lectura no muestran la fila. Mantener 44/48 puntos de objetivo táctil, iconos monocromos, azul únicamente para selección/acciones y sin tarjetas o sombras decorativas. El estilo del bloque activo conserva la escala de encabezados aislados y el monoespaciado de código; no confundir este refinamiento con WYSIWYG.
+
+
+## Design quality bar — experiencia de referencia (v0.4)
+
+Esta sección establece criterios verificables para las siguientes iteraciones. La inspiración de Apple es la **claridad del comportamiento nativo**; la de Vercel, la **precisión editorial y la economía visual**. No copiar componentes, identidades, animaciones ni diseños de terceros. Margen debe sentirse como una herramienta de pensamiento, no como una landing page.
+
+### Principios de decisión
+
+1. **El contenido es la interfaz.** La escritura ocupa el primer plano. Toda acción secundaria se revela por contexto, sin obligar a recordar gestos secretos.
+2. **Continuidad espacial.** Abrir, editar, localizar y cerrar una nota nunca debe perder la orientación. La cámara solo se mueve por una acción explícita.
+3. **Una acción, un resultado inequívoco.** «Abrir» edita el documento; «Localizar» centra la nota; «Seleccionar» activa herramientas contextuales. No mezclar sus efectos.
+4. **Nativo antes que ornamental.** Selección de texto, teclado, menús, feedback táctil, lectores de pantalla y transiciones respetan cada plataforma. Evitar imitar un sistema operativo con controles dibujados.
+5. **Calidad medible.** Cada cambio de interfaz se acompaña de estados de carga, vacío, error, recuperación, accesibilidad y pruebas de interacción.
+
+### Especificación de superficies
+
+| Superficie | Composición | Acción primaria | Restricciones |
+|---|---|---|---|
+| Lienzo vacío | Papel sin marcos; indicación discreta y controles seguros | Tocar para escribir | Nueva nota accesible sin gesto; no CTA gigante |
+| Lienzo poblado | Bloques editoriales, conexiones de bajo contraste, controles flotantes mínimos | Abrir nota | No recortar contenido al cambiar de zoom; no mover notas automáticamente |
+| Nota abierta | Texto editable continuo; medios insertados en el flujo; controles solo cuando procedan | Escribir | Sin campo obligatorio de título, sin tarjetas de adjuntos |
+| Nota seleccionada | Contorno preciso y acciones ancladas | Conectar / mover / más | No cambiar la geometría ni tapar texto |
+| Búsqueda | Campo con foco, resultados legibles, extracto coincidente | Abrir / localizar, explícitos | Paginación estable, reintento sin perder páginas previas |
+| Sketch | Superficie de dibujo y herramienta activa | Trazar | Instrumentos secundarios plegados; salida y deshacer siempre disponibles |
+
+### Contratos de interacción (P0)
+
+**Lienzo → editor → lienzo.** Al tocar un nodo, registrar cámara, escala, posición y nota activa; abrir el editor con una transición reversible de 120–200 ms cuando el sistema permita movimiento. El editor conserva el foco y la selección del texto mientras escribe. Al volver, confirmar persistencia o comunicar error recuperable, restaurar la cámara anterior y mantener el nodo en su posición. Si Reduce Motion está activo, sustituir desplazamiento y escala por una transición inmediata o disolvencia mínima. Nunca bloquear el primer carácter por una animación.
+
+**Edición documental.** Texto, imágenes, bocetos y archivos pertenecen al mismo flujo. Insertar medios en la posición del cursor; al seleccionarlos, mostrar acciones ancladas y redimensionamiento que no altere accidentalmente otros bloques. El teclado y la selección nativos tienen prioridad sobre gestos del lienzo. Las operaciones de formato deben preservar selección, cursor, saltos de línea y round-trip Markdown. Al reabrir, contenido y orden de medios deben ser idénticos.
+
+**Búsqueda y orientación.** Consultas cancelables o invalidadas por versión; respuestas obsoletas jamás reemplazan resultados nuevos. Un error de página posterior no elimina resultados ya cargados. «Localizar» cierra la búsqueda, centra el nodo con margen visible y ofrece una forma de volver al encuadre previo. «Abrir» entra directamente al documento. El extracto debe señalar contenido pertinente sin filtrar tokens internos de medios.
+
+**Gestos sin conflicto.** Tap libre crea nota; tap sobre nodo abre; pulsación larga muestra acciones; arrastre sobre fondo desplaza cámara; arrastre sobre nodo solo mueve si el modo o manejador lo permite. Cada gesto tiene una alternativa accesible visible o localizable mediante acciones. Evitar que un movimiento involuntario cree o desplace notas.
+
+### Sistema visual y ritmo
+
+- **Jerarquía:** texto de nota > título derivado > metadatos > controles. No utilizar un color de acento para compensar una jerarquía deficiente.
+- **Retícula:** base de 4 unidades; separación entre acciones táctiles suficiente para evitar activaciones accidentales; alineación consistente de iconos y texto.
+- **Densidad:** preferir menos controles, no controles más pequeños. Áreas táctiles mínimas objetivo: 44 × 44 pt en iOS y 48 × 48 dp en Android.
+- **Contraste:** comprobar WCAG AA para texto y estados interactivos donde aplique; el contraste debe mantenerse en claro, oscuro y texto ampliado.
+- **Tipografía:** usar fuentes del sistema y tamaños dinámicos; evitar pesos excesivos y centrado de prosa; longitud de línea cómoda en pantallas grandes.
+- **Iconografía:** misma familia visual, grosor y tamaño óptico; cada icono interactivo necesita etiqueta accesible y estado cuando corresponda.
+- **Movimiento:** animar cambios de estado y orientación, nunca decorar la espera. Interrupciones y navegación rápida no deben dejar capas fantasma ni interacciones bloqueadas.
+
+### Estados que deben diseñarse antes de implementar
+
+Para cada superficie, documentar y comprobar: **vacío, contenido, cargando, sin conexión, error, reintento, éxito, permisos denegados, teclado abierto, texto ampliado, modo oscuro y Reduce Motion**. No fingir persistencia completada. Las operaciones destructivas requieren recuperación o confirmación proporcional al riesgo.
+
+### Presupuesto de rendimiento y observabilidad
+
+Objetivos iniciales de ingeniería, **no resultados medidos**:
+
+- Respuesta visual a toque o pulsación: objetivo ≤100 ms en dispositivo representativo.
+- Transiciones cortas: objetivo de fluidez consistente con la frecuencia de pantalla; registrar dropped frames en pruebas reales.
+- Pan y zoom: no ejecutar consultas SQLite, serializaciones pesadas ni rerenderizar todo el grafo por frame.
+- Espacios grandes: renderizar solo contenido visible y un margen; agrupar por zoom sin perder selección ni posición.
+- Autosave: escrituras fuera del hilo de interacción, con indicador de error y recuperación de borrador.
+- Instrumentación: medir tiempo de apertura de editor, primer carácter, retorno al lienzo, latencia de búsqueda y fallos de guardado, sin registrar el contenido privado de las notas.
+
+### Matriz mínima de aceptación
+
+| Escenario | Criterio de aceptación |
+|---|---|
+| Crear y escribir | El primer toque crea una nota; teclado listo; primera pulsación no se pierde |
+| Abrir y volver | Cámara y posición preservadas; sin parpadeo ni superposición residual |
+| Editar con medios | Orden, dimensiones y texto persisten al cerrar y reabrir |
+| Buscar rápido | Cambiar consulta no muestra respuestas de consultas anteriores |
+| Buscar paginado | Error y reintento conservan páginas anteriores sin duplicados |
+| Localizar | Nodo visible y reconocible; acción reversible |
+| Dibujo | Cambiar instrumentos no genera trazos accidentales |
+| Accesibilidad | Funciones esenciales utilizables con VoiceOver/TalkBack y texto ampliado |
+| Rendimiento | Pan/zoom estable en un espacio grande de prueba, sin render global por frame |
+| Persistencia | Cierre abrupto y reinicio no producen pérdida silenciosa de datos confirmados |
+
+### Protocolo de revisión
+
+Antes de fusionar una mejora visual: (1) comparar captura **antes/después** en iPhone y Android, (2) inspeccionar estados y modo oscuro, (3) probar teclado y lector de pantalla, (4) ejecutar lint, typecheck y pruebas aplicables, (5) registrar diferencias entre especificación e implementación. Si una prueba no pudo ejecutarse, dejarlo explícito en el PR. La estética no sustituye evidencia de funcionamiento.

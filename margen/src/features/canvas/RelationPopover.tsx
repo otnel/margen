@@ -28,7 +28,7 @@ interface RelationPopoverProps {
 }
 
 const POPOVER_W = 264;
-const POPOVER_H = 330;
+const POPOVER_H = 354;
 
 /** Control contextual de una relación: tipo, dirección y quitar. Sustituye formularios y hojas. */
 export function RelationPopover({ state, edges, notes, anchor, onChangeType, onSwapDirection, onRemove, onClose }: RelationPopoverProps) {
@@ -46,7 +46,7 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
   return (
     <AnchoredPopover anchor={anchor} size={{ w: POPOVER_W, h: POPOVER_H }} onClose={onClose} testID="relation-popover">
       <View style={styles.header}>
-        <Text style={[theme.typography.label, { color: c.text, flex: 1, fontWeight: '600' }]}>Relación</Text>
+        <Text style={[theme.typography.label, { color: c.text, flex: 1, fontWeight: '600' }]}>{state.isNew ? 'Nueva relación' : 'Relación'}</Text>
         <IconButton icon="close" label="Cerrar relación" onPress={onClose} size={40} iconSize={18} />
       </View>
       <View style={[styles.direction, { backgroundColor: c.noteSurface, borderColor: c.noteHairline }]}>
@@ -64,6 +64,7 @@ export function RelationPopover({ state, edges, notes, anchor, onChangeType, onS
           </Pressable>
         ) : null}
       </View>
+      <Text style={[theme.typography.metadata, { color: c.muted, marginHorizontal: 12, marginBottom: 5 }]}>Tipo de relación</Text>
       <View style={styles.types} accessibilityRole="radiogroup">
         {EDGE_TYPE_ORDER.map((type) => {
           const opt = EDGE_TYPE_INFO[type];

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { detailLevel, groupConnections, groupNotes, indexNotes, nearestEdge, queryNotes, visibleWorld } from '../../src/features/canvas/spatial';
-import { edgeLabelPoint, rectForNote } from '../../src/features/canvas/layout';
+import { detailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, nearestEdge, queryNotes, visibleWorld } from '../../src/features/canvas/spatial';
+import { edgeLabelPoint, rectForNote, routeEdge } from '../../src/features/canvas/layout';
 import type { Edge, NoteWithPlacement } from '../../src/domain/types';
 
 function note(id: string, x: number, y: number): NoteWithPlacement {
@@ -36,6 +36,17 @@ describe('spatial canvas', () => {
     const mid = edgeLabelPoint(rectForNote(a),rectForNote(b));
     expect(nearestEdge([edge],byId,mid.x,mid.y,10)?.id).toBe('e');
     expect(nearestEdge([edge],byId,-500,-500,10)).toBeNull();
+  });
+  test('canvas connector hit target is forgiving without selecting distant blank space', () => {
+    const a = note('a', 0, 0), b = note('b', 500, 0);
+    const sourceRect = rectForNote(a), targetRect = rectForNote(b);
+    const edge: Edge = { id: 'edge', workspaceId: 'w', sourceId: 'a', targetId: 'b',
+      type: 'relacionada', directed: false, provenance: 'manual', createdAt: '' };
+    const route = routeEdge(sourceRect, targetRect);
+    const point = route.labelPoint;
+    const routes = [{ edge, route, sourceRect, targetRect }];
+    expect(hitCanvasRoutes(routes, point.x, point.y + 15, 20)?.id).toBe('edge');
+    expect(hitCanvasRoutes(routes, point.x, point.y + 35, 20)).toBeNull();
   });
   test('aggregates only confirmed links between distinct regions', () => {
     const notes = [note('a',0,0),note('b',200,100),note('c',1800,200)];

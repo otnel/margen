@@ -10,6 +10,7 @@ import type { NoteRenderLevel } from './composition';
 import {
   arrowPathFromBase,
   edgeArrowD,
+  edgeLabelPoint,
   edgePathD,
   rectForNote,
   routeEdge,
@@ -30,6 +31,10 @@ interface AnimatedEdgeProps {
   color: string;
   strokeWidthBase: number;
   routeD: string;
+  markerX: number;
+  markerY: number;
+  markerUx: number;
+  markerUy: number;
   arrowX: number;
   arrowY: number;
   arrowUx: number;
@@ -38,7 +43,7 @@ interface AnimatedEdgeProps {
 
 function AnimatedEdge({
   edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
-  routeD, arrowX, arrowY, arrowUx, arrowUy,
+  routeD, markerX, markerY, markerUx, markerUy, arrowX, arrowY, arrowUx, arrowUy,
 }: AnimatedEdgeProps) {
   const pathProps = useAnimatedProps(() => {
     'worklet';
@@ -68,9 +73,40 @@ function AnimatedEdge({
     }
     return { d: arrowPathFromBase(arrowX, arrowY, arrowUx, arrowUy, camZ.value), strokeWidth: sw };
   });
+  const contradictionProps = useAnimatedProps(() => {
+    'worklet';
+    const movingSource = dragId.value === edge.sourceId && (dragX.value !== sourceRect.x || dragY.value !== sourceRect.y);
+    const movingTarget = dragId.value === edge.targetId && (dragX.value !== targetRect.x || dragY.value !== targetRect.y);
+    const scale = Math.max(0.15, camZ.value);
+    let x = markerX, y = markerY;
+    let ux = markerUx, uy = markerUy;
+    if (movingSource || movingTarget) {
+      const a = { ...sourceRect }, b = { ...targetRect };
+      if (movingSource) { a.x = dragX.value; a.y = dragY.value; }
+      if (movingTarget) { b.x = dragX.value; b.y = dragY.value; }
+      const point = edgeLabelPoint(a, b);
+      x = point.x; y = point.y;
+      const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+      const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+      const length = Math.hypot(bx - ax, by - ay) || 1;
+      ux = (bx - ax) / length; uy = (by - ay) / length;
+    }
+    const half = 5 / scale;
+    // A contradiction is a crossbar perpendicular to the relationship, not a fixed diagonal.
+    return { d: `M${x + uy * half} ${y - ux * half}L${x - uy * half} ${y + ux * half}`, strokeWidth: strokeWidthBase / scale };
+  });
   return (
     <>
       <AnimatedPath animatedProps={pathProps} stroke={color} strokeWidth={strokeWidthBase} fill="none" strokeLinecap="round" />
+      {edge.type === 'contradiccion' ? (
+        <AnimatedPath
+          animatedProps={contradictionProps}
+          stroke={color}
+          strokeWidth={strokeWidthBase}
+          strokeLinecap="round"
+          fill="none"
+        />
+      ) : null}
       {edge.directed ? (
         <AnimatedPath
           animatedProps={arrowProps}
@@ -176,6 +212,10 @@ export function EdgesLayer({
               color={color}
               strokeWidthBase={width}
               routeD={route.d}
+              markerX={route.labelPoint.x}
+              markerY={route.labelPoint.y}
+              markerUx={route.arrowBase.ux}
+              markerUy={route.arrowBase.uy}
               arrowX={route.arrowBase.x}
               arrowY={route.arrowBase.y}
               arrowUx={route.arrowBase.ux}

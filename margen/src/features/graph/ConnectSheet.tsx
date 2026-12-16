@@ -36,6 +36,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
   const [error, setError] = useState<string | null>(null);
 
   const source = notes.find((n) => n.id === sourceId) ?? null;
+  const MAX_VISIBLE_CANDIDATES = 30;
   const presetTarget = presetTargetId ? notes.find((n) => n.id === presetTargetId) ?? null : null;
   const info = EDGE_TYPE_INFO[type];
 
@@ -53,6 +54,11 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
   }, [notes, edges, sourceId, query, presetTargetId]);
 
   const connect = async (targetId: string) => {
+    if (busyId) return;
+    if (isConnected(edges, sourceId, targetId)) {
+      setError('Estas notas ya están conectadas.');
+      return;
+    }
     if (!source) {
       setError('La nota de origen ya no está disponible.');
       return;
@@ -77,10 +83,12 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
     await connect(presetTargetId);
   };
 
+  const visibleCandidates = candidates.slice(0, MAX_VISIBLE_CANDIDATES);
   const sourceTitle = source ? truncate(deriveSummary(source.body).title, 34) : 'Nota';
   const targetTitle = presetTarget ? truncate(deriveSummary(presetTarget.body).title, 34) : 'Nota destino';
   const originTitle = swapped ? targetTitle : sourceTitle;
   const destinationTitle = swapped ? sourceTitle : targetTitle;
+  const presetAlreadyConnected = !!presetTargetId && isConnected(edges, sourceId, presetTargetId);
 
   return (
     <Sheet visible title="Conectar nota" onClose={onClose} testID="connect-sheet">
@@ -131,6 +139,11 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
         </View>
       ) : null}
 
+      {presetAlreadyConnected ? (
+        <Text style={[theme.typography.metadata, { color: c.muted }]} accessibilityLiveRegion="polite">
+          Estas notas ya tienen una conexión. Selecciona la línea en el lienzo para editarla.
+        </Text>
+      ) : null}
       {error ? <Text style={[theme.typography.metadata, { color: c.danger }]} accessibilityLiveRegion="polite">{error}</Text> : null}
 
       {presetTargetId ? (
@@ -142,7 +155,7 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
             label={busyId ? 'Guardando…' : 'Crear conexión'}
             icon="link"
             variant="primary"
-            disabled={!source || !presetTarget || !!busyId}
+            disabled={!source || !presetTarget || presetAlreadyConnected || !!busyId}
             loading={!!busyId}
             onPress={confirmPreset}
           />
@@ -162,20 +175,25 @@ function ConnectSheetInner({ onClose, workspaceId, sourceId, presetTargetId, not
               {query.trim() ? 'Sin resultados en este espacio.' : 'No hay otras notas disponibles para conectar.'}
             </Text>
           ) : (
-            candidates.map((n) => {
+            visibleCandidates.map((n) => {
               const s = deriveSummary(n.body);
               return (
                 <RowAction
                   key={n.id}
                   label={s.title}
                   description={s.excerpt ? truncate(s.excerpt, 90) : undefined}
-                  disabled={busyId === n.id}
+                  disabled={!!busyId}
                   onPress={() => connect(n.id)}
                   trailing={<Icon name="chevron-right" size={18} color={c.muted} />}
                 />
               );
             })
           )}
+          {candidates.length > MAX_VISIBLE_CANDIDATES ? (
+            <Text style={[theme.typography.metadata, { color: c.muted }]} accessibilityLiveRegion="polite">
+              Mostrando {MAX_VISIBLE_CANDIDATES} de {candidates.length} notas. Escribe para encontrar otra nota.
+            </Text>
+          ) : null}
         </View>
       )}
     </Sheet>
