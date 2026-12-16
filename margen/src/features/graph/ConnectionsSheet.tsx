@@ -5,6 +5,7 @@ import { Button, IconButton } from '@/components/buttons';
 import { Sheet } from '@/components/Sheet';
 import { EDGE_TYPE_INFO, EDGE_TYPE_ORDER } from '@/domain/graph';
 import type { Edge, EdgeType, NoteWithPlacement } from '@/domain/types';
+import type { CanvasEdge } from '@/domain/knowledge';
 import { deriveSummary, truncate } from '@/domain/text';
 import { removeEdge, updateEdgeRelation } from '@/infrastructure/db/repository';
 
@@ -15,7 +16,8 @@ interface ConnectionsSheetProps {
   noteId: string;
   focusedEdgeId?: string | null;
   notes: NoteWithPlacement[];
-  edges: Edge[];
+  edges: CanvasEdge[];
+  onOpen: (id: string) => void;
   onChanged: () => void | Promise<void>;
   onAdd: () => void;
 }
@@ -25,7 +27,7 @@ export function ConnectionsSheet(props: ConnectionsSheetProps) {
   return <ConnectionsSheetInner {...props} />;
 }
 
-function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedEdgeId, notes, edges, onChanged, onAdd }: ConnectionsSheetProps) {
+function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedEdgeId, notes, edges, onChanged, onAdd, onOpen }: ConnectionsSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -87,12 +89,27 @@ function ConnectionsSheetInner({ visible, onClose, workspaceId, noteId, focusedE
       footer={<Button label="Añadir conexión" icon="link" variant="primary" onPress={onAdd} disabled={busy || !!editingId} />}
     >
       <Text style={[theme.typography.metadata, { color: c.muted }]}>
-        {mine.length === 0 ? 'Esta nota no tiene conexiones todavía.' : `${mine.length} ${mine.length === 1 ? 'conexión confirmada' : 'conexiones confirmadas'}`}
+        {mine.length === 0 ? 'Esta nota no tiene conexiones todavía.' : `${mine.length} ${mine.length === 1 ? 'conexión' : 'conexiones'}`}
       </Text>
       {mine.map((edge) => {
         const directed = edge.directed;
         const outgoing = edge.sourceId === noteId;
         const otherId = outgoing ? edge.targetId : edge.sourceId;
+        if (edge.reference) {
+          const label = edge.reference === 'mutual' ? 'Enlace mutuo' : outgoing ? 'Enlaza a' : 'Enlace desde';
+          const title = titleOf(otherId);
+          return (
+            <Pressable key={edge.id} accessibilityRole="link" accessibilityLabel={label + ' ' + title}
+              accessibilityHint="Abre la otra nota. Para quitar una referencia, edita el texto que la contiene."
+              disabled={busy || !!editingId} onPress={() => onOpen(otherId)}
+              style={({ pressed }) => [styles.row, { borderBottomColor: c.divider, backgroundColor: pressed ? c.subtle : c.surface }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[theme.typography.metadata, { color: c.muted }]}>{label}</Text>
+                <Text numberOfLines={2} style={[theme.typography.label, { color: c.accent }]}>{title}</Text>
+              </View>
+            </Pressable>
+          );
+        }
         const info = EDGE_TYPE_INFO[edge.type as EdgeType];
         let description = info?.description ?? '';
         if (directed) {

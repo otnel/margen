@@ -1,0 +1,192 @@
+import { describe, expect, test } from 'bun:test';
+import { canvasEdges, noteLink, noteLinks, remapNoteLinks } from '../../src/domain/knowledge';
+import { applyMarkdownFormat, parseInline, parseMarkdown } from '../../src/domain/markdown';
+import { continueList, liveMarkdown } from '../../src/features/editor/liveMarkdown';
+import { canvasText } from '../../src/features/canvas/composition';
+import { DocumentOperationHistory } from '../../src/domain/documentOperations';
+import type { Note } from '../../src/domain/types';
+import { filterChoices, replaceTrigger, runCommand, summarize, writingChoices, writingTrigger } from '../../src/features/editor/commands';
+import { routeEdge, sourceArrowBase } from '../../src/features/canvas/layout';
+import { hitCanvasRoutes, referenceTarget } from '../../src/features/canvas/spatial';
+import { connectionCounts, describeEdge } from '../../src/domain/graph';
+import { generateSuggestions } from '../../src/domain/suggestions';
+
+const caret = (text: string) => ({ start: text.length, end: text.length });
+const atEnd = (text: string) => writingTrigger(text, caret(text));
+const note = (id: string, body: string, workspaceId = 'w'): Note => ({
+  id, body, workspaceId, bodyFormat: 'markdown', preview: '', createdAt: '', updatedAt: '', revision: 1,
+});
+
+describe('formato mientras se escribe', () => {
+  test('cada pulsación conserva la fuente y los índices UTF-16, incluso con delimitadores abiertos', () => {
+    const source = '# Viaje 🌎\r\n! **Reservar** ==hoy==\r\n? [Mapa](nota://n_1)\n🤷🏽‍♀️ #México\n~~~md\n# literal\n~~~\n~~antes~~';
+    for (let i = 0; i <= source.length; i++) {
+      const partial = source.slice(0, i);
+      expect(liveMarkdown(partial).map(run => run.text).join('')).toBe(partial);
+    }
+  });
+  test('el espacio activa encabezados, avisos, preguntas y citas en el bloque activo', () => {
+    for (let level = 1; level <= 6; ++level) {
+      const prefix = '#'.repeat(level) + ' ';
+      expect(liveMarkdown(prefix)[0]).toMatchObject({ syntax: true, heading: level });
+      expect(liveMarkdown(prefix + 'texto')[1]).toMatchObject({ text: 'texto', heading: level });
+    }
+    expect(liveMarkdown('#viaje')).toEqual([{ text: '#viaje', tag: '#viaje' }]);
+    expect(liveMarkdown('! ')[0]).toMatchObject({ marker: true, callout: true });
+    expect(liveMarkdown('! **hoy**').find(s => s.bold)).toMatchObject({ text: 'hoy', callout: true });
+    expect(liveMarkdown('? Lugar')[1]).toMatchObject({ text: 'Lugar', callout: true });
+    expect(liveMarkdown('> Cita')[1]).toMatchObject({ text: 'Cita', quote: true });
+    expect(liveMarkdown('~~~\n! literal\n~~~')[2]).toEqual({ text: '! literal', code: true, marker: false });
+  });
+  test('se ocultan marcadores completos y se conservan los literales', () => {
+    expect(liveMarkdown('**viaje*')).toEqual([{ text: '**viaje*' }]);
+    expect(parseInline('**un ==gran== viaje**')[1]).toMatchObject({ text: 'gran', bold: true, highlight: true });
+    expect(parseInline('==**ya**==')[0]).toMatchObject({ text: 'ya', bold: true, highlight: true });
+    expect(parseInline('**[Ruta](nota://n1)**')[0]).toMatchObject({ text: 'Ruta', bold: true, noteId: 'n1' });
+    const spans = liveMarkdown('***ya*** ~~ayer~~ ==hoy== \x60#texto\x60 [Ruta](nota://123) **fin');
+    expect(spans.filter(s => !s.syntax).map(s => s.text).join('')).toBe('ya ayer hoy #texto Ruta **fin');
+    expect(spans.find(s => s.bold)).toMatchObject({ text: 'ya', italic: true });
+    expect(spans.find(s => s.highlight)?.text).toBe('hoy');
+    expect(spans.find(s => s.strike)?.text).toBe('ayer');
+    expect(spans.find(s => s.code)).toEqual({ text: '#texto', code: true });
+    expect(spans.find(s => s.noteId)?.text).toBe('Ruta');
+  });
+  test('casillas, avisos y títulos mantienen el contenido en el lienzo', () => {
+    const body = '# Viaje\r\n! Reservar\r\n- [x] Tren';
+    expect(parseMarkdown(body)[2]).toMatchObject({ type: 'task', checked: true, offset: body.indexOf('x') });
+    expect(liveMarkdown(body).at(-1)).toMatchObject({ checked: true, text: 'Tren' });
+    const { title, excerpt } = canvasText(body, 'heading');
+    expect(title[0].text).toBe('Viaje');
+    expect(excerpt.map(s => s.text).join('')).toBe('¡Importante!  Reservar\n☑ Tren');
+    expect(excerpt.at(-1)?.strike).toBe(true);
+  });
+  test('Intro continúa la lista y una línea vacía la termina', () => {
+    for (const [before, after] of [
+      ['- pan', '- pan\n- '], ['9. café', '9. café\n10. '], ['  * [x] té', '  * [x] té\n  * [ ] '],
+      ['[ ] a', '[ ] a\n[ ] '], ['1) a\r\n2) b', '1) a\r\n2) b\r\n3) '], ['- pan\n- ', '- pan\n'],
+    ]) expect(continueList(before, before + '\n')).toEqual({ text: after, caret: after.length });
+    expect(continueList('~~~\n- literal', '~~~\n- literal\n')).toBeNull();
+    expect(continueList('- pan', '- pan\nA')).toBeNull();
+    expect(continueList('- pan', '- pa\nn')).toBeNull();
+  });
+});
+
+describe('escritura contextual', () => {
+  test('respeta el cursor nativo tras un emoji, código, direcciones y selección', () => {
+    expect(atEnd('💡 /tí')).toEqual({ kind: '/', query: 'ti', start: 3, end: 6 });
+    for (const text of ['https://', 'a@b', 'aaa#bbb', '~~~md\n/ref', '    ' + String.fromCharCode(96) + ' /a', '# Encabezado', 'x /a ']) {
+      expect(atEnd(text)).toBeNull();
+    }
+    expect(writingTrigger('/abc', { start: 0, end: 4 })).toBeNull();
+    expect(writingTrigger('/abc', { start: 2, end: 2 })).toBeNull();
+    expect(atEnd('~~~md\n/ref\n~~~\n@idea')?.query).toBe('idea');
+  });
+  test('una operación deshacible sustituye solo el comando sin perder CRLF ni sufijo', () => {
+    const prefix = '💡\r\n/tit';
+    const body = prefix + '\r\n\r\nDespués';
+    const result = runCommand(body, writingTrigger(body, caret(prefix))!, 'Título')!;
+    expect(result.text).toBe('💡\r\n# \r\n\r\nDespués');
+    expect(result.selection).toEqual(caret('💡\r\n# '));
+    const history = new DocumentOperationHistory();
+    history.record(body, result.text, caret(prefix), result.selection, 'explicit', 10);
+    expect(history.undo(result.text)?.text).toBe(body);
+    expect(history.redo(body)?.selection).toEqual(result.selection);
+    expect(applyMarkdownFormat('list', '', 0, 0).text).toBe('- ');
+    expect(replaceTrigger('/emoji', atEnd('/emoji')!, '💡').selection).toEqual(caret('💡'));
+  });
+  test('las etiquetas no confunden encabezados, código, enlaces ni prefijos', async () => {
+    const body = '# Encabezado\n#Árbol #arbol **#diseño-2** #計画 #otro\n' +
+      'https://a.com/#oculta [#link](https://b.com) \x60#prueba\x60\n~~~\n#ignora\n~~~';
+    const keys = [...noteLinks(body).tags.keys()];
+    expect(keys).toEqual(['#arbol', '#diseno-2', '#計画', '#otro']);
+    expect(keys).not.toContain('#otr');
+    expect(parseInline('#diseño')[0]).toMatchObject({ tag: '#diseño' });
+    const choices = await writingChoices('#', '', [note('a', body)]);
+    expect(filterChoices(choices, atEnd('#di')!).map(c => c.value)).toEqual(['#diseño-2']);
+  });
+  test('conserva referencias locales por ID, excluye literales al restaurar', () => {
+    const token = noteLink(note('n_1', '# [Diseño] 😃'));
+    expect(token).toBe('[Diseño 😃](nota://n_1)');
+    expect(parseInline(token)[0]).toEqual({ text: 'Diseño 😃', noteId: 'n_1' });
+    const examples = '\r\n~~~\r\n' + token + '\r\n~~~\r\n\x60' + token + '\x60';
+    expect(remapNoteLinks(token + examples, new Map([['n_1', 'n_2']]))).toBe(token.replace('n_1', 'n_2') + examples);
+    expect(noteLinks(examples).targets.size).toBe(0);
+    expect(noteLinks('[a](nota://../x)').targets.size).toBe(0);
+  });
+  test('las flechas se derivan del texto, sin duplicar conexiones manuales ni cruzar espacios', () => {
+    const a = note('a', '[b](nota://b) [b](nota://b) [c](nota://c) [d](nota://d) [a](nota://a)');
+    const b = note('b', 'Título nuevo'), c = note('c', 'Otra', 'otro');
+    const derived = canvasEdges([a, b, c], []);
+    expect(derived).toHaveLength(1);
+    expect(derived[0]).toMatchObject({ sourceId: 'a', targetId: 'b', directed: true });
+    expect(canvasEdges([a, c], [])).toHaveLength(0);
+    const manual = { ...derived[0], reference: undefined, id: 'manual', directed: false };
+    expect(canvasEdges([a,b,c], [manual])).toEqual([manual]);
+  });
+  test('una sola conexión mutua conserva ambos destinos, su orientación y el recuento accesible', () => {
+    const a = note('a', 'Hotel Oaxaca\n[Ciudad](nota://b)');
+    const b = note('b', 'Ciudad Oaxaca\n[Hotel](nota://a)');
+    const edges = canvasEdges([a, b], []);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ reference: 'mutual', sourceId: 'a', targetId: 'b' });
+    expect(canvasEdges([b, a], [])).toEqual(edges);
+    expect(connectionCounts(edges)).toEqual(new Map([['a', 1], ['b', 1]]));
+    const titles = new Map([['a', 'Hotel'], ['b', 'Ciudad']]);
+    expect(describeEdge(edges[0], titles)).toBe('Hotel y Ciudad se enlazan entre sí');
+    const single = canvasEdges([note('a', 'Hotel'), b], [])[0];
+    expect(describeEdge(single, titles)).toBe('Ciudad enlaza a Hotel');
+    expect(generateSuggestions({ source: a, candidates: [b], existingEdges: edges })).toEqual([]);
+    const sourceRect = { x: 0, y: 0, w: 100, h: 80 };
+    for (const [x, y, blocked] of [[420, 0, 0], [420, 190, 0], [420, 0, 1], [0, 420, 1]]) {
+      const targetRect = { ...sourceRect, x, y };
+      const obstacle = { ...sourceRect, x: x ? 118 : 0, y: y ? 100 : 0 };
+      const route = routeEdge(sourceRect, targetRect, blocked ? [obstacle] : []);
+      const routes = [{ edge: edges[0], sourceRect, targetRect, route }];
+      const start = sourceArrowBase(route), end = route.arrowBase;
+      expect(Math.hypot(start.ux, start.uy)).toBeCloseTo(1);
+      expect((start.x - route.samples[1].x) * start.ux + (start.y - route.samples[1].y) * start.uy).toBeGreaterThan(0);
+      for (const [point, id] of [[start, 'a'], [end, 'b']] as const) {
+        const hit = hitCanvasRoutes(routes, point.x, point.y, 8)!;
+        expect(referenceTarget(hit, routes, point.x, point.y)).toBe(id);
+      }
+    }
+  });
+  test('filtra referencias sin volver a leer los cuerpos y detiene lecturas al cerrar', async () => {
+    let closed = false;
+    async function* rows() {
+      try {
+        yield note('a', 'México');
+        yield note('b', 'Oaxaca');
+      } finally {
+        closed = true;
+      }
+    }
+    const choices = await writingChoices('@', '', rows());
+    expect(filterChoices(choices, atEnd('@mex')!).map(c => c.label)).toEqual(['México']);
+    expect(filterChoices(choices, atEnd('@oax')!).map(c => c.label)).toEqual(['Oaxaca']);
+    closed = false;
+    expect(await writingChoices('@', '', rows(), () => false)).toEqual([]);
+    expect(closed).toBe(true);
+  });
+  test('sugerencias explicables y resumen extraído del texto local', async () => {
+    const body = 'Plan de viaje /sug';
+    const choices = await writingChoices('/', replaceTrigger(body, atEnd(body)!, '').text, [note('a', 'Lista de viaje'), note('b', 'Taller')]);
+    expect(choices).toHaveLength(1);
+    expect(choices[0].hint).toBe('viaje');
+    expect(summarize('Hola. Plan de viaje largo. Viaje.')).toContain('Plan de viaje largo');
+    expect(runCommand('/res', atEnd('/res')!, 'Resumen')).toBeNull();
+  });
+});
+
+test('si el puerto frontal queda bloqueado el conector sale por otra cara', () => {
+  const a = { x: 0, y: 0, w: 100, h: 80 };
+  const b = { ...a, x: 450 };
+  const obstacle = { ...a, x: 118 };
+  const route = routeEdge(a, b, [obstacle]);
+  expect(route.kind).toBe('detour');
+  expect(route.samples[0].x).toBe(50);
+  expect(route.samples.some(p => p.x > 108 && p.x < 228 && p.y > -10 && p.y < 90)).toBe(false);
+  expect(route.arrowBase.ux).toBe(0);
+  expect(Math.abs(route.arrowBase.uy)).toBe(1);
+  expect(route.d).toContain('Q');
+});

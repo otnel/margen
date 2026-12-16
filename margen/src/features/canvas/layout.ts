@@ -187,7 +187,7 @@ export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
     const gap = (p2x - p1x) * dir;
     const lo = Math.max(a.y, b.y);
     const hi = Math.min(a.y + a.h, b.y + b.h);
-    if (hi > lo + 0.5 && gap > 0.5) {
+    if (hi - lo >= Math.min(16, a.h, b.h) && gap > 0.5) {
       const y = (lo + hi) / 2;
       return { kind: 'straight', p1x, p1y: y, c1x: p1x, c1y: y, c2x: p2x, c2y: y, p2x, p2y: y, labelX: (p1x + p2x) / 2, labelY: y };
     }
@@ -204,7 +204,7 @@ export function naturalGeometry(a: Rect, b: Rect): EdgeGeometry {
   const gap = (p2y - p1y) * dir;
   const lo = Math.max(a.x, b.x);
   const hi = Math.min(a.x + a.w, b.x + b.w);
-  if (hi > lo + 0.5 && gap > 0.5) {
+  if (hi - lo >= Math.min(16, a.w, b.w) && gap > 0.5) {
     const x = (lo + hi) / 2;
     return { kind: 'straight', p1x: x, p1y, c1x: x, c1y: p1y, c2x: x, c2y: p2y, p2x: x, p2y, labelX: x, labelY: (p1y + p2y) / 2 };
   }
@@ -315,6 +315,18 @@ export interface RoutedConnector {
   arrowBase: ArrowBase;
   labelPoint: Point;
   samples: Point[];
+}
+
+/** The first tangent reflects the allocated port, even when a detour changes faces. */
+export function sourceArrowBase(route: RoutedConnector): ArrowBase {
+  const [start, next] = route.samples;
+  if (route.kind !== 'detour' || !next) {
+    // Natural Béziers leave and enter on parallel tangents.
+    return { ...start, ux: -route.arrowBase.ux, uy: -route.arrowBase.uy };
+  }
+  const dx = start.x - next.x, dy = start.y - next.y;
+  const length = Math.hypot(dx, dy) || 1;
+  return { ...start, ux: dx / length, uy: dy / length };
 }
 
 export interface RouteOptions {
@@ -430,13 +442,6 @@ function buildPolylineGeometry(rawPoints: Point[], radius: number): PolylineGeom
     const p = pts[0] ?? { x: 0, y: 0 };
     return { d: `M${fmt(p.x)} ${fmt(p.y)}`, samples: [p], labelPoint: p, arrowBase: { x: p.x, y: p.y, ux: 1, uy: 0 }, length: 0 };
   }
-  const segLens: number[] = [];
-  let length = 0;
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-    segLens.push(l);
-    length += l;
-  }
   // Sample the actual rounded path (quadratic corners), not the sharp polyline.
   const samples: Point[] = [pts[0]];
   for (let i = 1; i < pts.length - 1; i++) {
@@ -455,19 +460,19 @@ function buildPolylineGeometry(rawPoints: Point[], radius: number): PolylineGeom
     }
   }
   samples.push(pts[pts.length - 1]);
+  const segLens = samples.slice(1).map((p, i) => Math.hypot(p.x - samples[i].x, p.y - samples[i].y));
+  const length = segLens.reduce((sum, len) => sum + len, 0);
   let remaining = length / 2;
   let labelPoint = pts[pts.length - 1];
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    if (remaining <= segLens[i] || i === pts.length - 2) {
+  for (let i = 0; i < samples.length - 1; i += 1) {
+    if (remaining <= segLens[i] || i === samples.length - 2) {
       const t = segLens[i] > 0 ? Math.max(0, Math.min(1, remaining / segLens[i])) : 0;
-      labelPoint = { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t };
+      labelPoint = { x: samples[i].x + (samples[i + 1].x - samples[i].x) * t, y: samples[i].y + (samples[i + 1].y - samples[i].y) * t };
       break;
     }
     remaining -= segLens[i];
   }
-  let k = pts.length - 2;
-  while (k > 0 && segLens[k] < 0.5) k -= 1;
-  const prev = pts[k];
+  const prev = pts[pts.length - 2];
   const last = pts[pts.length - 1];
   let tx = last.x - prev.x;
   let ty = last.y - prev.y;
@@ -564,6 +569,12 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
         [p1, { x: x1, y: p1.y }, { x: x1, y: laneY }, { x: x2, y: laneY }, { x: x2, y: p2.y }, p2],
         cornerRadius,
       ));
+      // A neighbour may occupy the exit stub. Leave through a free face instead.
+      const top = laneY === topLane;
+      candidates.push(buildPolylineGeometry([
+        { x: acx, y: top ? a.y : a.y + a.h }, { x: acx, y: laneY },
+        { x: bcx, y: laneY }, { x: bcx, y: top ? b.y : b.y + b.h },
+      ], cornerRadius));
     }
   } else {
     const dir = bcy >= acy ? 1 : -1;
@@ -591,16 +602,25 @@ export function routeEdge(a: Rect, b: Rect, obstacles: Rect[] = [], options: Rou
         [p1, { x: p1.x, y: y1 }, { x: laneX, y: y1 }, { x: laneX, y: y2 }, { x: p2.x, y: y2 }, p2],
         cornerRadius,
       ));
+      const left = laneX === leftLane;
+      candidates.push(buildPolylineGeometry([
+        { x: left ? a.x : a.x + a.w, y: acy }, { x: laneX, y: acy },
+        { x: laneX, y: bcy }, { x: left ? b.x : b.x + b.w, y: bcy },
+      ], cornerRadius));
     }
   }
 
   let best = candidates[0];
-  let bestScore = Infinity;
+  let fewestHits = Infinity;
+  let bestAligned = false;
   for (const candidate of candidates) {
     const collisions = obstacles.filter(o => pathHitsRect(candidate.samples, o, clearance)).length;
-    const score = collisions * 100000 + candidate.length;
-    if (score < bestScore) {
-      bestScore = score;
+    // Preserve facing ports unless leaving through another face avoids an obstacle.
+    const aligned = horizontal ? !!candidate.arrowBase.ux : !!candidate.arrowBase.uy;
+    if (collisions < fewestHits || (collisions === fewestHits &&
+      (aligned !== bestAligned ? aligned : candidate.length < best.length))) {
+      fewestHits = collisions;
+      bestAligned = aligned;
       best = candidate;
     }
   }

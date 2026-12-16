@@ -1,6 +1,6 @@
 /** Shared typography and spacing for both reading and editing the document. */
-export function headingMetrics(level: 1 | 2 | 3) {
-  const fontSize = level === 1 ? 26 : level === 2 ? 22 : 19;
+export function headingMetrics(level: import('../../domain/markdown').HeadingLevel) {
+  const fontSize = [26, 22, 19, 18, 17, 16][level - 1];
   return { fontSize, lineHeight: fontSize + 8 };
 }
 

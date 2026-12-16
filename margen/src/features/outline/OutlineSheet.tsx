@@ -1,5 +1,7 @@
 import React from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import type { CanvasEdge } from '@/domain/knowledge';
 import { useTheme } from '@/design/theme';
 import { IconButton } from '@/components/buttons';
 import { Icon } from '@/components/Icon';
@@ -14,7 +16,7 @@ interface OutlineSheetProps {
   onClose: () => void;
   workspaceId: string;
   notes: NoteWithPlacement[];
-  edges: Edge[];
+  edges: CanvasEdge[];
   selected: Set<string>;
   onToggleSelect: (id: string) => void;
   onOpen: (note: NoteWithPlacement) => void;
@@ -24,8 +26,10 @@ interface OutlineSheetProps {
 /** Lista accesible de notas y relaciones con acciones equivalentes al mapa. */
 export function OutlineSheet({ visible, onClose, workspaceId, notes, edges, selected, onToggleSelect, onOpen, onChanged }: OutlineSheetProps) {
   const theme = useTheme();
+  if (!visible) return null;
   const c = theme.colors;
   const counts = connectionCounts(edges);
+  const byId = new Map(notes.map(n => [n.id, n]));
   const titles = new Map(notes.map((n) => [n.id, deriveSummary(n.body).title]));
   const sorted = [...notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
@@ -95,7 +99,14 @@ export function OutlineSheet({ visible, onClose, workspaceId, notes, edges, sele
       {edges.length === 0 ? (
         <Text style={[theme.typography.metadata, { color: c.muted }]}>Sin conexiones confirmadas.</Text>
       ) : (
-        edges.map((edge) => (
+        edges.map((edge) => edge.reference ? (
+          <Pressable key={edge.id} accessibilityRole="link" accessibilityHint="Abre la nota de destino"
+            onPress={() => { const note = byId.get(edge.targetId); if (note) onOpen(note); }}
+            style={({ pressed }) => [styles.edgeRow, { borderBottomColor: c.divider, backgroundColor: pressed ? c.subtle : c.surface }]}>
+            <Text style={[theme.typography.metadata, { color: c.accent, flex: 1 }]}>{describeEdge(edge, titles)}</Text>
+            <Icon name="chevron-right" size={18} color={c.muted} />
+          </Pressable>
+        ) : (
           <View key={edge.id} style={[styles.edgeRow, { borderBottomColor: c.divider }]}>
             <Text style={[theme.typography.metadata, { color: c.text, flex: 1 }]}>{describeEdge(edge, titles)}</Text>
             <IconButton icon="trash" label={`Quitar conexión: ${describeEdge(edge, titles)}`} color={c.danger} size={40} iconSize={18} onPress={() => confirmRemoveEdge(edge)} />
@@ -108,7 +119,7 @@ export function OutlineSheet({ visible, onClose, workspaceId, notes, edges, sele
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 60 },
-  checkboxHit: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
+  checkboxHit: { width: Platform.OS === 'ios' ? touchTarget : touchTargetAndroid, height: 48, alignItems: 'center', justifyContent: 'center' },
   checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   main: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingRight: 4, borderRadius: 8 },
   edgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 48, paddingVertical: 4 },

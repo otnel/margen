@@ -1,5 +1,6 @@
 import { EDGE_TYPE_VALUES, type Edge, type EdgeType } from './types';
 import { newId } from './ids';
+import type { CanvasEdge } from './knowledge';
 
 export interface EdgeTypeInfo {
   type: EdgeType;
@@ -135,9 +136,11 @@ export function connectionCounts(edges: Edge[]): Map<string, number> {
 }
 
 /** Describe una arista en texto legible usando títulos de nota. */
-export function describeEdge(edge: Edge, titles: Map<string, string>): string {
+export function describeEdge(edge: CanvasEdge, titles: Map<string, string>): string {
   const source = titles.get(edge.sourceId) ?? 'Nota';
   const target = titles.get(edge.targetId) ?? 'Nota';
+  if (edge.reference === 'mutual') return `${source} y ${target} se enlazan entre sí`;
+  if (edge.reference) return `${source} enlaza a ${target}`;
   const label = EDGE_TYPE_INFO[edge.type]?.label ?? edge.type;
   return edge.directed ? `${source} → ${target} (${label})` : `${source} — ${target} (${label})`;
 }

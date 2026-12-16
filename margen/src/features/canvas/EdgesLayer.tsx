@@ -16,6 +16,8 @@ import {
   edgePathD,
   rectForNote,
   routeEdge,
+  sourceArrowBase,
+  type ArrowBase,
   type Rect,
   type RoutedConnector,
 } from './layout';
@@ -34,6 +36,7 @@ interface EdgeDragProps {
 }
 
 interface AnimatedEdgeProps extends EdgeDragProps {
+  reverseArrow?: ArrowBase;
   camZ: SharedValue<number>;
   color: string;
   strokeWidthBase: number;
@@ -50,8 +53,9 @@ interface AnimatedEdgeProps extends EdgeDragProps {
 
 function AnimatedArrow({
   edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
-  arrowX, arrowY, arrowUx, arrowUy,
+  arrowX, arrowY, arrowUx, arrowUy, reverseArrow,
 }: EdgeDragProps & {
+  reverseArrow?: ArrowBase;
   camZ: SharedValue<number>;
   color: string;
   strokeWidthBase: number;
@@ -69,9 +73,13 @@ function AnimatedArrow({
       const b = { ...targetRect };
       if (movingSource) { a.x = dragX.value; a.y = dragY.value; }
       if (movingTarget) { b.x = dragX.value; b.y = dragY.value; }
-      return { d: edgeArrowD(a, b, camZ.value) };
+      const forward = edgeArrowD(a, b, camZ.value);
+      return { d: reverseArrow ? forward + ' ' + edgeArrowD(b, a, camZ.value) : forward };
     }
-    return { d: arrowPathFromBase(arrowX, arrowY, arrowUx, arrowUy, camZ.value) };
+    const forward = arrowPathFromBase(arrowX, arrowY, arrowUx, arrowUy, camZ.value);
+    if (!reverseArrow) return { d: forward };
+    const { x, y, ux, uy } = reverseArrow;
+    return { d: forward + ' ' + arrowPathFromBase(x, y, ux, uy, camZ.value) };
   });
   return (
     <AnimatedPath
@@ -130,7 +138,7 @@ function AnimatedContradiction({
 /** Solo las conexiones de la nota arrastrada mantienen worklets de movimiento. */
 const AnimatedEdge = memo(function AnimatedEdge({
   edge, sourceRect, targetRect, dragId, dragX, dragY, camZ, color, strokeWidthBase,
-  routeD, markerX, markerY, markerUx, markerUy, arrowX, arrowY, arrowUx, arrowUy,
+  routeD, markerX, markerY, markerUx, markerUy, arrowX, arrowY, arrowUx, arrowUy, reverseArrow,
 }: AnimatedEdgeProps) {
   const pathProps = useAnimatedProps(() => {
     'worklet';
@@ -178,6 +186,7 @@ const AnimatedEdge = memo(function AnimatedEdge({
           arrowY={arrowY}
           arrowUx={arrowUx}
           arrowUy={arrowUy}
+          reverseArrow={reverseArrow}
         />
       ) : null}
     </>
@@ -328,6 +337,10 @@ export function EdgesLayer({
     }
     if (edge.directed) {
       batch.parts.push(arrowPathFromBase(route.arrowBase.x, route.arrowBase.y, route.arrowBase.ux, route.arrowBase.uy, z));
+      if (edge.reference === 'mutual') {
+        const { x, y, ux, uy } = sourceArrowBase(route);
+        batch.parts.push(arrowPathFromBase(x, y, ux, uy, z));
+      }
     }
   }
   const drawnBatches = [...batches.values()];
@@ -371,6 +384,7 @@ export function EdgesLayer({
                 arrowY={route.arrowBase.y}
                 arrowUx={route.arrowBase.ux}
                 arrowUy={route.arrowBase.uy}
+                reverseArrow={edge.reference === 'mutual' ? sourceArrowBase(route) : undefined}
               />
             );
           })}

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G as SvgG, Path as SvgPath } from 'react-native-svg';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -13,6 +13,7 @@ import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
 import { newId } from '@/domain/ids';
+import { canvasEdges, type CanvasEdge } from '@/domain/knowledge';
 import { EDGE_TYPE_INFO, connectionCounts, isConnected } from '@/domain/graph';
 import { deriveSummary, truncate } from '@/domain/text';
 import type { CameraState, Edge, EdgeType, NoteWithPlacement, Suggestion, Workspace } from '@/domain/types';
@@ -35,7 +36,7 @@ import {
 import { deleteRelativeFiles, relativeToUri } from '@/infrastructure/files/fileStore';
 import { importContextPack } from '@/infrastructure/export/packService';
 import { NoteNode } from '@/features/canvas/NoteNode';
-import { allocateConnectorPorts, buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, visibleWorld } from '@/features/canvas/spatial';
+import { allocateConnectorPorts, buildCanvasRoutes, detailLevel, stableDetailLevel, groupConnections, groupNotes, hitCanvasRoutes, indexNotes, intersects, queryNotes, referenceTarget, visibleWorld } from '@/features/canvas/spatial';
 import { EdgesLayer } from '@/features/canvas/EdgesLayer';
 import { useCameraMatrix } from '@/features/canvas/cameraMatrix';
 import {
@@ -299,25 +300,10 @@ export default function CanvasScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      let alive = true;
-      const wid = workspaceIdRef.current;
-      if (!wid) return;
-      (async () => {
-        try {
-          const graph = await loadWorkspaceGraph(wid);
-          if (!alive || workspaceIdRef.current !== wid || loadingWorkspaceRef.current) return;
-          const hydrated = hydrateNotes(graph.notes);
-          setNotes(hydrated);
-          setEdges(graph.edges);
-        } catch {
-          // se reintenta en el siguiente foco
-        }
-      })();
-      return () => { alive = false; };
-    }, []),
-  );
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (focused && workspaceIdRef.current && !loadingWorkspaceRef.current) void refreshGraph();
+  }, [focused, refreshGraph]);
 
   useEffect(() => {
     const timers = heightTimers.current;
@@ -339,16 +325,17 @@ export default function CanvasScreen() {
   const screenRect = useMemo(() => visibleWorld(renderCamera, viewportSize.width, viewportSize.height, 0), [renderCamera, viewportSize]);
   const visibleNotes = useMemo(() => queryNotes(spatialIndex, viewRect), [spatialIndex, viewRect]);
   const visibleIds = useMemo(() => new Set(visibleNotes.map(n => n.id)), [visibleNotes]);
+  const drawnEdges = useMemo(() => canvasEdges(notes, edges), [notes, edges]);
   const edgeIndex = useMemo(() => {
-    const index = new Map<string, Edge[]>();
-    for (const e of edges) for (const id of [e.sourceId, e.targetId]) {
+    const index = new Map<string, CanvasEdge[]>();
+    for (const e of drawnEdges) for (const id of [e.sourceId, e.targetId]) {
       const list = index.get(id);
       if (list) list.push(e); else index.set(id, [e]);
     }
     return index;
-  }, [edges]);
+  }, [drawnEdges]);
   const visibleEdges = useMemo(() => {
-    const found = new Map<string, Edge>();
+    const found = new Map<string, CanvasEdge>();
     for (const id of visibleIds) for (const e of edgeIndex.get(id) ?? []) {
       // Keep incident edges even when their other endpoint is outside the viewport.
       found.set(e.id, e);
@@ -356,7 +343,7 @@ export default function CanvasScreen() {
     return [...found.values()];
   }, [visibleIds, edgeIndex]);
   const renderLevel: 'compact' | 'detail' = detail === 'compact' ? 'compact' : 'detail';
-  const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, edges), [spatialIndex, edges]);
+  const portOffsets = useMemo(() => allocateConnectorPorts(spatialIndex.rects, drawnEdges), [spatialIndex, drawnEdges]);
   const routes = useMemo(
     () => detail === 'overview' ? [] : buildCanvasRoutes(visibleNotes, visibleEdges, renderLevel, portOffsets, spatialIndex.rects, { viewport: screenRect }),
     [visibleNotes, visibleEdges, renderLevel, detail, portOffsets, spatialIndex, screenRect],
@@ -364,7 +351,7 @@ export default function CanvasScreen() {
   const hitContextRef = useRef({ spatialIndex, routes, renderLevel, detail });
   useEffect(() => { hitContextRef.current = { spatialIndex, routes, renderLevel, detail }; }, [spatialIndex, routes, renderLevel, detail]);
   const groups = useMemo(() => detail === 'overview' ? groupNotes(notes) : [], [notes, detail]);
-  const overviewEdges = useMemo(() => detail === 'overview' ? groupConnections(notes, edges) : [], [notes, edges, detail]);
+  const overviewEdges = useMemo(() => detail === 'overview' ? groupConnections(notes, drawnEdges) : [], [notes, drawnEdges, detail]);
   const groupWidth = 96 / Math.max(0.15, renderCamera.z);
   const groupHeight = 56 / Math.max(0.15, renderCamera.z);
   const visibleGroups = useMemo(() => groups.filter(g => intersects({ x: g.x - groupWidth / 2, y: g.y - groupHeight / 2, w: groupWidth, h: groupHeight }, viewRect)), [groups, viewRect, groupWidth, groupHeight]);
@@ -496,6 +483,10 @@ export default function CanvasScreen() {
     }
     const edge = hitCanvasRoutes(routes, worldX, worldY, 20 / camZ.value);
     if (edge) {
+      if (edge.reference) {
+        openNote(referenceTarget(edge, routes, worldX, worldY));
+        return;
+      }
       setFocusedEdgeId(edge.id);
       setNoteMenu(null);
       setRelationPopover({ edgeId: edge.id, fromId: edge.sourceId, toId: edge.targetId });
@@ -507,7 +498,7 @@ export default function CanvasScreen() {
     }
     const spot = findFreeSpot(notesRef.current, worldX - DEFAULT_NOTE_WIDTH / 2, worldY - 44);
     openNewNoteAt(spot.x, spot.y);
-  }, [openNewNoteAt, camZ, focusedEdgeId, connectMode, noteMenu]);
+  }, [openNewNoteAt, openNote, camZ, focusedEdgeId, connectMode, noteMenu]);
 
   const openCanvasMenu = useCallback(() => {
     menuPointRef.current = null;
@@ -1060,7 +1051,7 @@ export default function CanvasScreen() {
   }, [loadWorkspaces, loadWorkspace, showToast]);
 
   // Derivados de UI
-  const counts = useMemo(() => connectionCounts(edges), [edges]);
+  const counts = useMemo(() => connectionCounts(drawnEdges), [drawnEdges]);
   const movingNote = movingNoteId ? notes.find((n) => n.id === movingNoteId) ?? null : null;
   const relationEdge = relationPopover ? edges.find((e) => e.id === relationPopover.edgeId) ?? null : null;
   const noteMenuNote = noteMenu ? notes.find((n) => n.id === noteMenu.noteId) ?? null : null;
@@ -1285,8 +1276,8 @@ export default function CanvasScreen() {
       </View>
 
       {/* Accesos discretos: espacio, búsqueda y acciones. El lienzo es la interfaz. */}
-      <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
-        <Pressable
+      <View style={[styles.topBar, { paddingTop: insets.top + 4, left: insets.left, right: insets.right }]} pointerEvents="box-none">
+        {workspaces.length > 1 ? <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Espacio activo: ${workspace?.name ?? 'Personal'}. Cambiar espacio`}
           onPress={() => setSheet('workspace')}
@@ -1298,7 +1289,7 @@ export default function CanvasScreen() {
             {workspace?.name ?? ''}
           </Text>
           <Icon name="chevron-down" size={16} color={c.muted} />
-        </Pressable>
+        </Pressable> : null}
         <View style={{ flex: 1 }} />
         <IconButton icon="search" label="Buscar notas" onPress={() => {
           menuPointRef.current = null;
@@ -1560,7 +1551,7 @@ export default function CanvasScreen() {
         onClose={() => setSheet(null)}
         workspaceId={workspace?.id ?? ''}
         notes={notes}
-        edges={edges}
+        edges={drawnEdges}
         selected={selectedIds}
         onToggleSelect={(id) => {
           setSelectionMode(true);
@@ -1577,6 +1568,7 @@ export default function CanvasScreen() {
       <Sheet visible={sheet === 'menu'} title="Acciones del lienzo" onClose={() => { menuPointRef.current = null; setSheet(null); }} testID="canvas-menu-sheet">
         <View>
           <RowAction icon="plus" label="Nueva nota" testID="new-note" onPress={createNoteFromMenu} disabled={loading || !!loadError} />
+          <RowAction icon="folder" label="Espacios" description={workspace?.name} onPress={() => setSheet('workspace')} />
           <RowAction icon="search" label="Buscar" testID="open-search" description="Buscar por texto en este espacio" onPress={() => setSheet('search')} />
           <RowAction icon="list" label="Lista de notas" description="Ver notas y conexiones como lista accesible" onPress={() => setSheet('outline')} />
           <RowAction
@@ -1626,7 +1618,8 @@ export default function CanvasScreen() {
         noteId={connectionsNoteId ?? ''}
         focusedEdgeId={focusedEdgeId}
         notes={notes}
-        edges={edges}
+        edges={drawnEdges}
+        onOpen={openNote}
         onChanged={refreshGraph}
         onAdd={() => {
           if (!connectionsNoteId) return;

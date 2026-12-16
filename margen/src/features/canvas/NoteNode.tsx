@@ -7,7 +7,9 @@ import { Icon } from '@/components/Icon';
 import type { NoteWithPlacement } from '@/domain/types';
 import { truncate } from '@/domain/text';
 import type { Theme } from '@/design/theme';
-import { composeNote, type NoteRenderLevel } from './composition';
+import { canvasText, composeNote, type NoteRenderLevel } from './composition';
+import type { InlineSpan } from '@/domain/markdown';
+import { spanStyle } from '../editor/spanStyle';
 import { noteHeight } from './layout';
 import { CanvasSketchPreview } from './CanvasSketchPreview';
 
@@ -45,6 +47,14 @@ export const NoteNode = memo(function NoteNode({
   const c = theme.colors;
   const { body, attachmentCount, imageUri, hasSketch, sketchAttachmentId } = note;
   const comp = useMemo(() => composeNote({ body, attachmentCount, imageUri, hasSketch, sketchAttachmentId }), [body, attachmentCount, imageUri, hasSketch, sketchAttachmentId]);
+  const preview = useMemo(() => level === 'detail' && comp.kind !== 'media' ? canvasText(body, comp.kind) : null,
+    [body, comp.kind, level]);
+  function formatted(spans: InlineSpan[] | undefined, fallback: string) {
+    if (!spans?.length) return fallback;
+    return spans.map((span, index) => (
+      <Text key={index} style={spanStyle(span, theme)}>{span.text}</Text>
+    ));
+  }
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
 
@@ -217,7 +227,7 @@ export const NoteNode = memo(function NoteNode({
             <View style={{ paddingHorizontal: comp.paddingX, paddingTop: comp.paddingY, paddingBottom: comp.paddingY, gap: comp.gap }}>
               {comp.showTitle ? (
                 <Text style={titleTextStyle} numberOfLines={comp.maxTitleLines}>
-                  {comp.displayTitle}
+                  {formatted(preview?.title, comp.displayTitle)}
                 </Text>
               ) : null}
               {comp.displayExcerpt && comp.maxExcerptLines > 0 ? (
@@ -230,7 +240,7 @@ export const NoteNode = memo(function NoteNode({
                   }}
                   numberOfLines={comp.maxExcerptLines}
                 >
-                  {comp.displayExcerpt}
+                  {formatted(preview?.excerpt, comp.displayExcerpt)}
                 </Text>
               ) : null}
               {comp.metaText ? (
@@ -247,6 +257,7 @@ export const NoteNode = memo(function NoteNode({
 const styles = StyleSheet.create({
   node: {
     position: 'absolute',
+    borderCurve: 'continuous',
     borderWidth: 1,
     overflow: 'hidden',
   },

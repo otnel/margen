@@ -2,6 +2,24 @@
 
 Aplicación de notas espaciales descrita en [`../DESIGN.md`](../DESIGN.md). Construida con **Expo SDK 58 / React Native 0.88 / TypeScript**, almacenamiento local con **expo-sqlite** (WAL + FTS5) y archivos en el directorio privado de la app. Sin cuenta, sin backend y sin telemetría.
 
+## Escribir en el lienzo
+
+Toca un espacio en blanco para crear una nota. El bloque cambia de aspecto al escribir y conserva el Markdown original. En el menú de la nota, **Editar Markdown completo** muestra los delimitadores y los destinos de los enlaces.
+
+| Escribe | Resultado |
+|---|---|
+| `# Viaje`, `## Día uno` | Encabezados de hasta seis niveles. Deja un espacio después de los signos. |
+| `! Reservar hoy`, `? A qué hora`, `> Texto` | Aviso importante, pregunta y cita |
+| `**texto**`, `*texto*`, `***texto***` | Negrita, cursiva y ambas a la vez |
+| `==hoy==`, `~~ayer~~`, `` `código` `` | Resaltado, tachado y código |
+| `- Pan`, `1. Agua`, `- [ ] Café`, `- [x] Té` | Listas y tareas. Intro continúa la lista y otro Intro en una línea vacía la termina. Al cerrar el teclado con ✓ puedes marcar las casillas. |
+| `#viaje`, `@Oaxaca` | Etiqueta y búsqueda de una nota para enlazar. Al seleccionar una nota aparece una flecha en el lienzo. |
+| `/` | Comandos de escritura. Escribe algunas letras para filtrar o desliza la fila de opciones. |
+
+Prueba `/emoji`, `/tarea`, `/referencia` y `/separador`. **Sugerir** compara palabras de notas del mismo espacio y **Resumen** extrae frases del texto actual. Ambos funcionan en el dispositivo. La búsqueda de etiquetas ignora código y direcciones web.
+
+Los enlaces internos conservan el ID de la nota aunque cambie su título. La flecha se deriva del enlace y desaparece al quitarlo. Una conexión manual entre las mismas notas tiene prioridad. Al restaurar un Context Pack se actualizan los destinos incluidos en él.
+
 ## Ejecutar
 
 ```bash
@@ -21,7 +39,7 @@ npm test                        # pruebas unitarias de dominio con bun test
 npx expo-doctor                 # 20/20 comprobaciones
 ```
 
-> **Windows:** si la ruta del proyecto es larga, la compilación C++ de Reanimated con Ninja puede fallar por el límite de 260 caracteres (MAX_PATH). Usa una ruta corta (p. ej. `C:\m`) o una unidad con ruta breve para compilar el APK.
+> **Windows:** si la ruta del proyecto es larga, la compilación C++ de Reanimated con Ninja puede fallar por el límite de 260 caracteres (MAX_PATH). Usa una ruta corta (p. ej. `L:\m`) o una unidad con ruta breve para compilar el APK.
 
 ## Qué incluye (P0)
 
@@ -30,7 +48,7 @@ npx expo-doctor                 # 20/20 comprobaciones
 | F01 | Espacios locales: crear, cambiar, renombrar, eliminar con confirmación; aislamiento por `workspace_id` en cada consulta | ✅ |
 | F02 | Captura y guardado durable: tocar el lienzo abre una nota sin título obligatorio; autosave con debounce, estado «Guardando…» / «Guardado» solo tras confirmar en SQLite, reintento y borradores vacíos sin residuos | ✅ |
 | F03 | Lienzo: pan, pinch-zoom anclado, doble vía de zoom (+/−/ajustar), arrastrar nodos con conectores en vivo, cámara persistente por espacio, modo «Mover» con flechas (sin arrastrar) | ✅ |
-| F04 | Editor Markdown: edición de texto nativa, deshacer/rehacer, barra de formato contextual (encabezado, negrita, cursiva, lista, cita, código, enlace), vista previa segura sin HTML/scripts | ✅ |
+| F04 | Editor Markdown con formato en vivo, edición de texto nativa, deshacer/rehacer, barra de formato contextual (encabezado, negrita, cursiva, lista, cita, código, enlace), vista previa segura sin HTML/scripts | ✅ |
 | F05 | Adjuntos: imágenes (galería) y archivos (documentos) hasta 25 MB, copiados al almacenamiento de la app, miniaturas, vista previa, compartir, quitar; comprobación de espacio antes de copiar sin perder texto | ✅ |
 | F06 | Bocetos: lápiz con presión capturada y aplicada, borrador, deshacer/rehacer, guardado y reedición de trazos, exportación PNG y SVG dentro del Context Pack | ✅ |
 | F07 | Grafo manual: 6 tipos de relación (3 simétricas, 3 dirigidas con flecha), prevención de duplicados y auto-conexiones, desconexión y lista de conexiones | ✅ |
@@ -91,7 +109,7 @@ src/
   components/               Primitivas accesibles (Sheet, Icon, Toast, etc.)
   domain/mediaTokens.ts     Tokens de medios, inserción, migración y humanización de exportación
   design/                   Tokens claros/oscuros derivados de DESIGN.md
-tests/unit/                 Pruebas de dominio, layout y documento (64 pruebas, 491 aserciones)
+tests/unit/                 Pruebas de dominio, layout, documento y escritura en vivo
 ```
 
 ### Persistencia
@@ -125,4 +143,4 @@ La restauración valida esquema, rutas relativas seguras, límites de tamaño (p
 - **Reanimated + SVG** en lugar de Skia para conectores y bocetos (alternativa contemplada en `DESIGN.md`): permite animar los conectores mientras se arrastra un nodo y exportar PNG con `react-native-view-shot`.
 - **Sugerencias honestas:** se etiquetan «Sugerencia de IA» como pide el diseño, pero el panel aclara que el motor es local por palabras clave; no hay modelo generativo ni se envían notas a la red.
 - **Dictado** queda fuera del MVP; no hay micrófono ni permisos de audio.
-- **Pruebas:** las 64 pruebas unitarias cubren dominio, geometría, hashes, Markdown, layout/rediseño, tokens de medios, documentos y round-trip del Context Pack. Falta prueba E2E automatizada en dispositivo real y evaluación formal de accesibilidad (VoiceOver/TalkBack).
+- **Pruebas:** las pruebas unitarias cubren dominio, geometría, hashes, Markdown, layout/rediseño, tokens de medios, documentos y round-trip del Context Pack. Falta prueba E2E automatizada en dispositivo real y evaluación formal de accesibilidad (VoiceOver/TalkBack).

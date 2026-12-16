@@ -13,6 +13,7 @@ colors:
   connector: "#767676"
   accent: "#0066CC"
   accent-soft: "#EAF3FF"
+  highlight: "#FFF0A8"
   on-accent: "#FFFFFF"
   danger: "#B42318"
   success: "#146C43"
@@ -29,6 +30,7 @@ colors:
     connector: "#929292"
     accent: "#80BFFF"
     accent-soft: "#182C42"
+    highlight: "#604D19"
     on-accent: "#101010"
     danger: "#FFB4AB"
     success: "#83D6A4"
@@ -122,7 +124,7 @@ components:
 # Margen — DESIGN.md
 
 **Documento de producto, sistema de diseño y especificación técnica del MVP.**  
-Estado: propuesta v0.1, 14 de diciembre de 2026 (Costa Rica). Nombre provisional. Proyecto independiente de Otnel.  
+Revisión v0.5 del 16 de diciembre de 2026. Esta revisión precisa la edición en vivo y las referencias del cliente nativo. Los apartados del prototipo web y del plan de implementación conservan su alcance histórico.
 Audiencia: diseño, ingeniería y agentes de programación. Idioma inicial: español, sin voseo; arquitectura preparada para internacionalización.
 
 ## Overview
@@ -138,25 +140,25 @@ No es una app de delivery, un marketplace, un gestor de proyectos, un chatbot ni
 ### Requisitos de producto acordados
 
 - Lienzo blanco, inicialmente vacío. Tocar un punto libre abre una nota sin formulario ni título obligatorio.
-- Al volver, la nota se guarda y se convierte en un bloque en esa posición. Las notas se pueden reabrir y editar.
-- Conectores manuales y sugerencias de IA permiten dar continuidad a ideas anteriores.
+- El formato se ve mientras se escribe. El autoguardado conserva el Markdown y, al regresar al lienzo, la nota ocupa el punto elegido.
+- Las referencias entre notas crean líneas en el lienzo. También se pueden crear relaciones manuales y solicitar sugerencias locales.
 - Múltiples workspaces independientes para separar proyectos y contextos.
-- Markdown, edición enriquecida, voz, imágenes, archivos y sketches con dedo, ratón o lápiz compatible.
+- Markdown en vivo, emojis, comandos de escritura, etiquetas, imágenes, archivos y bocetos. El dictado forma parte del alcance posterior.
 - Herramientas de dibujo de precisión: regla, compás y guías geométricas, disponibles solo en modo sketch.
 - Exportar una idea y su contexto a otra IA, conservando las fuentes originales.
 - Diseñar para bibliotecas muy grandes sin representar ni cargar todos los elementos al mismo tiempo.
 - Sin navbar, tab bar, sidebar permanente, dashboard, decoración de marca ni controles que compitan con la escritura.
-- Manten precionado para abrir opciones
+- Mantén pulsada una nota para ver sus opciones. Las acciones esenciales también están disponibles en la lista y los menús.
 
 ### Referencias y precedencia
 
-Apple HIG gobierna comportamiento nativo, accesibilidad, tipografía dinámica y controles del sistema. Geist/Vercel inspira sobriedad, contraste, retícula y reducción de superficies. Los DESIGN.md comunitarios de Apple y Vercel se usan como referencias visuales de sus sitios web, no como especificaciones oficiales de sus aplicaciones. Margen conserva una identidad independiente. El formato de tokens sigue la especificación alpha de Google Labs; los apartados de producto e ingeniería son extensiones de este documento.
+En iOS y iPadOS se siguen las Human Interface Guidelines de Apple. En Android se siguen Material Design y las convenciones nativas de navegación, teclado y accesibilidad. Usa `Platform.OS` cuando cambie la interacción entre plataformas. Geist/Vercel inspira sobriedad, contraste, retícula y reducción de superficies. Los DESIGN.md comunitarios de Apple y Vercel se usan como referencias visuales de sus sitios web, no como especificaciones oficiales de sus aplicaciones. Margen conserva una identidad independiente. El formato de tokens sigue la especificación alpha de Google Labs; los apartados de producto e ingeniería son extensiones de este documento.
 
 Orden ante conflictos: integridad y privacidad de datos > accesibilidad > usabilidad > requisitos funcionales > tokens y estética > experimentos. No sacrificar descubribilidad por una pantalla vacía. No agregar funciones no solicitadas para llenar espacio.
 
 ## Colors
 
-Los tokens YAML son normativos para el diseño objetivo, no una auditoría de todos los estilos del prototipo existente. Monocromía como base; azul para foco, acciones, selección y sugerencias. No utilizar azul como decoración. Las relaciones aceptadas son grises; las propuestas de IA son discontinuas y llevan una etiqueta accesible. Errores y avisos tienen texto además de color.
+El papel y la tipografía forman la base monocromática. El azul identifica acciones, selección, enlaces, etiquetas y avisos. El resaltado explícito `==texto==` usa `highlight` en el tema activo. Las conexiones existentes se dibujan en gris. Las propuestas usan trazo discontinuo y etiqueta. Los avisos y errores conservan una señal textual además del color.
 
 `divider` es decorativo y no debe ser la única señal de un control o estado. Usar `control-border` donde un límite visible sea necesario para identificar un elemento interactivo. El modo oscuro sigue el sistema; queda pendiente para el prototipo web y debe probarse de forma independiente. No usar opacidad global para deshabilitar texto importante.
 
@@ -170,9 +172,9 @@ La primera línea puede ser texto normal o un encabezado elegido por el usuario.
 
 ### Lienzo y controles
 
-El lienzo ocupa toda el área segura. En estado vacío, una sola indicación tenue: «Toca para escribir». Debe existir una alternativa de nueva nota accesible por teclado, lector de pantalla y toque simple; no depender de gestos ocultos. El selector de workspace y un icono de búsqueda son controles discretos, no una barra de navegación. La búsqueda ofrece dos destinos explícitos: abrir la nota o localizarla en el mapa conservando el contexto espacial. El botón contextual «Acciones del lienzo» permite abrir búsqueda, lista accesible, selección y exportación. Si la prueba de descubribilidad exige un control visible, se mantiene; no se oculta una acción esencial solo por estética.
+Cada espacio abre un único lienzo que ocupa el área segura. Al empezar se ve «Toca para escribir», búsqueda y el menú «Acciones del lienzo». Un toque libre inicia una nota. «Nueva nota» ofrece una alternativa en el menú. El nombre del espacio solo aparece arriba cuando hay varios. «Espacios» permanece disponible en el menú. La búsqueda permite abrir una nota o localizarla sin perder el encuadre anterior.
 
-En edición: márgenes iniciales 24, botón de regreso de 44 pt iOS/48 dp Android, texto en flujo vertical, teclado nativo. No se muestran el mapa ni los paneles de IA. Los controles de formato, adjunto, lápiz y dictado aparecen al editar o a petición del usuario; desaparecen al leer. En iPad se preserva un editor cómodo, no se fuerza una vista de dos columnas.
+El editor usa márgenes iniciales de 24 unidades y una columna de lectura incluso en tablet. El botón de regreso reserva 44 pt en iOS y 48 dp en Android. La fila contextual se sitúa sobre el teclado y respeta las áreas seguras. Al leer desaparecen las herramientas de escritura.
 
 Los bloques tienen una huella rectangular estable para interacción y geometría, pero no todos necesitan una tarjeta visible. Los fragmentos breves y medios independientes se apoyan directamente en el fondo de la hoja; la prosa, encabezados y código conservan una superficie editorial. La selección revela el contorno sin alterar dimensiones. Separación mínima sugerida de 24. Las coordenadas pertenecen al mundo, no al viewport. Zoom anclado al gesto y pan sin mover los nodos accidentalmente. La posición del usuario no se reorganiza sin solicitud. Reservar área para safe areas, teclado, texto ampliado y ventanas pequeñas.
 
@@ -180,9 +182,9 @@ Los bloques tienen una huella rectangular estable para interacción y geometría
 
 | Contexto | Visible | Oculto hasta necesitarlo |
 |---|---|---|
-| Lienzo vacío | Hoja blanca, indicación, acceso a workspace y nueva nota | Conexiones, herramientas de edición |
+| Lienzo vacío | Papel, «Toca para escribir», búsqueda y menú | Espacios, nueva nota por menú, conexiones y edición |
 | Mapa | Bloques y líneas; controles mínimos | Menús, IA, exportación |
-| Escritura | Texto y regresar | Formato avanzado, mapa, sugerencias |
+| Escritura | Texto con formato en vivo, regreso y una fila contextual | Opciones de formato y sugerencias hasta pedirlas |
 | Dibujo | Boceto, salir, herramienta activa y deshacer | Paleta de instrumentos, ajustes, mediciones y guías |
 | Selección | Número de notas, acciones contextuales | Herramientas no relacionadas |
 | Exportación | Alcance, archivos incluidos, destino/formato y confirmar | Configuración avanzada |
@@ -193,7 +195,7 @@ Superficies planas, sin sombras en nodos, sin efectos de cristal, sin gradientes
 
 ## Shapes
 
-Radio de 8 unidades para bloques y controles simples. Sheets nativos según plataforma. Conectores de 1.5–2 unidades visuales constantes en pantalla cuando sea posible; curvas suaves sin cruces evitables, extremos inequívocos. No flechas en relaciones simétricas; flecha o etiqueta en dependencias y continuaciones dirigidas. Sugerencias discontinuas con texto «Sugerencia de IA», no solo color. Imágenes y dibujos conservan proporción, no recortar contenido informativo.
+Usar radio de 8 unidades para bloques y controles simples. Las hojas de acciones siguen las convenciones de cada plataforma. Aplicar la geometría y los grosores definidos en «Conectores». Imágenes y dibujos conservan su proporción y su contenido informativo.
 
 ## Motion & Micro-interaction
 
@@ -209,11 +211,11 @@ Texto corto y descriptivo: «Nueva nota», «Volver al lienzo», «Guardar», «
 |---|---|
 | CanvasViewport | Pan/zoom, coordenadas, hit testing, nivel de detalle, retorno a la cámara anterior. |
 | NoteNode | Texto o miniatura, superficie blanca, borde fino, foco/selección distinguibles. Accesible como botón con nombre y resumen. |
-| Connector | Relación confirmada; dirección solo si tiene significado. Alternativa textual en acciones de nota. |
+| Connector | Línea entre notas enlazadas. La dirección se expresa con puntas abiertas y texto equivalente en la lista accesible. |
 | SuggestedConnector | Línea discontinua, etiqueta IA, motivo, aceptar/rechazar; no se guarda como relación confirmada sin consentimiento. |
-| Editor | Página blanca, selección y cursor nativos, regreso y autosave; sin título obligatorio. |
+| Editor | Selección y cursor nativos, Markdown en vivo, regreso y autoguardado. El título es opcional. |
 | ContextActions | Menú nativo o popover con acciones del elemento activo; cerrar y devolver foco. |
-| FormatMenu | Encabezado, negrita, cursiva, lista, cita, código y enlace; barra temporal durante edición como alternativa accesible. |
+| FormatMenu | Aa aplica formato a la selección. `/` ofrece comandos, `@` busca notas y `#` sugiere etiquetas en una sola fila desplazable. |
 | DictationSession | Iniciar, estado grabando, parar, cancelar, transcripción editable; indicar procesamiento local o remoto antes de capturar. |
 | SketchEditor | Lienzo de dibujo, lápiz, borrador, deshacer, rehacer, cerrar; controles solo en modo dibujo. |
 | DrawingToolPalette | Paleta contextual compacta; lápiz, regla, compás, selección y más instrumentos. Etiquetas accesibles y estado activo. |
@@ -256,6 +258,14 @@ Tres sistemas acordados para que Margen se sienta como un cuaderno espacial y no
 - **Enrutado con conciencia de obstáculos**: si la ruta natural cruza otra nota visible, se rodea por un pasillo superior/inferior (o izquierdo/derecho) con polilínea ortogonal de esquinas redondeadas (radio 10 u, holgura 10 u). Durante el arrastre se usa la ruta natural viva; al soltar se recalcula.
 - Grosor constante en pantalla: 1.15 px normal y 1.7 px al resaltar (notas seleccionadas o relación enfocada). **Puntas abiertas** (chevron de 8 px) solo en relaciones dirigidas; nunca triángulos rellenos. Las relaciones simétricas no llevan flecha.
 - Las descripciones de relación aparecen solo durante la interacción: chip con el tipo junto a la línea enfocada y hoja de conexiones; las sugerencias de IA mantienen línea discontinua y etiqueta.
+
+#### Referencias entre notas
+
+- Al elegir una nota con `@`, insertar su título como texto del enlace y conservar su ID como destino. El título visible es el que tenía al insertarlo. Un cambio de nombre mantiene el destino. Un enlace roto muestra un aviso y deja intacto el texto.
+- Varios enlaces de A a B producen una sola línea dirigida. Si B enlaza también a A, dibujar una punta en cada extremo de la misma línea. Tocar cerca de una punta abre la nota señalada. Al retirar una de las referencias se conserva la dirección restante.
+- Una relación manual tiene prioridad visual sobre las referencias del mismo par. Al quitar la relación reaparece la referencia si sigue en el texto. Editar y eliminar relaciones actúa únicamente sobre las relaciones guardadas. Para quitar una referencia se edita la nota.
+- Lienzo, recuentos, «Lista de notas» y «Conexiones» comparten el mismo conjunto de líneas. Identificar la dirección con «Enlaza a», «Enlace desde» o «Enlace mutuo». Cada fila de referencia abre la otra nota desde «Conexiones».
+- Excluir destinos eliminados, el propio ID y otros espacios. Al restaurar un paquete, reasignar los destinos incluidos sin tocar ejemplos de código. La búsqueda y las sugerencias se limitan al espacio activo.
 
 ### 3. Zoom semántico — misma identidad en todos los niveles
 
@@ -354,10 +364,10 @@ Prioridad P0 = MVP nativo utilizable; P1 = después de validar captura; P2 = esc
 | F01 | P0 | Workspace local | Crear/cambiar/renombrar; ningún dato de A aparece en B por defecto. |
 | F02 | P0 | Captura y guardado | Abrir desde vacío; cerrar y reabrir preserva texto y posición; nota nueva vacía no crea residuos. |
 | F03 | P0 | Lienzo | Pan, zoom, centrar, mover y seleccionar; alternativa sin arrastre. |
-| F04 | P0 | Editor | Markdown básico, selección nativa, undo/redo; toolbar solo contextual; round-trip probado si se habilita WYSIWYG. |
+| F04 | P0 | Editor | El formato se aplica al teclear. Conservar fuente, selección, emojis y orden de medios al deshacer, rehacer y reabrir. Comandos y referencias comparten la fila contextual. |
 | F05 | P0 | Adjuntos | Imagen/archivo local, ver, quitar y exportar; error de espacio disponible no pierde texto. |
 | F06 | P0 | Sketch | Dibujar, borrar, deshacer/rehacer, guardar y reabrir trazos; PNG de intercambio. |
-| F07 | P0 | Grafo manual | Conectar/desconectar; prevenir duplicados y referencias rotas; tipos y dirección explícitos. |
+| F07 | P0 | Conexiones | Representar enlaces simples y mutuos, evitar líneas duplicadas, respetar las relaciones manuales y ofrecer acceso equivalente en la lista. |
 | F08 | P0 | Búsqueda | Buscar por texto, abrir resultado y recuperar ubicación; resultados paginados. |
 | F09 | P0 | Exportación/backup | Nota, vecinos, selección o workspace pequeño; revisar antes de compartir; restaurar paquete propio validado. |
 | F10 | P0 | IA sugerente | Selección de candidatas del mismo espacio; razones; aceptar/rechazar; sin inventar notas. MVP puede usar proveedor local opcional o quedar en modo manual si no existe. |
@@ -485,7 +495,11 @@ IDs estables; índices por workspace, fecha, relaciones entrantes/salientes, FTS
 
 ## AI, Dictation & Knowledge Graph
 
-### Pipeline de relaciones
+### Asistencia local del editor
+
+«Sugerir» compara términos de la nota actual con los de otras notas del espacio y muestra palabras coincidentes. El usuario decide si inserta el enlace. «Resumen» selecciona una o dos frases del texto actual y las inserta como cita reversible. Si falta contenido, explicar qué se necesita sin alterar el documento. Estas acciones se ejecutan en el dispositivo. El flujo de sugerencias del lienzo permite aceptar o descartar una relación por separado.
+
+### Pipeline de relaciones propuesto para etapas posteriores
 
 1. Persistir la nota y su revisión; encolar trabajo local idempotente.
 2. Extraer texto/fragmentos; calcular embeddings del contenido cambiado y actualizar FTS/índice vectorial.
@@ -662,7 +676,34 @@ Referencias consultadas o utilizadas para orientar las decisiones; el código lo
 
 ## Document surface — contextual instruments
 
-Una sola fila contextual de herramientas durante la edición. Formato sustituye escritura, no añade una segunda fila. Seleccionar multimedia muestra las acciones de ese medio fuera del flujo documental; los controles de tamaño permanecen sobre el objeto. La selección no cambia sus dimensiones. La salida de la fila permanece accesible aunque las herramientas necesiten desplazamiento horizontal. Deshacer/rehacer se muestran en el encabezado si hay historial. Papel sin foco y lectura no muestran la fila. Mantener 44/48 puntos de objetivo táctil, iconos monocromos, azul únicamente para selección/acciones y sin tarjetas o sombras decorativas. El estilo del bloque activo conserva la escala de encabezados aislados y el monoespaciado de código; no confundir este refinamiento con WYSIWYG.
+Una sola fila contextual acompaña al teclado. El formato, los comandos y las acciones de medios se sustituyen entre sí. La salida queda al alcance aunque la fila se desplace horizontalmente. Deshacer y rehacer aparecen en el encabezado cuando hay historial. Seleccionar un medio conserva sus dimensiones. Al cerrar la edición se puede leer, abrir enlaces y marcar tareas.
+
+### Escritura en vivo
+
+El campo nativo conserva la fuente Markdown. Los estilos se actualizan con cada pulsación, antes de guardar y con el teclado abierto. El espacio después del prefijo activa el formato de línea. Los delimitadores en línea se disimulan al completar el par. «Editar Markdown completo» permite inspeccionar o cambiar la sintaxis original.
+
+| Entrada | Respuesta visible |
+|---|---|
+| `# Viaje` hasta `###### Detalle` | Seis niveles de encabezado. Sin espacio, `#viaje` es una etiqueta. |
+| `! Reservar` y `? Cuándo` | Marca y texto destacados al escribir. Al leer, «¡Importante!» o «Pregunta». |
+| `**fuerte**`, `*énfasis*`, `***ambos***` | Negrita, cursiva y ambas combinadas. |
+| `==hoy==` y `~~ayer~~` | Resaltado y tachado, también combinables con énfasis. |
+| `> Cita`, `---` y código | Cita, separador y monoespaciado. El código conserva literalmente etiquetas y comandos. |
+| `- Pan`, `1. Agua`, `- [ ] Café`, `- [x] Té` | Intro continúa la lista, incrementa el número o añade una tarea pendiente. Intro en un elemento vacío termina la lista. |
+| `@Oax` y `#viaje` | Sugerencias del espacio activo. Tocar una etiqueta al leer abre la búsqueda exacta, sin confundirla con `#viajero`. |
+
+### Comandos dentro de una nota
+
+Escribir `/` al inicio o después de un espacio abre opciones filtrables en español. No activarlas dentro de código, direcciones web o correos. Cerrar las sugerencias deja el texto intacto. Elegir una opción sustituye solo el comando y conserva el texto a ambos lados del cursor.
+
+| Grupo | Comandos |
+|---|---|
+| Estructura | Título, Subtítulo, Lista, Numeración, Tarea, Cita, Separador |
+| Énfasis | Importante, Pregunta, Negrita, Cursiva, Tachado, Resaltado, Código |
+| Inserción | Emoji, Enlace, Referencia, Etiqueta |
+| Asistencia local | Sugerir, Resumen |
+
+La presentación puede variar entre edición y lectura. Durante la edición se ven las marcas de tareas, listas y avisos. La lectura ofrece casillas táctiles y rótulos completos. El texto fuente conserva sus saltos de línea, selectores de emoji y posiciones de selección. El formato en vivo no depende de la confirmación de SQLite.
 
 
 ## Design quality bar — experiencia de referencia (v0.4)
@@ -681,7 +722,7 @@ Esta sección establece criterios verificables para las siguientes iteraciones. 
 
 | Superficie | Composición | Acción primaria | Restricciones |
 |---|---|---|---|
-| Lienzo vacío | Papel sin marcos; indicación discreta y controles seguros | Tocar para escribir | Nueva nota accesible sin gesto; no CTA gigante |
+| Lienzo vacío | Papel, indicación discreta y controles en área segura | Tocar para escribir | «Nueva nota» disponible desde el menú |
 | Lienzo poblado | Bloques editoriales, conexiones de bajo contraste, controles flotantes mínimos | Abrir nota | No recortar contenido al cambiar de zoom; no mover notas automáticamente |
 | Nota abierta | Texto editable continuo; medios insertados en el flujo; controles solo cuando procedan | Escribir | Sin campo obligatorio de título, sin tarjetas de adjuntos |
 | Nota seleccionada | Contorno preciso y acciones ancladas | Conectar / mover / más | No cambiar la geometría ni tapar texto |
@@ -728,6 +769,10 @@ Objetivos iniciales de ingeniería, **no resultados medidos**:
 | Escenario | Criterio de aceptación |
 |---|---|
 | Crear y escribir | El primer toque crea una nota; teclado listo; primera pulsación no se pierde |
+| Formato en vivo | Escribir `# Viaje`, `! Reservar` y `#viaje` sin salir del campo. Distinguir título, aviso y etiqueta antes de guardar. |
+| Comandos y selección | Insertar un emoji y una referencia entre dos palabras. Comprobar cursor, deshacer, rehacer, fuente y reapertura. |
+| Referencias y geometría | Crear A → B y B → A. Comprobar una línea, dos puntas, navegación en ambos extremos, recuento y desvío al mover otra nota. |
+| Aislamiento | Una coincidencia de otro espacio no aparece en etiquetas, enlaces ni sugerencias. |
 | Abrir y volver | Cámara y posición preservadas; sin parpadeo ni superposición residual |
 | Editar con medios | Orden, dimensiones y texto persisten al cerrar y reabrir |
 | Buscar rápido | Cambiar consulta no muestra respuestas de consultas anteriores |

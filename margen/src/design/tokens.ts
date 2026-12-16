@@ -12,6 +12,7 @@ export interface ColorTokens {
   connector: string;
   accent: string;
   accentSoft: string;
+  highlight: string;
   onAccent: string;
   danger: string;
   success: string;
@@ -34,6 +35,7 @@ export const lightColors: ColorTokens = {
   connector: '#767676',
   accent: '#0066CC',
   accentSoft: '#EAF3FF',
+  highlight: '#FFF0A8',
   onAccent: '#FFFFFF',
   danger: '#B42318',
   success: '#146C43',
@@ -54,6 +56,7 @@ export const darkColors: ColorTokens = {
   connector: '#929292',
   accent: '#80BFFF',
   accentSoft: '#182C42',
+  highlight: '#604D19',
   onAccent: '#101010',
   danger: '#FFB4AB',
   success: '#83D6A4',

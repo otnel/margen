@@ -1,8 +1,34 @@
 import type { NoteWithPlacement } from '@/domain/types';
 import { deriveSummary } from '@/domain/text';
+import { parseMarkdown, type InlineSpan } from '@/domain/markdown';
 
 export type NoteCompositionKind = 'fragment' | 'heading' | 'prose' | 'media' | 'code';
 export type NoteRenderLevel = 'detail' | 'compact';
+
+/** Limit rich text to the first visible rows. The full source stays in the editor. */
+export function canvasText(body: string, kind: NoteCompositionKind) {
+  const lines: InlineSpan[][] = [];
+  for (const block of parseMarkdown(body.slice(0, 4096))) {
+    if (block.type === 'media') continue;
+    if (block.type === 'rule') continue;
+    if (block.type === 'list') {
+      block.items.forEach((item, i) => lines.push([{ text: block.markers[i] + ' ' }, ...item]));
+    } else if (block.type === 'task') {
+      lines.push([{ text: block.checked ? '☑ ' : '☐ ' }, ...block.spans.map(span => ({ ...span, strike: block.checked || span.strike }))]);
+    } else if (block.type === 'callout') {
+      lines.push([{ text: block.mark === '!' ? '¡Importante!  ' : 'Pregunta  ', bold: true }, ...block.spans]);
+    } else if (block.type === 'code') {
+      lines.push([{ text: block.text, code: true }]);
+    } else if (block.type === 'quote') {
+      lines.push(block.spans.map(span => ({ ...span, italic: true })));
+    } else {
+      lines.push(block.spans);
+    }
+  }
+  const join = (rows: InlineSpan[][]) => rows.slice(0, 8).flatMap((line, i) => i ? [{ text: '\n' }, ...line] : line);
+  if (kind === 'heading') return { title: lines[0], excerpt: join(lines.slice(1)) };
+  return { title: join(lines), excerpt: [] };
+}
 
 /**
  * Sistema de composición de notas: el contenido decide el formato editorial.
@@ -78,7 +104,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
   if (hasVisual) kind = 'media';
   else if (isCode) kind = 'code';
   else if (explicitHeading) kind = 'heading';
-  else if (hasText && !displayExcerpt && summary.title.length <= 44 && note.attachmentCount === 0) kind = 'fragment';
+  else if (hasText && !displayExcerpt && summary.title.length <= 30 && !trimmed.includes('nota://') && note.attachmentCount === 0) kind = 'fragment';
   else kind = 'prose';
 
   if (kind === 'prose' && hasText && displayExcerpt) {
@@ -118,7 +144,7 @@ export function composeNote(note: NoteCompositionInput): NoteComposition {
       width = 268; paddingX = 14; paddingY = 14; gap = 6;
       titleFontSize = 14; titleLineHeight = 21; titleFontWeight = '500'; titleLetterSpacing = 0; titleFontFamily = 'monospace';
       excerptFontSize = 13; excerptLineHeight = 20; excerptFontFamily = 'monospace';
-      maxTitleLines = 2; maxExcerptLines = 4;
+      maxTitleLines = 6; maxExcerptLines = 0;
       break;
     case 'media':
       width = 264; paddingX = 15; paddingY = 13; gap = 4;

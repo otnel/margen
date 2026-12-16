@@ -1,11 +1,12 @@
-import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, TextInput, View, Text } from 'react-native';
 import type { Theme } from '@/design/theme';
 import { findMediaRanges } from '@/domain/mediaTokens';
-import { parseMarkdown } from '@/domain/markdown';
-import { documentBlockGap, headingMetrics } from './documentPresentation';
+import { documentBlockGap } from './documentPresentation';
+import { continueList, liveMarkdown } from './liveMarkdown';
+import { spanStyle } from './spanStyle';
 import { touchTarget, touchTargetAndroid } from '@/design/tokens';
-import { MarkdownPreview } from './MarkdownPreview';
+import { MarkdownPreview, type OpenLink } from './MarkdownPreview';
 import { markdownRanges, paragraphInsertion, rangeFromAnchors, replaceSourceRange, type SourceRange } from './sourceRanges';
 
 export interface InlineEditorHandle {
@@ -16,11 +17,14 @@ export interface InlineEditorHandle {
   insertParagraphAfter(offset: number): void;
 }
 interface Props {
+  openLink: OpenLink;
+  onToggleTask: (offset: number) => void;
   value: string;
   theme: Theme;
   autoFocus: boolean;
   selection?: SourceRange;
   onChange: (source: string) => void;
+  onEdit: (source: string, selection: SourceRange) => void;
   onSelection: (selection: SourceRange) => void;
   onFocus: () => void;
   onBlur: () => void;
@@ -81,10 +85,10 @@ function buildFlow(value: string): FlowBlock[] {
 
 /**
  * Documento nativo en bloques: texto Markdown visual y medios integrados en el mismo flujo.
- * Solo el bloque de texto activo expone su sintaxis Markdown; los medios se renderizan nativos.
+ * El bloque activo se compone con estilos nativos sin perder el texto fuente.
  */
 export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(function InlineMarkdownEditor(
-  { value, theme, autoFocus, selection, onChange, onSelection, onFocus, onBlur, renderMedia }, ref,
+  { value, theme, autoFocus, selection, onChange, onEdit, onSelection, onFocus, onBlur, renderMedia, openLink, onToggleTask }, ref,
 ) {
   const [anchors, setAnchors] = useState<{ prefix: string; suffix: string } | null>(() =>
     autoFocus ? { prefix: '', suffix: '' } : null,
@@ -155,9 +159,8 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
           onPress={() => activate({ start: block.start, end: block.end })}
           style={({ pressed }) => [blockFrame, { backgroundColor: pressed ? theme.colors.subtle : 'transparent' }]}
         >
-          <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
-            <MarkdownPreview markdown={block.markdown ?? ''} theme={theme} interactive={false} embedded />
-          </View>
+          <MarkdownPreview markdown={block.markdown ?? ''} theme={theme} interactive={false} openLink={openLink}
+            onToggleTask={offset => onToggleTask(block.start + offset)} embedded />
         </Pressable>
       );
     });
@@ -167,13 +170,23 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
   const after = range ? flow.filter((b) => b.start >= range.end) : [];
 
   const activeText = range ? value.slice(range.start, range.end) : '';
-  const presentation = range ? parseMarkdown(activeText) : [];
-  const only = presentation.length === 1 ? presentation[0] : undefined;
-  // Keep a heading/code block's visual scale while editing its original source.
-  // Mixed blocks stay in body typography; no Markdown is stripped or reserialized.
-  const activeTypography = only?.type === 'heading'
-    ? [theme.typography.noteHeading, headingMetrics(only.level)]
-    : only?.type === 'code' ? [theme.typography.code] : [theme.typography.noteBody];
+  const spans = useMemo(() => liveMarkdown(activeText), [activeText]);
+  // Fabric adjusts selection while reconciling attributed text. Apply an explicit
+  // command's selection after that adjustment, never over a later keystroke.
+  const revision = useRef(0);
+  const start = range?.start;
+  useLayoutEffect(() => {
+    if (start == null || !selection || !input.current) return;
+    const field = input.current;
+    const version = ++revision.current;
+    const local = (at: number) => Math.max(0, Math.min(activeText.length, at - start));
+    const restore = () => {
+      if (input.current === field && revision.current === version) {
+        field.setSelection(local(selection.start), local(selection.end));
+      }
+    };
+    requestAnimationFrame(() => Platform.OS === 'ios' ? restore() : requestAnimationFrame(restore));
+  }, [activeText, selection, start]);
   const activeEditor = range ? (
           <View key="active-editor" style={blockFrame}>
           <TextInput
@@ -181,8 +194,11 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             ref={input}
             multiline
             autoFocus
-            value={activeText}
+            selectionColor={theme.colors.accent}
+            underlineColorAndroid="transparent"
+            autoCorrect={false}
             onChangeText={(text) => {
+              revision.current++;
               if (pendingParagraph.current && range.start === range.end) {
                 if (!text) return;
                 const insertion = paragraphInsertion(value, range.start, text);
@@ -192,17 +208,14 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
                 onSelection({ start: insertion.range.end, end: insertion.range.end });
                 return;
               }
-              setAnchors({ prefix: value.slice(0, range.start), suffix: value.slice(range.end) });
+              const continued = continueList(activeText, text);
+              if (continued) {
+                const at = range.start + continued.caret;
+                onEdit(replaceSourceRange(value, range, continued.text), { start: at, end: at });
+                return;
+              }
               onChange(replaceSourceRange(value, range, text));
             }}
-            selection={
-              selection
-                ? {
-                    start: Math.max(0, Math.min(range.end - range.start, selection.start - range.start)),
-                    end: Math.max(0, Math.min(range.end - range.start, selection.end - range.start)),
-                  }
-                : undefined
-            }
             onSelectionChange={(e) =>
               onSelection({ start: range.start + e.nativeEvent.selection.start, end: range.start + e.nativeEvent.selection.end })
             }
@@ -210,16 +223,18 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             onBlur={onBlur}
             scrollEnabled={false}
             textAlignVertical="top"
-            placeholder="Escribe…"
+            placeholder="Escribe o usa / para ver comandos"
             placeholderTextColor={theme.colors.muted}
             accessibilityLabel="Bloque de nota editable"
             accessibilityHint="Markdown del bloque activo"
             testID="editor-input"
             style={[
-              ...activeTypography,
+              theme.typography.noteBody,
               { color: theme.colors.text, padding: 0, minHeight: range.start === 0 && range.end === 0 ? 160 : blockTarget - documentBlockGap },
             ]}
-          />
+          >
+            <Text>{spans.map((span, i) => <Text key={i} style={spanStyle(span, theme)}>{span.text}</Text>)}</Text>
+          </TextInput>
           </View>
   ) : null;
   // A flat sibling list preserves media identity when switching the active block.
@@ -234,7 +249,7 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
             style={{ minHeight: 48, flexGrow: 1, paddingVertical: 8 }}
           >
             {!value.trim() ? (
-              <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Escribe…</Text>
+              <Text style={[theme.typography.noteBody, { color: theme.colors.muted }]}>Escribe o usa / para ver comandos</Text>
             ) : null}
           </Pressable>
       ]}

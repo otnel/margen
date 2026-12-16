@@ -1,0 +1,102 @@
+# Margen — Design Vision
+
+## North Star
+
+Crear un espacio digital para pensar, escribir y conectar ideas donde la interfaz sea prácticamente invisible.
+
+Margen debe sentirse como una extensión natural del pensamiento, no como una herramienta para administrar información.
+
+El objetivo no es mostrar más funcionalidades, sino reducir la distancia entre tener una idea, escribirla y relacionarla con otras.
+
+## Design Philosophy
+
+**Maximum clarity. Minimum interface.**
+
+Cada elemento visual debe justificar su existencia. La simplicidad no debe conseguirse eliminando capacidades, sino reduciendo la complejidad visible y presentando las herramientas únicamente cuando sean necesarias.
+
+La experiencia debe transmitir calma, precisión, libertad y continuidad.
+
+## Visual Language
+
+- Superficies predominantemente monocromáticas.
+- Tipografía expresiva, legible y protagonista.
+- Espacio negativo amplio e intencional.
+- Bordes finos, discretos y de bajo contraste.
+- Geometría sencilla y proporciones equilibradas.
+- Color reservado para comunicar significado, intención o interacción.
+- Ausencia de decoración innecesaria, sombras excesivas y ruido visual.
+- Adaptación natural a las convenciones de iOS y Android.
+
+## Spatial Canvas
+
+El lienzo debe sentirse como un espacio de pensamiento abierto, no como un editor de diagramas.
+
+Las notas deben conservar su identidad individual y relacionarse mediante conexiones visualmente ligeras, orgánicas y precisas.
+
+- El contenido determina la composición de cada nota.
+- Las conexiones acompañan las ideas sin competir con ellas.
+- Los controles aparecen contextualmente.
+- El espacio vacío forma parte de la composición.
+- El zoom revela u oculta información progresivamente.
+- La navegación espacial debe sentirse continua, natural y predecible.
+
+La complejidad del grafo nunca debe convertirse automáticamente en complejidad visual.
+
+## Writing Experience
+
+El editor debe sentirse como una página en blanco.
+
+La escritura debe ocupar el centro de la experiencia, con una jerarquía tipográfica clara, márgenes generosos y herramientas discretas.
+
+- El título establece la jerarquía del documento.
+- El cuerpo del texto conserva un ritmo de lectura natural.
+- Las herramientas de edición aparecen cuando son relevantes.
+- Los archivos adjuntos se integran naturalmente en el documento.
+- La navegación entre escritura y lienzo conserva el contexto.
+- Ningún elemento debe interrumpir innecesariamente el proceso creativo.
+
+## Intelligence
+
+La inteligencia artificial debe estar integrada en la experiencia, no dominarla.
+
+Debe ayudar a descubrir relaciones, reconocer patrones y conectar pensamientos sin imponer una estructura al usuario.
+
+Las sugerencias deben distinguirse visualmente de las relaciones creadas manualmente y permanecer bajo el control del usuario.
+
+La inteligencia debe manifestarse a través de su utilidad, no mediante elementos decorativos.
+
+## Motion & Interaction
+
+Las animaciones deben comunicar continuidad espacial, causalidad y cambios de estado.
+
+Cada transición debe tener una razón funcional.
+
+Los gestos, movimientos, respuestas hápticas y transiciones deben sentirse precisos, naturales y coherentes con la plataforma.
+
+La interfaz debe respetar las preferencias de accesibilidad y movimiento reducido.
+
+## Engineering as Design
+
+El rendimiento forma parte del diseño.
+
+Una interfaz visualmente minimalista no es suficiente si presenta interrupciones, latencia, pérdida de información o inestabilidad.
+
+Margen debe mantener una experiencia consistente incluso cuando aumenta la cantidad de notas, conexiones y documentos.
+
+La complejidad técnica debe permanecer detrás de la interfaz, nunca trasladarse al usuario.
+
+## Design Acceptance Criteria
+
+Una implementación debe considerarse satisfactoria cuando:
+
+- El contenido domina sobre los controles.
+- Las acciones son comprensibles sin instrucciones innecesarias.
+- La interfaz conserva claridad al aumentar la complejidad.
+- La navegación entre notas y lienzo mantiene continuidad.
+- Las interacciones son fluidas, accesibles y predecibles.
+- Cada elemento visual cumple una función identificable.
+- La experiencia conserva su carácter minimalista sin sacrificar capacidades.
+
+## Ultimate Goal
+
+Margen should feel less like software and more like a place to think.

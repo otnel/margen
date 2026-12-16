@@ -13,7 +13,8 @@ const PAGE_SIZE=20;
 interface SearchSheetProps {
   visible:boolean; onClose:()=>void; workspaceId:string;
   onPick:(note:NoteWithPlacement)=>void;
-  onLocate:(note:NoteWithPlacement)=>void;
+  onLocate?:(note:NoteWithPlacement)=>void;
+  initialTag?:string;
 }
 interface Results {
   items:NoteWithPlacement[]; offset:number; hasMore:boolean;
@@ -27,10 +28,10 @@ export function SearchSheet(props:SearchSheetProps) {
   if (!props.visible) return null;
   return <SearchSheetInner key={props.workspaceId} {...props} />;
 }
-function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps) {
+function SearchSheetInner({onClose,workspaceId,onPick,onLocate,initialTag}:SearchSheetProps) {
   const theme=useTheme(), c=theme.colors;
-  const [query,setQuery]=useState('');
-  const [results,setResults]=useState<Results>(emptyResults);
+  const [query,setQuery]=useState(initialTag ?? '');
+  const [results,setResults]=useState<Results>(() => ({ ...emptyResults(), loading: !!initialTag }));
   const requestRef=useRef(0);
   const timerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const loadingRef=useRef(false);
@@ -90,6 +91,10 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
     },220);
   },[runSearch]);
 
+  useEffect(() => {
+    if (initialTag) void runSearch(initialTag, 0, false, ++requestRef.current);
+  }, [initialTag, runSearch]);
+
   const retrySearch=()=>{
     if(loadingRef.current)return;
     const failed=failedPageRef.current;
@@ -117,14 +122,14 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
       <View style={styles.leadingIcon}>
         {results.loading?<ActivityIndicator size="small" color={c.muted}/>:<Icon name="search" size={20} color={c.muted}/>}
       </View>
-      <TextInput value={query} onChangeText={text=>changeQuery(text)} autoFocus
-        placeholder="Buscar en este espacio" placeholderTextColor={c.muted}
+      <TextInput value={query} onChangeText={text=>changeQuery(text)} autoFocus={!initialTag}
+        placeholder="Palabras o #etiqueta" placeholderTextColor={c.muted}
         autoCorrect={false} autoCapitalize="none" returnKeyType="search"
         onSubmitEditing={()=>changeQuery(query,true)} accessibilityLabel="Buscar notas en este espacio"
         testID="search-query" style={[theme.typography.noteBody,styles.input,{color:c.text}]}/>
       {query.length>0?<IconButton icon="close" label="Borrar búsqueda" iconSize={18} onPress={()=>changeQuery('')}/>:null}
     </View>
-    {!trimmedQuery?<Text style={[theme.typography.metadata,{color:c.muted}]}>Busca palabras de tus notas. Puedes abrir un resultado o localizarlo sin salir del lienzo.</Text>:null}
+    {!trimmedQuery?<Text style={[theme.typography.metadata,{color:c.muted}]}>Escribe # seguido del nombre para buscar una etiqueta exacta.</Text>:null}
     {results.error?<View accessibilityLiveRegion="polite" style={styles.message}>
       <Text style={[theme.typography.metadata,{color:c.danger}]}>{results.error}</Text>
       <Button label="Reintentar" variant="ghost" onPress={retrySearch}/>
@@ -147,7 +152,7 @@ function SearchSheetInner({onClose,workspaceId,onPick,onLocate}:SearchSheetProps
             <Text numberOfLines={2} style={[theme.typography.noteBody,{fontWeight:'600',color:c.text}]}>{summary.title}</Text>
             {excerpt&&excerpt!==summary.title?<Text numberOfLines={3} style={[theme.typography.metadata,{color:c.muted,lineHeight:20}]}>{excerpt}</Text>:null}
           </Pressable>
-          <Button label="Localizar" variant="ghost" disabled={stale} onPress={()=>onLocate(note)}/>
+          {onLocate ? <Button label="Localizar" variant="ghost" disabled={stale} onPress={()=>onLocate(note)}/> : null}
         </View>;
       })}
     </View>:null}

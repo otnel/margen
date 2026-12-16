@@ -8,7 +8,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +24,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton, RowAction } from '@/components/buttons';
 import { EditorToolbar } from '@/features/editor/EditorToolbar';
+import { WritingBar } from '@/features/editor/WritingBar';
+import { writingTrigger } from '@/features/editor/commands';
+import { SearchSheet } from '@/features/search/SearchSheet';
 import { editorToolbarMode } from '@/features/editor/toolbarPolicy';
 import { Sheet } from '@/components/Sheet';
 import { useToast } from '@/components/Toast';
@@ -32,6 +34,7 @@ import { applyMarkdownFormat, type MarkdownFormatAction } from '@/domain/markdow
 import type { Attachment, Edge, Note, NoteWithPlacement, SketchDocument } from '@/domain/types';
 import {
   deleteNote,
+  getNote,
   getNoteWithPlacement,
   listAttachments,
   loadWorkspaceGraph,
@@ -77,7 +80,7 @@ export default function NoteEditorScreen() {
   const theme = useTheme();
   const c = theme.colors;
   const { showToast } = useToast();
-  const params = useLocalSearchParams<{ id: string; workspaceId?: string; nuevo?: string; x?: string; y?: string }>();
+  const params = useLocalSearchParams<{ id: string; workspaceId?: string; nuevo?: string; origen?: string; x?: string; y?: string }>();
   const noteId = paramValue(params.id) ?? '';
   const workspaceIdParam = paramValue(params.workspaceId) ?? '';
   const isNewParam = paramValue(params.nuevo) === '1';
@@ -98,6 +101,8 @@ export default function NoteEditorScreen() {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [forcedSelection, setForcedSelection] = useState<TextSelection | null>(null);
+  const [cursor, setCursor] = useState<TextSelection | null>(null);
+  const [tag, setTag] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -327,6 +332,7 @@ export default function NoteEditorScreen() {
     selRef.current = nextSel;
     forcedPendingRef.current = true;
     setForcedSelection(nextSel);
+    setCursor(nextSel);
     setBody(nextText);
     scheduleSave(nextText);
   }, [rememberMedia, scheduleSave]);
@@ -818,11 +824,39 @@ export default function NoteEditorScreen() {
   const handleSelection = (selection: TextSelection) => {
     hasSelectionRef.current = true;
     selRef.current = selection;
+    setCursor(selection);
     if (forcedPendingRef.current) {
       forcedPendingRef.current = false;
       setForcedSelection(null);
     }
   };
+  async function openLink(kind: 'tag' | 'note', value: string) {
+    if (mediaMutationRef.current || leavingRef.current) return;
+    Keyboard.dismiss();
+    setTag(null);
+    if (!(await flushSave())) return;
+    if (kind === 'tag') { setTag(value); return; }
+    if (value === noteId) return;
+    try {
+      const dest = await getNote(value);
+      if (!dest || dest.workspaceId !== workspaceId) {
+        showToast('Esta referencia ya no está disponible en el espacio.');
+        return;
+      }
+      router.push({ pathname: '/nota/[id]', params: { id: dest.id, workspaceId, origen: 'nota' } });
+    } catch {
+      showToast('No se pudo abrir la referencia.');
+    }
+  }
+  const trigger = useMemo(() => cursor && inputFocused && !previewMode && !sheet && !tag
+    ? writingTrigger(body, cursor) : null, [cursor, inputFocused, previewMode, sheet, tag, body]);
+  const bottomInset = keyboardVisible && keyboardHeight > 120 ? 4 : Math.max(insets.bottom, 8);
+  function toggleTask(offset: number) {
+    if (body !== bodyRef.current || mediaMutationRef.current) return;
+    const changed = body.slice(0, offset) + (body[offset] === ' ' ? 'x' : ' ') + body.slice(offset + 1);
+    blockEditorRef.current?.finish();
+    applyDocumentEdit(changed, { start: offset + 2, end: offset + 2 });
+  }
   const selectedMedia = !previewMode && !sourceMode && selectedMediaId && referencedAttachmentIds(body).has(selectedMediaId)
     ? attachments.find(a => a.id === selectedMediaId) ?? null : null;
   const toolbarMode = editorToolbarMode({
@@ -851,10 +885,11 @@ export default function NoteEditorScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={{ paddingTop: insets.top + 6, flex: 1 }}>
+    <KeyboardAvoidingView style={[styles.root, { backgroundColor: c.canvas }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <View style={{ paddingTop: insets.top + 4, paddingLeft: insets.left, paddingRight: insets.right, flex: 1 }}>
         <View style={styles.header}>
-          <IconButton icon="chevron-down" label="Volver al lienzo" onPress={() => void handleBack()} testID="editor-back" />
+          <IconButton icon={Platform.OS === 'ios' ? (params.origen ? 'chevron-left' : 'chevron-down') : 'arrow-left'}
+            label={params.origen ? 'Volver a la nota' : 'Volver al lienzo'} onPress={() => void handleBack()} testID="editor-back" />
           <View style={{ flex: 1 }} />
           {savedLabel ? (
             <Text style={[theme.typography.metadata, { color: savedColor, marginRight: 4, flexShrink: 1 }]} numberOfLines={1} accessibilityLiveRegion="polite">
@@ -894,8 +929,11 @@ export default function NoteEditorScreen() {
           contentContainerStyle={[styles.editorInner, { paddingBottom: Math.max(insets.bottom, 24) + 24 }]}
           keyboardShouldPersistTaps="handled"
         >
-          {previewMode ? <MarkdownPreview markdown={body} theme={theme} renderMedia={renderMediaReadOnly} /> : !sourceMode ? (
+          {previewMode ? <MarkdownPreview markdown={body} theme={theme} openLink={openLink} onToggleTask={toggleTask} renderMedia={renderMediaReadOnly} /> : !sourceMode ? (
             <InlineMarkdownEditor ref={blockEditorRef} value={body} theme={theme} autoFocus={isNewDraft && !body}
+              openLink={openLink}
+              onToggleTask={toggleTask}
+              onEdit={applyDocumentEdit}
               selection={forcedSelection ?? undefined} onChange={handleChangeText} onSelection={handleSelection}
               renderMedia={renderMedia}
               onFocus={() => { setInputFocused(true); setSelectedMediaId(null); }}
@@ -910,7 +948,7 @@ export default function NoteEditorScreen() {
               onBlur={() => { historyRef.current.breakGroup(); setInputFocused(false); setFormatOpen(false); }}
               onSelectionChange={(e) => handleSelection(e.nativeEvent.selection)}
               selection={forcedSelection ?? undefined}
-              placeholder="Escribe…"
+              placeholder="Escribe o usa / para ver comandos"
               placeholderTextColor={c.muted}
               style={[theme.typography.noteBody, styles.noteInput, { color: c.text, flexGrow: 1 }]}
               autoFocus={isNewDraft && !body}
@@ -924,11 +962,19 @@ export default function NoteEditorScreen() {
 
         </ScrollView>
 
-        {toolbarMode !== 'hidden' && !sheet ? (
+        {trigger ? (
+          <WritingBar key={trigger.start + ':' + trigger.kind + (trigger.kind === '/' ? trigger.query : '')} trigger={trigger} body={body}
+            workspaceId={workspaceId} noteId={noteId} bottomInset={bottomInset} onDismiss={() => setCursor(null)}
+            onApply={edit => {
+              if (bodyRef.current !== body || mediaMutationRef.current) return;
+              setFormatOpen(false);
+              applyDocumentEdit(edit.text, edit.selection);
+            }} />
+        ) : toolbarMode !== 'hidden' && !sheet ? (
           <EditorToolbar
             mode={toolbarMode}
             theme={theme}
-            bottomInset={keyboardVisible && keyboardHeight > 120 ? 4 : Math.max(insets.bottom, 8)}
+            bottomInset={bottomInset}
             onToggleFormat={() => setFormatOpen(v => !v)}
             onFormat={applyFormat}
             onImage={() => void handleAttachImage()}
@@ -952,6 +998,9 @@ export default function NoteEditorScreen() {
           />
         ) : null}
       </View>
+
+      <SearchSheet visible={!!tag} initialTag={tag ?? undefined} workspaceId={workspaceId}
+        onClose={() => setTag(null)} onPick={note => void openLink('note', note.id)} />
 
       {/* Menú de nota */}
       <Sheet visible={sheet === 'menu'} title="Nota" onClose={() => setSheet(null)}>

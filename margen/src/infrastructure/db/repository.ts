@@ -1,4 +1,5 @@
 import { getDb, isFtsAvailable } from './database';
+import { canvasEdges, noteLinks } from '@/domain/knowledge';
 import { deriveSummary, normalizeText } from '@/domain/text';
 import { findMediaRanges, referencedAttachmentIds, stripMediaTokens } from '@/domain/mediaTokens';
 import { nextAttachmentDocumentState } from '@/domain/documentHistory';
@@ -564,12 +565,40 @@ function buildFtsQuery(query: string): string | null {
   return usable.map((t) => `"${t.replace(/"/g, '""')}"*`).join(' AND ');
 }
 
+export function listWritingCandidates(workspaceId: string, excludeId: string) {
+  return getDb().getEachAsync<Pick<Note, 'id' | 'body'>>(
+    'SELECT id, body FROM notes WHERE workspace_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY updated_at DESC, id',
+    [workspaceId, excludeId],
+  );
+}
+
 export async function searchNotes(workspaceId: string, query: string, limit = 20, offset = 0): Promise<SearchPage> {
   const trimmed = query.trim();
   if (!trimmed) return { items: [], hasMore: false };
   const db = getDb();
   const safeLimit = Math.min(50, Math.max(1, limit));
   const safeOffset = Math.max(0, offset);
+  // FTS drops punctuation. Match actual tags, ignoring code, URLs and longer tags.
+  if (/^#[\p{L}\p{N}_][\p{L}\p{M}\p{N}_-]*$/u.test(trimmed)) {
+    const key = normalizeText(trimmed);
+    const ids: string[] = [];
+    let found = 0;
+    for await (const row of db.getEachAsync<Pick<Note, 'id' | 'body'>>(
+      "SELECT id, body FROM notes WHERE workspace_id = ? AND deleted_at IS NULL AND instr(body, '#') > 0 ORDER BY updated_at DESC, id",
+      [workspaceId],
+    )) {
+      if (!noteLinks(row.body).tags.has(key) || found++ < safeOffset) continue;
+      ids.push(row.id);
+      if (ids.length > safeLimit) break;
+    }
+    if (!ids.length) return { items: [], hasMore: false };
+    const page = ids.slice(0, safeLimit);
+    const rows = await db.getAllAsync<GraphNoteRow>(
+      GRAPH_NOTE_SELECT + ' WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND n.id IN (' + page.map(() => '?').join(',') + ') ORDER BY n.updated_at DESC, n.id',
+      [workspaceId, ...page],
+    );
+    return { items: rows.map(mapGraphNote), hasMore: ids.length > safeLimit };
+  }
   if (isFtsAvailable()) {
     const match = buildFtsQuery(trimmed);
     if (!match) return { items: [], hasMore: false };
@@ -755,7 +784,7 @@ export async function createSuggestionsForNote(workspaceId: string, sourceId: st
     const drafts: SuggestionDraft[] = generateSuggestions({
       source: { id: source.id, workspaceId: source.workspaceId, body: source.body, revision: source.revision },
       candidates: notes.map((n) => ({ id: n.id, workspaceId: n.workspaceId, body: n.body, revision: n.revision })),
-      existingEdges: edges,
+      existingEdges: canvasEdges(notes, edges),
       previousSuggestions: previous,
       limit,
     });

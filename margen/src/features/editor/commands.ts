@@ -1,0 +1,120 @@
+import { noteLink, noteLinks } from '../../domain/knowledge';
+import { applyMarkdownFormat, type FormatResult, type TextSelection } from '../../domain/markdown';
+import { documentNewline, scanDocumentLines, stripMediaTokens } from '../../domain/mediaTokens';
+import { extractTerms, scoreTerms } from '../../domain/suggestions';
+import { deriveTitle, normalizeText, stripMarkdownInline, truncate } from '../../domain/text';
+
+export interface Trigger extends TextSelection {
+  kind: '/' | '@' | '#';
+  query: string;
+}
+
+export function writingTrigger(body: string, selection: TextSelection): Trigger | null {
+  const { start, end } = selection;
+  if (start !== end || end > body.length) return null;
+  const match = /(?:^|\s)([/@#])([\p{L}\p{M}\p{N}_-]*)$/u.exec(body.slice(0, end));
+  if (!match || /[\p{L}\p{M}\p{N}_-]/u.test(body.slice(end, end + 1))) return null;
+  const at = end - match[2].length - 1;
+  let prose = false;
+  scanDocumentLines(body, item => {
+    if (item.kind !== 'text' || at < item.start || at >= item.end) return;
+    const prefix = body.slice(item.start, at).replace(/\x60[^\x60]*\x60/g, '');
+    prose = !prefix.includes('\x60');
+  });
+  return prose ? { start: at, end, kind: match[1] as Trigger['kind'], query: normalizeText(match[2]) } : null;
+}
+
+export const commands = [
+  'Título', 'Lista', 'Emoji', 'Referencia', 'Etiqueta', 'Sugerir', 'Resumen',
+  'Importante', 'Pregunta', 'Tarea', 'Numeración', 'Cita', 'Subtítulo', 'Negrita', 'Cursiva', 'Código', 'Enlace',
+  'Tachado', 'Resaltado', 'Separador',
+] as const;
+export type Command = typeof commands[number];
+
+const prefixes = { Título: '# ', Subtítulo: '## ', Lista: '- ', Cita: '> ', Importante: '! ', Pregunta: '? ', Tarea: '- [ ] ', Numeración: '1. ' };
+const formats = { Negrita: 'bold', Cursiva: 'italic', Código: 'code', Enlace: 'link', Tachado: 'strike', Resaltado: 'highlight' } as const;
+
+export function replaceTrigger(body: string, trigger: TextSelection, text: string): FormatResult {
+  const at = trigger.start + text.length;
+  return {
+    text: body.slice(0, trigger.start) + text + body.slice(trigger.end),
+    selection: { start: at, end: at },
+  };
+}
+
+export function runCommand(body: string, trigger: Trigger, command: Command): FormatResult | null {
+  const clean = replaceTrigger(body, trigger, '').text;
+  const at = trigger.start;
+  if (command in formats) return applyMarkdownFormat(formats[command as keyof typeof formats], clean, at, at);
+  if (command === 'Referencia' || command === 'Etiqueta') return replaceTrigger(body, trigger, command === 'Referencia' ? '@' : '#');
+  const newline = documentNewline(body);
+  const needsLine = /\S/.test(body.slice(0, at).split(/[\r\n]/).pop() ?? '');
+  const line = needsLine ? newline : '';
+  if (command === 'Separador') return replaceTrigger(body, trigger, line + '---' + newline);
+  if (command === 'Resumen') {
+    const summary = summarize(clean);
+    if (!summary) return null;
+    return replaceTrigger(body, trigger, line + '> ' + summary + newline);
+  }
+  if (command in prefixes) return replaceTrigger(body, trigger, line + prefixes[command as keyof typeof prefixes]);
+  return null;
+}
+
+/** Extractive summary: rank by recurring terms, then preserve the author's sentence order. */
+export function summarize(body: string) {
+  const plain = stripMarkdownInline(stripMediaTokens(body)).replace(/^\s*(?:#{1,3}|[-+>])\s+/gm, '');
+  const sentences = plain.split(/(?:[.!?]\s+|[\r\n]+)/).map(s => s.trim()).filter(Boolean);
+  const frequency = new Map<string, number>();
+  const ranked = sentences.map((sentence, index) => {
+    const terms = extractTerms(sentence);
+    terms.forEach(t => frequency.set(t, (frequency.get(t) ?? 0) + 1));
+    return { sentence, index, terms, score: 0 };
+  });
+  for (const item of ranked) {
+    item.score = item.terms.reduce((sum, term) => sum + (frequency.get(term) ?? 0), 0) / Math.sqrt(item.terms.length || 1);
+  }
+  return ranked.filter(item => item.score).sort((a,b) => b.score - a.score)
+    .slice(0, sentences.length > 3 ? 2 : 1).sort((a,b) => a.index - b.index)
+    .map(item => truncate(item.sentence, 160)).join('. ');
+}
+
+export type Candidate = { id: string; body: string };
+export interface Choice { label: string; value: string; hint?: string }
+
+/** Scan once per open menu. Keep only labels and scores, never the whole workspace. */
+export async function writingChoices(
+  kind: Trigger['kind'], clean: string, candidates: AsyncIterable<Candidate> | Iterable<Candidate>,
+  active: () => boolean = () => true,
+): Promise<Choice[]> {
+  const suggest = kind === '/';
+  const current = suggest ? noteLinks(clean) : undefined;
+  const terms = kind === '#' ? [] : extractTerms(stripMarkdownInline(stripMediaTokens(clean)));
+  const scores = new Map<string, { label: string; score: number }>();
+  const notes: (Choice & { score: number })[] = [];
+  for await (const note of candidates) {
+    if (!active()) return [];
+    if (kind === '#') {
+      for (const [key, label] of noteLinks(note.body).tags) {
+        scores.set(key, { label, score: (scores.get(key)?.score ?? 0) + 1 });
+      }
+    } else {
+      const label = deriveTitle(note.body);
+      if (current?.targets.has(note.id)) continue;
+      const { score, shared } = scoreTerms(terms, extractTerms(stripMarkdownInline(stripMediaTokens(note.body))));
+      if (suggest && !shared.length) continue;
+      notes.push({ label, value: noteLink(note), score, hint: suggest ? shared.slice(0, 2).join(', ') : undefined });
+    }
+  }
+  if (kind === '#') {
+    return [...scores.values()].sort((a,b) => b.score - a.score)
+      .map(({ label }) => ({ label, value: label }));
+  }
+  return notes.sort((a,b) => b.score - a.score);
+}
+
+export function filterChoices(choices: Choice[], trigger: Trigger): Choice[] {
+  if (trigger.kind === '/' || !trigger.query) return choices;
+  return choices.filter(({ label }) => trigger.kind === '#'
+    ? normalizeText(label.slice(1)).startsWith(trigger.query)
+    : normalizeText(label).includes(trigger.query));
+}

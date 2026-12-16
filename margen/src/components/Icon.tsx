@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 export type IconName =
@@ -23,7 +24,9 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.7 }: IconProps) {
       content = (<><Circle cx={10.5} cy={10.5} r={6.5} {...s} /><Path d="m16 16 5 5" {...s} /></>);
       break;
     case 'more':
-      content = (<><Circle cx={5} cy={12} r={1.5} {...dot} /><Circle cx={12} cy={12} r={1.5} {...dot} /><Circle cx={19} cy={12} r={1.5} {...dot} /></>);
+      content = Platform.OS === 'ios'
+        ? <><Circle cx={5} cy={12} r={1.5} {...dot} /><Circle cx={12} cy={12} r={1.5} {...dot} /><Circle cx={19} cy={12} r={1.5} {...dot} /></>
+        : <><Circle cx={12} cy={5} r={1.7} {...dot} /><Circle cx={12} cy={12} r={1.7} {...dot} /><Circle cx={12} cy={19} r={1.7} {...dot} /></>;
       break;
     case 'plus':
       content = <Path d="M12 5v14M5 12h14" {...s} />;

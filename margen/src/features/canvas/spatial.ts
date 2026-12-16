@@ -1,4 +1,5 @@
 import type { CameraState, Edge, NoteWithPlacement } from '@/domain/types';
+import type { CanvasEdge } from '../../domain/knowledge';
 import type { NoteRenderLevel } from './composition';
 import { naturalGeometry, rectForNote, routeEdge, type Rect, type RoutedConnector } from './layout';
 
@@ -186,7 +187,7 @@ export function groupConnections(notes: NoteWithPlacement[], edges: Edge[], cell
 }
 
 export interface CanvasRoute {
-  edge: Edge;
+  edge: CanvasEdge;
   route: RoutedConnector;
   sourceRect: Rect;
   targetRect: Rect;
@@ -259,7 +260,7 @@ export interface RouteBuildOptions {
 
 export function buildCanvasRoutes(
   notes: NoteWithPlacement[],
-  edges: Edge[],
+  edges: CanvasEdge[],
   level: NoteRenderLevel,
   portOffsets?: ReadonlyMap<string, number>,
   endpointRects?: ReadonlyMap<string, Rect>,
@@ -272,7 +273,7 @@ export function buildCanvasRoutes(
   const fullBudget = options.fullRouteBudget ?? FULL_ROUTE_BUDGET;
   const denseBudget = options.denseEdgeBudget ?? DENSE_EDGE_BUDGET;
 
-  type Candidate = { edge: Edge; sourceRect: Rect; targetRect: Rect; internal: boolean };
+  type Candidate = { edge: CanvasEdge; sourceRect: Rect; targetRect: Rect; internal: boolean };
   const candidates: Candidate[] = [];
   for (const edge of edges) {
     const sourceRect = rects.get(edge.sourceId) ?? endpointRects?.get(edge.sourceId);
@@ -319,8 +320,20 @@ export function buildCanvasRoutes(
   return result;
 }
 
-export function hitCanvasRoutes(routes: readonly CanvasRoute[], x: number, y: number, tolerance: number): Edge | null {
-  let best: Edge | null = null, distance = tolerance;
+/** On a two-way link either arrowhead opens the note it points to. */
+export function referenceTarget(edge: CanvasEdge, routes: readonly CanvasRoute[], x: number, y: number) {
+  if (edge.reference === 'mutual') {
+    const route = routes.find(item => item.edge === edge)?.route;
+    if (route) {
+      const start = route.samples[0], end = route.arrowBase;
+      if (Math.hypot(start.x - x, start.y - y) < Math.hypot(end.x - x, end.y - y)) return edge.sourceId;
+    }
+  }
+  return edge.targetId;
+}
+
+export function hitCanvasRoutes(routes: readonly CanvasRoute[], x: number, y: number, tolerance: number): CanvasEdge | null {
+  let best: CanvasEdge | null = null, distance = tolerance;
   for (const { edge, route } of routes) {
     for (let j = 1; j < route.samples.length; j++) {
       const a = route.samples[j - 1], b = route.samples[j];

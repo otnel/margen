@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import { deriveSummary } from '@/domain/text';
+import { remapNoteLinks } from '@/domain/knowledge';
 import { mediaToken, remapMediaReferences, restoreLegacyMediaLinks } from '@/domain/mediaTokens';
 import { newId } from '@/domain/ids';
 import { utf8Encode } from '@/domain/sha256';
@@ -193,9 +194,10 @@ export async function importContextPack(zipBytes: Uint8Array): Promise<ImportRes
     const owned = pack.manifest.attachments.filter(a => a.noteId === item.id);
     const ids = new Map<string, string>(owned.map(a => [a.id, attachmentIdMap.get(a.id)!]));
     const links = new Map<string, string>(owned.map(a => [humanizeMediaTokens(mediaToken(a.id), new Map([[a.id, a]])), mediaToken(attachmentIdMap.get(a.id)!)]));
-    const restoredBody = item.sourceBody !== undefined
+    const mediaBody = item.sourceBody !== undefined
       ? remapMediaReferences(item.sourceBody, ids)
       : restoreLegacyMediaLinks(remapMediaReferences(item.body, ids), links);
+    const restoredBody = remapNoteLinks(mediaBody, noteIdMap);
     const { excerpt } = deriveSummary(restoredBody);
     notes.push({
       note: {

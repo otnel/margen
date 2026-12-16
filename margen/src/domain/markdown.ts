@@ -7,14 +7,22 @@ export interface InlineSpan {
   bold?: boolean;
   italic?: boolean;
   code?: boolean;
+  strike?: boolean;
+  highlight?: boolean;
   link?: string | null;
+  noteId?: string;
+  tag?: string;
 }
 
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 export type MarkdownBlock =
-  | { type: 'heading'; level: 1 | 2 | 3; spans: InlineSpan[] }
+  | { type: 'callout'; mark: '!' | '?'; spans: InlineSpan[] }
+  | { type: 'rule' }
+  | { type: 'task'; checked: boolean; offset: number; spans: InlineSpan[] }
+  | { type: 'heading'; level: HeadingLevel; spans: InlineSpan[] }
   | { type: 'paragraph'; spans: InlineSpan[] }
   | { type: 'quote'; spans: InlineSpan[] }
-  | { type: 'list'; items: InlineSpan[][] }
+  | { type: 'list'; items: InlineSpan[][]; markers: string[] }
   | { type: 'code'; text: string }
   | { type: 'media'; attachmentId: string; widthScale: number };
 
@@ -30,39 +38,78 @@ export function isSafeHttpUrl(url: string): boolean {
   }
 }
 
-const INLINE_RE = /(\*\*([^*\n]+)\*\*)|(__([^_\n]+)__)|(\*([^*\n]+)\*)|(`([^`\n]+)`)|(\[([^\]\n]+)\]\(([^)\s]+)\))/g;
+const INLINE_RE = /(\*{1,3}(?!\*)|_{1,3}(?!_)|~~|==|\x60)([^\r\n]+?)\1|\[([^\]\r\n]+)\]\(([^)\s]+)\)/g;
 
-export function parseInline(source: string): InlineSpan[] {
-  const spans: InlineSpan[] = [];
+export interface InlineToken {
+  prefix: string;
+  spans: InlineSpan[];
+  suffix: string;
+}
+
+/** Keep delimiters for the native editor so selection and IME offsets always match the source. */
+export function inlineTokens(source: string, depth = 0): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  const plain = (text: string) => {
+    if (text) tokens.push({ prefix: '', spans: splitTags({ text }), suffix: '' });
+  };
   let last = 0;
-  INLINE_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = INLINE_RE.exec(source)) !== null) {
-    if (m.index > last) {
-      spans.push({ text: source.slice(last, m.index) });
-    }
-    if (m[1] !== undefined) {
-      spans.push({ text: m[2], bold: true });
-    } else if (m[3] !== undefined) {
-      spans.push({ text: m[4], bold: true });
-    } else if (m[5] !== undefined) {
-      spans.push({ text: m[6], italic: true });
-    } else if (m[7] !== undefined) {
-      spans.push({ text: m[8], code: true });
-    } else if (m[9] !== undefined) {
-      const label = m[10];
-      const url = m[11];
-      if (isSafeHttpUrl(url)) {
-        spans.push({ text: label, link: url });
+  for (const match of source.matchAll(INLINE_RE)) {
+    const [raw, mark, content, label, url] = match;
+    const at = match.index!;
+    // An incomplete **word* must not turn into italic text while typing.
+    if (mark && (source[at - 1] === mark[0] || (mark[0] === '_' && /[\p{L}\p{N}]/u.test(source[at - 1] ?? '')))) continue;
+    plain(source.slice(last, at));
+    if (url) {
+      const note = /^nota:\/\/([a-zA-Z0-9_-]+)$/.exec(url);
+      const span: InlineSpan = { text: label };
+      if (note) span.noteId = note[1];
+      else if (isSafeHttpUrl(url)) span.link = url;
+      tokens.push({ prefix: '[', spans: [span], suffix: '](' + url + ')' });
+    } else {
+      const span: InlineSpan = { text: content };
+      if (mark === '~~') span.strike = true;
+      else if (mark === '==') span.highlight = true;
+      else if (mark === '\x60') span.code = true;
+      else {
+        if (mark.length > 1) span.bold = true;
+        if (mark.length !== 2) span.italic = true;
+      }
+      if (!span.code && depth < 4 && /[*_~=\x60\[]/.test(content)) {
+        const inner = inlineTokens(content, depth + 1);
+        tokens.push({ prefix: mark, spans: [], suffix: '' });
+        for (const token of inner) {
+          tokens.push({ ...token, spans: token.spans.map(child => ({ ...span, ...child })) });
+        }
+        tokens.push({ prefix: '', spans: [], suffix: mark });
       } else {
-        // Enlace no seguro o no soportado: se conserva solo el texto visible.
-        spans.push({ text: label });
+        tokens.push({ prefix: mark, spans: splitTags(span), suffix: mark });
       }
     }
-    last = INLINE_RE.lastIndex;
+    last = at + raw.length;
   }
-  if (last < source.length) spans.push({ text: source.slice(last) });
-  return spans.filter((s) => s.text.length > 0);
+  plain(source.slice(last));
+  return tokens;
+}
+
+export function parseInline(source: string): InlineSpan[] {
+  return inlineTokens(source).flatMap(token => token.spans);
+}
+
+/** Only prose can introduce tags. Keep code, link labels and URL fragments literal. */
+function splitTags(span: InlineSpan): InlineSpan[] {
+  if (span.code || 'link' in span || span.noteId || !span.text.includes('#')) return [span];
+  const parts: InlineSpan[] = [];
+  let cursor = 0;
+  for (const match of span.text.matchAll(/(?:^|[\s([{¿¡,;:])(#(?:[\p{L}\p{N}_])[\p{L}\p{M}\p{N}_-]*)/gu)) {
+    const tag = match[1];
+    const end = match.index! + match[0].length;
+    const start = end - tag.length;
+    if (start > cursor) parts.push({ ...span, text: span.text.slice(cursor, start) });
+    parts.push({ ...span, text: tag, tag });
+    cursor = end;
+  }
+  if (cursor < span.text.length) parts.push({ ...span, text: span.text.slice(cursor) });
+  return parts;
 }
 
 export function parseMarkdown(source: string): MarkdownBlock[] {
@@ -71,24 +118,26 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
   let paragraph: string[] = [];
   let listItems: string[] = [];
+  let markers: string[] = [];
   let quote: string[] = [];
   let code: string[] | null = null;
 
   const flushParagraph = () => {
     if (paragraph.length) {
-      blocks.push({ type: 'paragraph', spans: parseInline(paragraph.join(' ')) });
+      blocks.push({ type: 'paragraph', spans: parseInline(paragraph.join('\n')) });
       paragraph = [];
     }
   };
   const flushList = () => {
     if (listItems.length) {
-      blocks.push({ type: 'list', items: listItems.map((item) => parseInline(item)) });
+      blocks.push({ type: 'list', markers, items: listItems.map((item) => parseInline(item)) });
       listItems = [];
+      markers = [];
     }
   };
   const flushQuote = () => {
     if (quote.length) {
-      blocks.push({ type: 'quote', spans: parseInline(quote.join(' ')) });
+      blocks.push({ type: 'quote', spans: parseInline(quote.join('\n')) });
       quote = [];
     }
   };
@@ -124,12 +173,29 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       flushAll();
       continue;
     }
-    const heading = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
+    const callout = /^ {0,3}([!?])\s+(.*)$/.exec(line);
+    const task = /^\s*(?:[-*+]\s+)?\[([ xX])\](?:\s+(.*)|$)/.exec(line);
+    if (callout) {
+      flushAll();
+      blocks.push({ type: 'callout', mark: callout[1] as '!' | '?', spans: parseInline(callout[2]) });
+      continue;
+    }
+    if (task) {
+      flushAll();
+      blocks.push({ type: 'task', checked: task[1] !== ' ', offset: item.start + line.indexOf('[') + 1, spans: parseInline(task[2] ?? '') });
+      continue;
+    }
+    if (/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      flushAll();
+      blocks.push({ type: 'rule' });
+      continue;
+    }
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
     if (heading) {
       flushAll();
       blocks.push({
         type: 'heading',
-        level: heading[1].length as 1 | 2 | 3,
+        level: heading[1].length as HeadingLevel,
         spans: parseInline(heading[2]),
       });
       continue;
@@ -145,6 +211,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
     if (listLine) {
       flushParagraph();
       flushQuote();
+      markers.push(listLine[1] ? listLine[1] + '.' : '•');
       listItems.push(listLine[2]);
       continue;
     }
@@ -167,7 +234,7 @@ export interface FormatResult {
   selection: TextSelection;
 }
 
-export type MarkdownFormatAction = 'bold' | 'italic' | 'code' | 'link' | 'heading' | 'list' | 'quote';
+export type MarkdownFormatAction = 'bold' | 'italic' | 'code' | 'link' | 'heading' | 'list' | 'quote' | 'strike' | 'highlight' | 'important' | 'task';
 
 function clampSelection(text: string, start: number, end: number): TextSelection {
   const a = Math.max(0, Math.min(text.length, Math.min(start, end)));
@@ -237,7 +304,7 @@ export function toggleLinePrefix(text: string, start: number, end: number, prefi
   const block = text.slice(lineStart, lineEnd);
   const lines = block.split('\n');
   const test = matcher ?? new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const allPrefixed = lines.every((l) => !l.trim() || test.test(l));
+  const allPrefixed = lines.some(l => test.test(l)) && lines.every((l) => !l.trim() || test.test(l));
   let deltaFirst = 0;
   const updated = lines.map((l, index) => {
     if (!l.trim() && lines.length > 1) return l;
@@ -264,6 +331,14 @@ export function toggleLinePrefix(text: string, start: number, end: number, prefi
 
 export function applyMarkdownFormat(action: MarkdownFormatAction, text: string, start: number, end: number): FormatResult {
   switch (action) {
+    case 'strike':
+      return applyInlineFormat(text, start, end, '~~', '~~', 'texto');
+    case 'highlight':
+      return applyInlineFormat(text, start, end, '==', '==', 'texto');
+    case 'important':
+      return toggleLinePrefix(text, start, end, '! ');
+    case 'task':
+      return toggleLinePrefix(text, start, end, '- [ ] ', /^\s*(?:[-*+]\s+)?\[[ xX]\]\s*/);
     case 'bold':
       return applyInlineFormat(text, start, end, '**', '**', 'texto');
     case 'italic':
