@@ -1,8 +1,9 @@
 import { newId } from '@/domain/ids';
 import { safeExtension } from '@/domain/contextPack';
-import { utf8Encode } from '@/domain/sha256';
-import { sanitizeStroke } from '@/domain/sketch';
-import type { Attachment, SketchDocument, SketchMeta, Stroke } from '@/domain/types';
+import { sha256Hex, utf8Encode } from '@/domain/sha256';
+import { commitSketchRevision } from '@/domain/sketchRevision';
+import { decodeStoredSketch } from '@/domain/sketch';
+import type { Attachment, SketchDocument, SketchMeta } from '@/domain/types';
 import {
   deleteAttachment,
   getSketchRecord,
@@ -15,7 +16,7 @@ import {
   availableDiskSpace,
   copyPickedFile,
   deleteRelativeFile,
-  readText,
+  readBytes,
   sketchSourceRelativePath,
   writeBytes,
 } from '@/infrastructure/files/fileStore';
@@ -60,6 +61,11 @@ export async function addPickedAttachment(
       throw new Error('No hay espacio suficiente en el dispositivo para guardar este adjunto. Tu texto sigue guardado.');
     }
     throw new Error('No se pudo guardar el adjunto. Tu texto sigue guardado; inténtalo de nuevo.');
+  }
+  // Pickers may omit size or report stale metadata; enforce the limit on actual bytes.
+  if (written.size > MAX_ATTACHMENT_BYTES) {
+    deleteRelativeFile(rel);
+    throw new Error('El archivo supera el máximo de 25 MB para adjuntos.');
   }
   const now = new Date().toISOString();
   const attachment: Attachment = {
@@ -115,74 +121,54 @@ export async function createSketchForNote(
   name?: string,
 ): Promise<{ attachment: Attachment; meta: SketchMeta }> {
   const id = newId('att');
-  const rel = sketchSourceRelativePath(workspaceId, id);
+  const rel = sketchSourceRelativePath(workspaceId, id + '.' + newId('rev'));
   const now = new Date().toISOString();
-  let written: { size: number; sha256: string };
-  try {
-    written = await writeBytes(rel, utf8Encode(sketchSourceJson(doc)));
-  } catch {
-    throw new Error('No se pudo guardar el boceto en el dispositivo.');
-  }
+  const bytes = utf8Encode(sketchSourceJson(doc));
+  const meta: SketchMeta = { attachmentId:id, formatVersion:1, sourceUri:rel, previewUri:null, width:doc.width, height:doc.height, updatedAt:now };
   const attachment: Attachment = {
-    id,
-    workspaceId,
-    noteId,
-    kind: 'sketch',
-    name: name?.trim().slice(0, 120) || defaultSketchName(),
-    mime: SKETCH_MIME,
-    size: written.size,
-    sha256: written.sha256,
-    localUri: rel,
-    altText: '',
-    createdAt: now,
+    id, workspaceId, noteId, kind:'sketch',
+    name: name?.trim().slice(0,120) || defaultSketchName(),
+    mime:SKETCH_MIME, size:bytes.length, sha256:sha256Hex(bytes), localUri:rel, altText:'', createdAt:now,
   };
-  try {
-    await insertSketchAttachment(attachment, {
-      formatVersion: 1,
-      sourceUri: rel,
-      previewUri: null,
-      width: doc.width,
-      height: doc.height,
-      updatedAt: now,
-    });
-    if (doc.elements.length) {
-      await saveSketchElements(id, workspaceId, { width: doc.width, height: doc.height }, doc.elements, written.size);
-    }
-  } catch (e) {
-    deleteRelativeFile(rel);
-    throw e instanceof Error ? e : new Error('No se pudo registrar el boceto.');
-  }
-  return {
-    attachment,
-    meta: { attachmentId: id, formatVersion: 1, sourceUri: rel, previewUri: null, width: doc.width, height: doc.height, updatedAt: now },
-  };
+  await commitSketchRevision(null, rel, bytes, {
+    write:writeBytes, read:readBytes, cleanup:deleteRelativeFile,
+    currentPath:async()=> (await getSketchRecord(id))?.meta.sourceUri ?? null,
+    publish:async()=> insertSketchAttachment(attachment,meta,doc.elements),
+  });
+  return {attachment,meta};
 }
 
 export async function loadSketchForEdit(attachmentId: string): Promise<{ attachment: Attachment; doc: SketchDocument } | null> {
-  const record = await getSketchRecord(attachmentId);
-  if (!record) return null;
-  let strokes: Stroke[] = [];
-  let width = record.meta.width;
-  let height = record.meta.height;
-  try {
-    const raw = JSON.parse(await readText(record.meta.sourceUri)) as Record<string, unknown>;
-    if (Array.isArray(raw.strokes)) {
-      strokes = raw.strokes.map((s, i) => sanitizeStroke(s, i)).filter((s): s is Stroke => !!s);
+  // A concurrent publish can retire the previous file between the database
+  // snapshot and the read. Retry once against the new pointer.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const record = await getSketchRecord(attachmentId);
+    if (!record) return null;
+    try {
+      const bytes = await readBytes(record.meta.sourceUri);
+      // Legacy edits did not update the hash; enforce it for versioned sources.
+      if (record.meta.sourceUri.includes('.rev_') && sha256Hex(bytes) !== record.attachment.sha256) throw new Error('Integridad del boceto inválida.');
+      const doc = decodeStoredSketch(new TextDecoder().decode(bytes), record.elements, record.meta.width, record.meta.height);
+      return { attachment: record.attachment, doc };
+    } catch {
+      const latest = await getSketchRecord(attachmentId);
+      if (attempt === 0 && latest && latest.meta.sourceUri !== record.meta.sourceUri) continue;
+      throw new Error('No se pudo leer el boceto sin riesgo de pérdida. El archivo original no se ha modificado.');
     }
-    if (typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width >= 100) width = raw.width;
-    if (typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height >= 100) height = raw.height;
-  } catch {
-    strokes = [];
   }
-  return {
-    attachment: record.attachment,
-    doc: { formatVersion: 1, width, height, strokes, elements: record.elements },
-  };
+  throw new Error('El boceto cambió durante la lectura. Intenta abrirlo de nuevo.');
 }
 
-/** Persiste trazos (archivo JSON) y elementos geométricos (SQLite) de forma coordinada. */
-export async function persistSketch(attachment: Attachment, doc: SketchDocument): Promise<void> {
+/** Writes a new source instead of overwriting the currently referenced file. */
+export async function persistSketch(attachment: Attachment, doc: SketchDocument): Promise<Attachment> {
   const bytes = utf8Encode(sketchSourceJson(doc));
-  const written = await writeBytes(attachment.localUri, bytes);
-  await saveSketchElements(attachment.id, attachment.workspaceId, { width: doc.width, height: doc.height }, doc.elements, written.size);
+  const next = sketchSourceRelativePath(attachment.workspaceId, attachment.id + '.' + newId('rev'));
+  const written = await commitSketchRevision(attachment.localUri, next, bytes, {
+    write: writeBytes, read: readBytes, cleanup: deleteRelativeFile,
+    currentPath: async () => (await getSketchRecord(attachment.id))?.meta.sourceUri ?? null,
+    publish: (sourceUri, info) => saveSketchElements(attachment.id, attachment.workspaceId,
+      { width: doc.width, height: doc.height }, doc.elements,
+      { previousUri: attachment.localUri, sourceUri, size: info.size, sha256: info.sha256 }),
+  });
+  return { ...attachment, localUri: next, size: written.size, sha256: written.sha256 };
 }

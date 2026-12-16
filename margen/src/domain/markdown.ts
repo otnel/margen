@@ -1,6 +1,6 @@
 // Markdown básico: parser seguro para vista previa y utilidades de formato.
 // No genera HTML ni interpreta HTML del usuario.
-import { parseMediaTokenLine } from './mediaTokens';
+import { parseMediaTokenLine, scanDocumentLines } from './mediaTokens';
 
 export interface InlineSpan {
   text: string;
@@ -66,7 +66,8 @@ export function parseInline(source: string): InlineSpan[] {
 }
 
 export function parseMarkdown(source: string): MarkdownBlock[] {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  const lines: Parameters<Parameters<typeof scanDocumentLines>[1]>[0][] = [];
+  scanDocumentLines(source, line => lines.push(line));
   const blocks: MarkdownBlock[] = [];
   let paragraph: string[] = [];
   let listItems: string[] = [];
@@ -97,10 +98,10 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
     flushQuote();
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine;
+  for (const item of lines) {
+    const line = item.line;
     if (code !== null) {
-      if (/^```/.test(line.trim())) {
+      if (item.kind === 'fence-close') {
         blocks.push({ type: 'code', text: code.join('\n') });
         code = null;
       } else {
@@ -108,7 +109,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       }
       continue;
     }
-    if (/^```/.test(line.trim())) {
+    if (item.kind === 'fence-open') {
       flushAll();
       code = [];
       continue;

@@ -1,30 +1,21 @@
+import { documentNewline, scanDocumentLines } from '../../domain/mediaTokens';
+
 /** Source ranges keep Markdown and line endings intact. Formatting is never serialized from a preview. */
 export interface SourceRange { start: number; end: number }
 
 export function markdownRanges(source: string): SourceRange[] {
   if (!source.length) return [{ start: 0, end: 0 }];
   const ranges: SourceRange[] = [];
-  let start = 0, offset = 0, fence: { marker: string; count: number } | null = null;
-  let lastContentEnd = 0;
-  for (const line of source.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g) ?? []) {
-    if (!line.length) continue;
-    const text = line.replace(/(?:\r\n|\n|\r)$/, '');
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
-    if (fence) {
-      if (marker && marker[1][0] === fence.marker && marker[1].length >= fence.count && !marker[2].trim()) fence = null;
-      lastContentEnd = offset + text.length;
-    } else if (marker) {
-      fence = { marker: marker[1][0], count: marker[1].length };
-      lastContentEnd = offset + text.length;
-    } else if (!text.trim()) {
+  let start = 0, lastContentEnd = 0;
+  scanDocumentLines(source, item => {
+    if (item.kind === 'text' && !item.line.trim()) {
       if (lastContentEnd > start) ranges.push({ start, end: lastContentEnd });
-      start = offset + line.length;
+      start = item.end;
       lastContentEnd = start;
     } else {
-      lastContentEnd = offset + text.length;
+      lastContentEnd = item.end - item.newline.length;
     }
-    offset += line.length;
-  }
+  });
   if (lastContentEnd > start) ranges.push({ start, end: lastContentEnd });
   return ranges.length ? ranges : [{ start: 0, end: source.length }];
 }
@@ -43,7 +34,7 @@ export function rangeFromAnchors(source: string, prefix: string, suffix: string)
 export function paragraphInsertion(source: string, offset: number, text: string): { source: string; range: SourceRange } {
   const at = Math.max(0, Math.min(source.length, offset));
   const before = source.slice(0, at), after = source.slice(at);
-  const newline = source.includes('\r\n') ? '\r\n' : source.includes('\n') ? '\n' : source.includes('\r') ? '\r' : '\n';
+  const newline = documentNewline(source);
   const prefix = !before || before.endsWith(newline+newline) ? '' : before.endsWith(newline) ? newline : newline+newline;
   const suffix = !after || after.startsWith(newline+newline) ? '' : after.startsWith(newline) ? newline : newline+newline;
   const start = at + prefix.length;

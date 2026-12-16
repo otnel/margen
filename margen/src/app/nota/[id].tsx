@@ -363,8 +363,12 @@ export default function NoteEditorScreen() {
       const docs: Record<string, SketchDocument> = {};
       for (const a of list) {
         if (a.kind === 'sketch') {
-          const rec = await loadSketchForEdit(a.id);
-          if (rec) docs[a.id] = rec.doc;
+          try {
+            const rec = await loadSketchForEdit(a.id);
+            if (rec) docs[a.id] = rec.doc;
+          } catch {
+            // The missing-preview state is explicit and other media remain available.
+          }
         }
       }
       if (!unmountedRef.current) setSketchDocs(docs);

@@ -302,7 +302,7 @@ export default function SketchEditorScreen() {
             att = created.attachment;
             attachmentRef.current = att;
           } else {
-            await persistSketch(att, target);
+            attachmentRef.current = await persistSketch(att, target);
           }
           if (!unmountedRef.current && !persistDesiredRef.current) {
             setSaveError(null);
@@ -327,8 +327,8 @@ export default function SketchEditorScreen() {
 
   const schedulePersist = useCallback((target: SketchDocument) => {
     persistDesiredRef.current = target;
-    void kickPersist().then(() => {
-      if (persistDesiredRef.current && !persistWorkerRef.current) void kickPersist();
+    void kickPersist().then(ok => {
+      if (ok && persistDesiredRef.current && !persistWorkerRef.current) void kickPersist();
     });
   }, [kickPersist]);
 

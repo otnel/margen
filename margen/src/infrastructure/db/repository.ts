@@ -946,7 +946,7 @@ export interface StoredSketch {
   elements: GeometryElement[];
 }
 
-export async function insertSketchAttachment(attachment: Attachment, meta: Omit<SketchMeta, 'attachmentId'>): Promise<void> {
+export async function insertSketchAttachment(attachment: Attachment, meta: Omit<SketchMeta, 'attachmentId'>, elements: GeometryElement[] = []): Promise<void> {
   const db = getDb();
   await db.withExclusiveTransactionAsync(async (txn) => {
     const note = await txn.getFirstAsync<{ workspace_id: string }>('SELECT workspace_id FROM notes WHERE id = ? AND deleted_at IS NULL', [attachment.noteId]);
@@ -971,7 +971,17 @@ export async function insertSketchAttachment(attachment: Attachment, meta: Omit<
       'INSERT INTO sketches (attachment_id, format_version, source_uri, preview_uri, width, height, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [attachment.id, meta.formatVersion, meta.sourceUri, meta.previewUri, meta.width, meta.height, meta.updatedAt],
     );
+    for (const [z, el] of elements.entries()) {
+      await txn.runAsync('INSERT INTO geometry_elements (id, sketch_id, type, params_json, style_json, z, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [el.id, attachment.id, el.type, JSON.stringify(sketchGeometryParams(el)), '{}', z, 1, meta.updatedAt, meta.updatedAt]);
+    }
   });
+}
+
+function sketchGeometryParams(el: GeometryElement): Record<string, number> {
+  if (el.type === 'segment') return { x1: el.x1, y1: el.y1, x2: el.x2, y2: el.y2 };
+  if (el.type === 'circle') return { cx: el.cx, cy: el.cy, r: el.r };
+  return { cx: el.cx, cy: el.cy, r: el.r, startRad: el.startRad, sweepRad: el.sweepRad };
 }
 
 function elementFromRow(row: ElementRow): GeometryElement | null {
@@ -984,30 +994,34 @@ function elementFromRow(row: ElementRow): GeometryElement | null {
 }
 
 export async function getSketchRecord(attachmentId: string): Promise<StoredSketch | null> {
-  const db = getDb();
-  const attRow = await db.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
-  if (!attRow) return null;
-  const sketchRow = await db.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
-  if (!sketchRow) return null;
-  const elementRows = await db.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
-  const elements: GeometryElement[] = [];
-  for (const row of elementRows) {
-    const el = elementFromRow(row);
-    if (el) elements.push(el);
-  }
-  return {
-    attachment: mapAttachment(attRow),
-    meta: {
-      attachmentId: sketchRow.attachment_id,
-      formatVersion: sketchRow.format_version,
-      sourceUri: sketchRow.source_uri,
-      previewUri: sketchRow.preview_uri,
-      width: sketchRow.width,
-      height: sketchRow.height,
-      updatedAt: sketchRow.updated_at,
-    },
-    elements,
-  };
+  let result: StoredSketch | null = null;
+  await getDb().withExclusiveTransactionAsync(async db => {
+    const attRow = await db.getFirstAsync<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', [attachmentId]);
+    if (!attRow) return;
+    const sketchRow = await db.getFirstAsync<SketchRow>('SELECT * FROM sketches WHERE attachment_id = ?', [attachmentId]);
+    if (!sketchRow) return;
+    const elementRows = await db.getAllAsync<ElementRow>('SELECT * FROM geometry_elements WHERE sketch_id = ? ORDER BY z ASC, rowid ASC', [attachmentId]);
+    const elements: GeometryElement[] = [];
+    for (const row of elementRows) {
+      const el = elementFromRow(row);
+      if (!el) throw new Error('El boceto contiene geometría dañada.');
+      elements.push(el);
+    }
+    result = {
+      attachment: mapAttachment(attRow),
+      meta: {
+        attachmentId: sketchRow.attachment_id,
+        formatVersion: sketchRow.format_version,
+        sourceUri: sketchRow.source_uri,
+        previewUri: sketchRow.preview_uri,
+        width: sketchRow.width,
+        height: sketchRow.height,
+        updatedAt: sketchRow.updated_at,
+      },
+      elements,
+    };
+  });
+  return result;
 }
 
 /**
@@ -1019,17 +1033,18 @@ export async function saveSketchElements(
   workspaceId: string,
   meta: { width: number; height: number },
   elements: GeometryElement[],
-  size: number,
+  revision: { previousUri: string; sourceUri: string; size: number; sha256: string },
 ): Promise<void> {
   const db = getDb();
   const now = nowIso();
   await db.withExclusiveTransactionAsync(async (txn) => {
-    const sketch = await txn.getFirstAsync<{ attachment_id: string; workspace_id: string }>(
-      'SELECT s.attachment_id, a.workspace_id FROM sketches s JOIN attachments a ON a.id = s.attachment_id WHERE s.attachment_id = ?',
+    const sketch = await txn.getFirstAsync<{ attachment_id: string; workspace_id: string; source_uri: string; local_uri: string }>(
+      'SELECT s.attachment_id, a.workspace_id, s.source_uri, a.local_uri FROM sketches s JOIN attachments a ON a.id = s.attachment_id WHERE s.attachment_id = ?',
       [attachmentId],
     );
     if (!sketch || sketch.workspace_id !== workspaceId) throw new Error('El boceto no pertenece a este espacio.');
-    await txn.runAsync('UPDATE sketches SET width = ?, height = ?, updated_at = ? WHERE attachment_id = ?', [meta.width, meta.height, now, attachmentId]);
+    if (sketch.source_uri !== revision.previousUri || sketch.local_uri !== revision.previousUri) throw new Error('El boceto cambió. Vuelve a abrirlo antes de guardar.');
+    await txn.runAsync('UPDATE sketches SET width = ?, height = ?, source_uri = ?, updated_at = ? WHERE attachment_id = ?', [meta.width, meta.height, revision.sourceUri, now, attachmentId]);
     const previousRows = await txn.getAllAsync<{ id: string; revision: number; created_at: string }>(
       'SELECT id, revision, created_at FROM geometry_elements WHERE sketch_id = ?',
       [attachmentId],
@@ -1039,17 +1054,14 @@ export async function saveSketchElements(
     let z = 0;
     for (const el of elements) {
       const prev = previous.get(el.id);
-      let params: Record<string, number>;
-      if (el.type === 'segment') params = { x1: el.x1, y1: el.y1, x2: el.x2, y2: el.y2 };
-      else if (el.type === 'circle') params = { cx: el.cx, cy: el.cy, r: el.r };
-      else params = { cx: el.cx, cy: el.cy, r: el.r, startRad: el.startRad, sweepRad: el.sweepRad };
+      const params = sketchGeometryParams(el);
       await txn.runAsync(
         'INSERT INTO geometry_elements (id, sketch_id, type, params_json, style_json, z, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [el.id, attachmentId, el.type, JSON.stringify(params), '{}', z, (prev?.revision ?? 0) + 1, prev?.created_at ?? now, now],
       );
       z += 1;
     }
-    await txn.runAsync('UPDATE attachments SET size = ? WHERE id = ? AND workspace_id = ?', [Math.max(0, Math.round(size)), attachmentId, workspaceId]);
+    await txn.runAsync('UPDATE attachments SET size = ?, sha256 = ?, local_uri = ? WHERE id = ? AND workspace_id = ?', [revision.size, revision.sha256, revision.sourceUri, attachmentId, workspaceId]);
   });
 }
 
