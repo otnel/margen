@@ -74,3 +74,29 @@ export function noteRowAccessibilityLabel(entry: OutlineEntry, attachmentCount =
     : '';
   return `${entry.title}. ${formatConnectionCount(entry.connectionCount)}.${attachments}`;
 }
+
+/** Confirmación al quitar una conexión: aclara que las notas no se eliminan. */
+export function edgeRemovalConfirmMessage(description: string): string {
+  return `¿Quitar "${description}"? Las notas no se eliminan; solo se retira la conexión.`;
+}
+
+function errorDetail(error: unknown): string {
+  if (!(error instanceof Error)) return '';
+  return error.message.trim().replace(/[.\s]+$/, '');
+}
+
+/** Error persistente del diálogo cuando el repositorio no pudo quitar la conexión. */
+export function edgeRemovalErrorMessage(error: unknown): string {
+  const detail = errorDetail(error);
+  return detail
+    ? `No se pudo quitar la conexión: ${detail}. Intenta de nuevo.`
+    : 'No se pudo quitar la conexión. Intenta de nuevo.';
+}
+
+/** Error cuando la conexión ya se quitó pero la lista no pudo refrescarse. */
+export function edgeRefreshErrorMessage(error: unknown): string {
+  const detail = errorDetail(error);
+  return detail
+    ? `La conexión se quitó, pero no se pudo actualizar la lista: ${detail}. Intenta de nuevo.`
+    : 'La conexión se quitó, pero no se pudo actualizar la lista. Intenta de nuevo.';
+}

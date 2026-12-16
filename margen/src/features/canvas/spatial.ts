@@ -71,6 +71,61 @@ export function queryRectGrid(grid: RectGrid, area: Rect): RectEntry[] {
 }
 
 const CELL = 512;
+
+interface CachedRectEntry {
+  body: string;
+  attachmentCount: number;
+  imageUri: string | null | undefined;
+  hasSketch: boolean | undefined;
+  sketchAttachmentId: string | null | undefined;
+  x: number;
+  y: number;
+  height: number;
+  rx: number;
+  ry: number;
+  rw: number;
+  rh: number;
+}
+
+// WeakMap keyed by note object: repeated index/group passes over the same notes
+// reuse the measured footprint; mutating content or placement invalidates it.
+const NOTE_RECT_CACHE = new WeakMap<NoteWithPlacement, CachedRectEntry>();
+
+/** Same footprint as `rectForNote(note)` (default detail level), cached per note object. */
+function measuredRect(note: NoteWithPlacement): Rect {
+  const cached = NOTE_RECT_CACHE.get(note);
+  const p = note.placement;
+  if (
+    cached &&
+    cached.body === note.body &&
+    cached.attachmentCount === note.attachmentCount &&
+    cached.imageUri === note.imageUri &&
+    cached.hasSketch === note.hasSketch &&
+    cached.sketchAttachmentId === note.sketchAttachmentId &&
+    cached.x === p.x &&
+    cached.y === p.y &&
+    cached.height === p.height
+  ) {
+    return { x: cached.rx, y: cached.ry, w: cached.rw, h: cached.rh };
+  }
+  const rect = rectForNote(note);
+  NOTE_RECT_CACHE.set(note, {
+    body: note.body,
+    attachmentCount: note.attachmentCount,
+    imageUri: note.imageUri,
+    hasSketch: note.hasSketch,
+    sketchAttachmentId: note.sketchAttachmentId,
+    x: p.x,
+    y: p.y,
+    height: p.height,
+    rx: rect.x,
+    ry: rect.y,
+    rw: rect.w,
+    rh: rect.h,
+  });
+  return rect;
+}
+
 export interface SpatialIndex {
   cells: Map<string, NoteWithPlacement[]>;
   large: NoteWithPlacement[];
@@ -81,16 +136,20 @@ export function indexNotes(notes: NoteWithPlacement[]): SpatialIndex {
   const cells = new Map<string, NoteWithPlacement[]>();
   const large: NoteWithPlacement[] = [];
   const rects = new Map<string, Rect>();
-  for (const note of notes) {
-    const r = rectForNote(note);
-    rects.set(note.id,r);
+  for (let i = 0; i < notes.length; i += 1) {
+    const note = notes[i];
+    const r = measuredRect(note);
+    rects.set(note.id, r);
     const x0 = Math.floor(r.x / CELL), x1 = Math.floor((r.x + r.w) / CELL);
     const y0 = Math.floor(r.y / CELL), y1 = Math.floor((r.y + r.h) / CELL);
     if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) { large.push(note); continue; }
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-      const key = x + ':' + y;
-      const bucket = cells.get(key);
-      if (bucket) bucket.push(note); else cells.set(key, [note]);
+    for (let x = x0; x <= x1; x++) {
+      const prefix = x + ':';
+      for (let y = y0; y <= y1; y++) {
+        const key = prefix + y;
+        const bucket = cells.get(key);
+        if (bucket) bucket.push(note); else cells.set(key, [note]);
+      }
     }
   }
   return { cells, large, all: notes, rects };
@@ -111,21 +170,23 @@ export function queryNotes(index: SpatialIndex, rect: Rect): NoteWithPlacement[]
 export interface SpatialGroup { id: string; x: number; y: number; count: number; representative: NoteWithPlacement; rect: Rect }
 export const OVERVIEW_CELL = 768;
 export function groupKey(note: NoteWithPlacement, cell = OVERVIEW_CELL): string {
-  const r = rectForNote(note);
+  const r = measuredRect(note);
   return Math.floor((r.x + r.w / 2) / cell) + ':' + Math.floor((r.y + r.h / 2) / cell);
 }
 
 export function groupNotes(notes: NoteWithPlacement[], cell = OVERVIEW_CELL): SpatialGroup[] {
   const groups = new Map<string, SpatialGroup>();
-  for (const n of notes) {
-    const r = rectForNote(n);
+  for (let i = 0; i < notes.length; i += 1) {
+    const n = notes[i];
+    const r = measuredRect(n);
     const ix = Math.floor((r.x + r.w / 2) / cell), iy = Math.floor((r.y + r.h / 2) / cell);
-    const id = groupKey(n, cell);
+    const id = ix + ':' + iy;
     const g = groups.get(id);
     if (g) {
       g.count++;
-      const x = Math.min(g.rect.x, r.x), y = Math.min(g.rect.y, r.y);
-      g.rect = { x, y, w: Math.max(g.rect.x + g.rect.w, r.x + r.w) - x, h: Math.max(g.rect.y + g.rect.h, r.y + r.h) - y };
+      const prev = g.rect;
+      const x = Math.min(prev.x, r.x), y = Math.min(prev.y, r.y);
+      g.rect = { x, y, w: Math.max(prev.x + prev.w, r.x + r.w) - x, h: Math.max(prev.y + prev.h, r.y + r.h) - y };
     } else groups.set(id, { id, x: (ix + 0.5) * cell, y: (iy + 0.5) * cell, count: 1, representative: n, rect: r });
   }
   return [...groups.values()];
@@ -172,7 +233,12 @@ export function nearestEdge(
 export interface OverviewEdge { source: string; target: string; count: number }
 /** Aggregate confirmed links between regions, keeping groups spatially stable. */
 export function groupConnections(notes: NoteWithPlacement[], edges: Edge[], cell = OVERVIEW_CELL): OverviewEdge[] {
-  const keys = new Map(notes.map(n => [n.id, groupKey(n, cell)]));
+  const keys = new Map<string, string>();
+  for (let i = 0; i < notes.length; i += 1) {
+    const n = notes[i];
+    const r = measuredRect(n);
+    keys.set(n.id, Math.floor((r.x + r.w / 2) / cell) + ':' + Math.floor((r.y + r.h / 2) / cell));
+  }
   const groups = new Map<string, OverviewEdge>();
   for (const e of edges) {
     const a = keys.get(e.sourceId), b = keys.get(e.targetId);

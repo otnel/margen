@@ -208,7 +208,8 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       blocks.push({ type: 'rule' });
       continue;
     }
-    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+    // CommonMark: closing '#' run only counts when preceded by whitespace.
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
     if (heading) {
       flushAll();
       blocks.push({
@@ -486,6 +487,15 @@ export function applyInlineFormat(
         removeLead = before.length;
         removeTrail = before.length;
       }
+    } else if (
+      !emphasis &&
+      openRun === '' &&
+      closeRun === '' &&
+      lead === before.length &&
+      trail === after.length
+    ) {
+      removeLead = lead;
+      removeTrail = trail;
     }
     if (removeLead > 0 || removeTrail > 0) {
       const inner = selected.slice(removeLead, selected.length - removeTrail);

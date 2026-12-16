@@ -1,7 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text } from 'react-native';
-import { useTheme } from '@/design/theme';
-import { IconButton } from './buttons';
+import { ModalHeader } from './ModalHeader';
 import { ModalSurface } from './ModalSurface';
 
 interface CenteredModalProps {
@@ -15,8 +13,6 @@ interface CenteredModalProps {
 
 /** Diálogo modal centrado y accesible para opciones y formularios breves. */
 export function CenteredModal({ visible, title, onClose, children, footer, testID }: CenteredModalProps) {
-  const theme = useTheme();
-  const c = theme.colors;
   return (
     <ModalSurface
       variant="dialog"
@@ -24,24 +20,9 @@ export function CenteredModal({ visible, title, onClose, children, footer, testI
       onClose={onClose}
       footer={footer}
       testID={testID}
-      contentStyle={styles.content}
-      header={
-        <>
-          <Text
-            style={[theme.typography.sheetTitle, { color: c.text, flex: 1 }]}
-            accessibilityRole="header"
-          >
-            {title}
-          </Text>
-          <IconButton icon="close" label="Cerrar" onPress={onClose} size={44} />
-        </>
-      }
+      header={<ModalHeader title={title} onClose={onClose} />}
     >
       {children}
     </ModalSurface>
   );
 }
-
-const styles = StyleSheet.create({
-  content: { paddingTop: 14, paddingBottom: 18 },
-});

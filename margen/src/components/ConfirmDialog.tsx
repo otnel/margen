@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { spacing } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { Button } from './buttons';
 import { ModalSurface } from './ModalSurface';
@@ -37,6 +38,8 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { width } = useWindowDimensions();
+  const stacked = width < 360;
   const showCancel = cancelLabel !== null;
   return (
     <ModalSurface
@@ -55,9 +58,7 @@ export function ConfirmDialog({
         {title}
       </Text>
       {message ? (
-        <Text style={[theme.typography.noteBody, { color: c.muted, fontSize: 15, lineHeight: 22 }]}>
-          {message}
-        </Text>
+        <Text style={[theme.typography.noteBody, { color: c.muted }]}>{message}</Text>
       ) : null}
       {error ? (
         <Text
@@ -67,14 +68,14 @@ export function ConfirmDialog({
           {error}
         </Text>
       ) : null}
-      <View style={styles.actions}>
+      <View style={[styles.actions, stacked ? styles.actionsStacked : null]}>
         {showCancel ? (
           <Button
             label={cancelLabel}
             variant="secondary"
             onPress={onCancel}
             disabled={busy}
-            style={styles.actionButton}
+            style={stacked ? undefined : styles.actionButton}
             testID={testID ? `${testID}-cancel` : undefined}
           />
         ) : null}
@@ -83,7 +84,7 @@ export function ConfirmDialog({
           variant={destructive ? 'danger' : 'primary'}
           onPress={onConfirm}
           loading={busy}
-          style={styles.actionButton}
+          style={stacked ? undefined : styles.actionButton}
           testID={testID ? `${testID}-confirm` : undefined}
         />
       </View>
@@ -92,7 +93,13 @@ export function ConfirmDialog({
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 20, gap: 10 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.xl,
+    gap: spacing.md,
+  },
+  actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+  actionsStacked: { flexDirection: 'column' },
   actionButton: { flex: 1 },
 });

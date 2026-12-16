@@ -1,0 +1,137 @@
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { Sheet } from '@/components/Sheet';
+import { RowAction } from '@/components/buttons';
+import { useTheme } from '@/design/theme';
+import type { Attachment } from '@/domain/types';
+
+export type EditorSheetName = 'menu' | 'connect' | 'retained-media' | null;
+
+export interface NoteMenuSheetProps {
+  sheet: EditorSheetName;
+  previewMode: boolean;
+  sourceMode: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  retainedMedia: Attachment[];
+  onClose: () => void;
+  onTogglePreview: () => void;
+  onFormat: () => void;
+  onToggleSource: () => void;
+  onFinishBlock: () => void;
+  onImage: () => void;
+  onFile: () => void;
+  onSketch: () => void;
+  onConnect: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onOpenRetained: () => void;
+  onDelete: () => void;
+  onRecover: (att: Attachment) => void;
+  onPurge: (att: Attachment) => void;
+}
+
+/** Menú «Nota» y hoja de medios retirados, en superficies nativas propias. */
+export function NoteMenuSheet({
+  sheet,
+  previewMode,
+  sourceMode,
+  canUndo,
+  canRedo,
+  retainedMedia,
+  onClose,
+  onTogglePreview,
+  onFormat,
+  onToggleSource,
+  onFinishBlock,
+  onImage,
+  onFile,
+  onSketch,
+  onConnect,
+  onUndo,
+  onRedo,
+  onOpenRetained,
+  onDelete,
+  onRecover,
+  onPurge,
+}: NoteMenuSheetProps) {
+  const theme = useTheme();
+  const c = theme.colors;
+  return (
+    <>
+      <Sheet visible={sheet === 'menu'} title="Nota" onClose={onClose}>
+        <View>
+          <RowAction
+            icon="eye"
+            label={previewMode ? 'Volver a edición' : 'Vista previa'}
+            description={previewMode ? 'Seguir escribiendo en Markdown' : 'Leer la nota con formato renderizado'}
+            onPress={onTogglePreview}
+          />
+          {!previewMode ? (
+            <>
+              <RowAction label="Formato de texto" description="Encabezados, listas, énfasis y enlaces" onPress={onFormat} />
+              <RowAction
+                icon="edit"
+                label={sourceMode ? 'Edición por bloques' : 'Editar Markdown completo'}
+                description="Conserva el texto original y su sintaxis"
+                onPress={onToggleSource}
+              />
+              {!sourceMode ? (
+                <RowAction icon="check" label="Finalizar edición de bloque" onPress={onFinishBlock} />
+              ) : null}
+              <RowAction icon="image" label="Insertar imagen" onPress={onImage} />
+              <RowAction icon="file" label="Insertar archivo" onPress={onFile} />
+              <RowAction icon="sketch" label="Dibujar" onPress={onSketch} />
+              <RowAction icon="link" label="Conectar" onPress={onConnect} />
+            </>
+          ) : null}
+          <RowAction
+            icon="undo"
+            label="Deshacer"
+            description="Revierte el último cambio del documento"
+            disabled={!canUndo}
+            onPress={onUndo}
+          />
+          <RowAction
+            icon="redo"
+            label="Rehacer"
+            description="Reaplica el último cambio deshecho"
+            disabled={!canRedo}
+            onPress={onRedo}
+          />
+          {retainedMedia.length > 0 ? (
+            <RowAction
+              icon="file"
+              label="Medios retirados"
+              description={`${retainedMedia.length} · Recuperar o eliminar definitivamente`}
+              onPress={onOpenRetained}
+            />
+          ) : null}
+          <RowAction
+            icon="trash"
+            label="Eliminar nota"
+            description="Quita también sus conexiones y adjuntos"
+            destructive
+            onPress={onDelete}
+          />
+        </View>
+      </Sheet>
+
+      <Sheet visible={sheet === 'retained-media'} title="Medios retirados" onClose={onClose}>
+        <Text style={[theme.typography.metadata, { color: c.muted }]}>
+          Se conservan en el dispositivo hasta que decidas eliminarlos. No forman parte de los paquetes de contexto exportados.
+        </Text>
+        {retainedMedia.map(att => (
+          <View
+            key={att.id}
+            style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.divider, paddingBottom: 8 }}
+          >
+            <Text style={[theme.typography.label, { color: c.text }]} numberOfLines={2}>{att.name}</Text>
+            <RowAction icon="undo" label="Recuperar" onPress={() => onRecover(att)} />
+            <RowAction icon="trash" label="Eliminar definitivamente" destructive onPress={() => onPurge(att)} />
+          </View>
+        ))}
+      </Sheet>
+    </>
+  );
+}

@@ -1,7 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
-import { useTheme } from '@/design/theme';
-import { IconButton } from './buttons';
+import { ModalHeader } from './ModalHeader';
 import { ModalSurface } from './ModalSurface';
 
 interface SheetProps {
@@ -16,8 +14,6 @@ interface SheetProps {
 
 /** Hoja inferior accesible: superficie propia con gesto de arrastre, sin menús nativos. */
 export function Sheet({ visible, title, onClose, children, footer, scroll = true, testID }: SheetProps) {
-  const theme = useTheme();
-  const c = theme.colors;
   return (
     <ModalSurface
       variant="sheet"
@@ -26,17 +22,7 @@ export function Sheet({ visible, title, onClose, children, footer, scroll = true
       scroll={scroll}
       footer={footer}
       testID={testID}
-      header={
-        <>
-          <Text
-            style={[theme.typography.sheetTitle, { color: c.text, flex: 1 }]}
-            accessibilityRole="header"
-          >
-            {title}
-          </Text>
-          <IconButton icon="close" label="Cerrar" onPress={onClose} size={44} />
-        </>
-      }
+      header={<ModalHeader title={title} onClose={onClose} />}
     >
       {children}
     </ModalSurface>

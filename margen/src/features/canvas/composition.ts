@@ -26,10 +26,23 @@ function pushSpanLines(lines: InlineSpan[][], spans: InlineSpan[]): void {
   flush();
 }
 
+const CANVAS_TEXT_LIMIT = 4096;
+const MAX_CANVAS_TEXT_CACHE = 1000;
+const CANVAS_TEXT_CACHE = new Map<string, { title: InlineSpan[]; excerpt: InlineSpan[] }>();
+
 /** Limit rich text to the first visible rows. The full source stays in the editor. */
 export function canvasText(body: string, kind: NoteCompositionKind) {
+  const source = body.slice(0, CANVAS_TEXT_LIMIT);
+  const cacheKey = kind + ' ' + source;
+  const cached = CANVAS_TEXT_CACHE.get(cacheKey);
+  if (cached) {
+    // Refresh recency so recently visible notes stay cached.
+    CANVAS_TEXT_CACHE.delete(cacheKey);
+    CANVAS_TEXT_CACHE.set(cacheKey, cached);
+    return cached;
+  }
   const lines: InlineSpan[][] = [];
-  for (const block of parseMarkdown(body.slice(0, 4096))) {
+  for (const block of parseMarkdown(source)) {
     if (block.type === 'media') continue;
     if (block.type === 'rule') continue;
     if (block.type === 'list') {
@@ -48,8 +61,16 @@ export function canvasText(body: string, kind: NoteCompositionKind) {
   }
   const join = (rows: InlineSpan[][]) => rows.slice(0, 8).flatMap((line, i) => i ? [{ text: '\n' }, ...line] : line);
   // Heading and prose separate a title line from the multi-line excerpt.
-  if (kind === 'heading' || kind === 'prose') return { title: lines[0] ?? [], excerpt: join(lines.slice(1)) };
-  return { title: join(lines), excerpt: [] };
+  const result = kind === 'heading' || kind === 'prose'
+    ? { title: lines[0] ?? [], excerpt: join(lines.slice(1)) }
+    : { title: join(lines), excerpt: [] };
+  CANVAS_TEXT_CACHE.set(cacheKey, result);
+  while (CANVAS_TEXT_CACHE.size > MAX_CANVAS_TEXT_CACHE) {
+    const oldest = CANVAS_TEXT_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    CANVAS_TEXT_CACHE.delete(oldest);
+  }
+  return result;
 }
 
 /**
@@ -117,6 +138,7 @@ const PARAGRAPH_BLOCK_START = /^\s{0,3}(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|~~~|[
  * the remaining text (excerpt), matching the prose composition class.
  */
 function splitMultilineParagraph(body: string): { title: string; excerpt: string } | null {
+  if (!body.includes('\n')) return null;
   const lines = body.split(/\r?\n/);
   let start = 0;
   while (start < lines.length && !lines[start].trim()) start += 1;
@@ -132,7 +154,79 @@ function splitMultilineParagraph(body: string): { title: string; excerpt: string
   return { title, excerpt };
 }
 
+interface CachedCompositionEntry {
+  body: string;
+  attachmentCount: number;
+  imageUri: string | null | undefined;
+  hasSketch: boolean | undefined;
+  sketchAttachmentId: string | null | undefined;
+  value: NoteComposition;
+}
+
+// Object-keyed WeakMap handles repeated calls with the same note object (index,
+// grouping, routes) in O(1) without retaining discarded notes. The bounded LRU
+// keyed by content covers callers that build a fresh input object per call.
+const COMPOSITION_OBJECT_CACHE = new WeakMap<object, CachedCompositionEntry>();
+const COMPOSITION_TEXT_CACHE = new Map<string, NoteComposition>();
+const MAX_COMPOSITION_CACHE = 5000;
+const MAX_COMPOSITION_KEY_BODY = 4096;
+
+function compositionMatches(entry: CachedCompositionEntry, note: NoteCompositionInput): boolean {
+  return entry.body === note.body
+    && entry.attachmentCount === note.attachmentCount
+    && entry.imageUri === note.imageUri
+    && entry.hasSketch === note.hasSketch
+    && entry.sketchAttachmentId === note.sketchAttachmentId;
+}
+
+function compositionEntry(note: NoteCompositionInput, value: NoteComposition): CachedCompositionEntry {
+  return {
+    body: note.body,
+    attachmentCount: note.attachmentCount,
+    imageUri: note.imageUri,
+    hasSketch: note.hasSketch,
+    sketchAttachmentId: note.sketchAttachmentId,
+    value,
+  };
+}
+
+function compositionKey(note: NoteCompositionInput): string | null {
+  // Only content that affects the result: attachment presence, not URIs.
+  if (note.body.length > MAX_COMPOSITION_KEY_BODY) return null;
+  return `${note.attachmentCount}|${note.hasSketch ? 1 : 0}|${note.imageUri ? 1 : 0}|${note.sketchAttachmentId ? 1 : 0} ${note.body}`;
+}
+
+function rememberComposition(note: NoteCompositionInput, key: string | null, value: NoteComposition): NoteComposition {
+  COMPOSITION_OBJECT_CACHE.set(note, compositionEntry(note, value));
+  if (key !== null) {
+    if (COMPOSITION_TEXT_CACHE.has(key)) COMPOSITION_TEXT_CACHE.delete(key);
+    COMPOSITION_TEXT_CACHE.set(key, value);
+    while (COMPOSITION_TEXT_CACHE.size > MAX_COMPOSITION_CACHE) {
+      const oldest = COMPOSITION_TEXT_CACHE.keys().next().value;
+      if (oldest === undefined) break;
+      COMPOSITION_TEXT_CACHE.delete(oldest);
+    }
+  }
+  return value;
+}
+
 export function composeNote(note: NoteCompositionInput): NoteComposition {
+  const cached = COMPOSITION_OBJECT_CACHE.get(note);
+  if (cached && compositionMatches(cached, note)) return cached.value;
+  const key = compositionKey(note);
+  if (key !== null) {
+    const textCached = COMPOSITION_TEXT_CACHE.get(key);
+    if (textCached) {
+      COMPOSITION_TEXT_CACHE.delete(key);
+      COMPOSITION_TEXT_CACHE.set(key, textCached);
+      COMPOSITION_OBJECT_CACHE.set(note, compositionEntry(note, textCached));
+      return textCached;
+    }
+  }
+  return rememberComposition(note, key, buildComposition(note));
+}
+
+function buildComposition(note: NoteCompositionInput): NoteComposition {
   const summary = deriveSummary(note.body, 140, 240);
   const trimmed = note.body.trim();
   const hasImage = !!note.imageUri;

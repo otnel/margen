@@ -262,9 +262,12 @@ describe('bocetos: bounds con margen, viewBox y validación', () => {
     expect(b.minY).toBeCloseTo(375.2);
     expect(b.maxX).toBeCloseTo(624.8);
     expect(b.maxY).toBeCloseTo(524.8);
-    expect(paddedSketchBounds(doc, 0)).toEqual(sketchBounds(doc));
-    expect(paddedSketchBounds(doc, Number.NaN)).toEqual(sketchBounds(doc));
-    expect(paddedSketchBounds(doc, -2)).toEqual(sketchBounds(doc));
+    const sb = sketchBounds(doc);
+    expect(sb).not.toBeNull();
+    if (!sb) throw new Error('Expected sketch bounds');
+    expect(paddedSketchBounds(doc, 0)).toEqual(sb);
+    expect(paddedSketchBounds(doc, Number.NaN)).toEqual(sb);
+    expect(paddedSketchBounds(doc, -2)).toEqual(sb);
   });
   test('parseViewBox, formatViewBox y resolveSketchViewBox', () => {
     expect(parseViewBox('0 0 1000 1000')).toEqual({ minX: 0, minY: 0, maxX: 1000, maxY: 1000 });

@@ -3,6 +3,7 @@ import { PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react
 import { Image } from 'expo-image';
 import { Icon } from '@/components/Icon';
 import type { Theme } from '@/design/theme';
+import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import type { Attachment, SketchDocument } from '@/domain/types';
 import { relativeToUri } from '@/infrastructure/files/fileStore';
 import { clampWidthScale } from '@/domain/mediaTokens';
@@ -40,7 +41,10 @@ export function NativeMediaBlock({
   const scale = selected && !readOnly ? draftScale ?? committedScale : committedScale;
   const width = Math.min(mediaWidth, Math.max(1, Math.round(mediaWidth * scale)));
   const resizing = useRef<{ start: number; available: number; cancelled: boolean } | null>(null);
-  const targetSize = Platform.OS === 'android' ? 48 : 44;
+  const targetSize = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
+  const selectHint = selected
+    ? 'Toca de nuevo para abrir'
+    : 'Toca para seleccionar y mostrar las herramientas';
   const resize = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -122,10 +126,11 @@ export function NativeMediaBlock({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Archivo: ${attachment.name}`}
-          accessibilityHint="Toca para seleccionar y mostrar las herramientas"
+          accessibilityHint={selectHint}
           accessibilityState={{ selected }}
           onPress={handlePress}
-          style={styles.filePress}
+          android_ripple={{ color: c.subtle }}
+          style={({ pressed }) => [styles.filePress, pressed && !selected ? { backgroundColor: c.subtle } : null]}
         >
           {row}
         </Pressable>
@@ -154,10 +159,11 @@ export function NativeMediaBlock({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Boceto"
-          accessibilityHint="Toca para seleccionar y mostrar las herramientas"
+          accessibilityHint={selectHint}
           accessibilityState={{ selected }}
           onPress={handlePress}
-          style={styles.mediaPress}
+          android_ripple={{ color: c.subtle }}
+          style={({ pressed }) => [styles.mediaPress, pressed && !selected ? { opacity: controlPressedOpacity } : null]}
         >
           {visual}
         </Pressable>
@@ -196,10 +202,11 @@ export function NativeMediaBlock({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={attachment.altText || 'Imagen adjunta'}
-        accessibilityHint="Toca para seleccionar y mostrar las herramientas"
+        accessibilityHint={selectHint}
         accessibilityState={{ selected }}
         onPress={handlePress}
-        style={styles.mediaPress}
+        android_ripple={{ color: c.subtle }}
+        style={({ pressed }) => [styles.mediaPress, pressed && !selected ? { opacity: controlPressedOpacity } : null]}
       >
         {image}
       </Pressable>
@@ -214,6 +221,6 @@ const styles = StyleSheet.create({
   mediaWrap: { alignItems: 'flex-start' },
   mediaPress: { alignSelf: 'flex-start' },
   resizeTarget: { position:'absolute', justifyContent:'center', alignItems:'flex-end', zIndex:1 },
-  filePress: { minHeight: Platform.OS === 'android' ? 48 : 44, justifyContent: 'center' },
-  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6 },
+  filePress: { minHeight: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, minWidth: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, justifyContent: 'center' },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: Platform.OS === 'android' ? touchTargetAndroid : touchTarget, paddingVertical: 6 },
 });

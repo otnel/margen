@@ -1,0 +1,452 @@
+import { useCallback } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { useRouter } from 'expo-router';
+import type { ConfirmOptions, NoticeOptions } from '@/components/Dialog';
+import type { ToastOptions } from '@/components/Toast';
+import { newId } from '@/domain/ids';
+import { canvasEdges, noteLink, noteStats } from '@/domain/knowledge';
+import { deriveSummary, truncate } from '@/domain/text';
+import type { NoteWithPlacement } from '@/domain/types';
+import * as haptics from '@/design/haptics';
+import { deleteNote, saveNote, updatePlacement } from '@/infrastructure/db/repository';
+import { deleteRelativeFiles } from '@/infrastructure/files/fileStore';
+import { findFreeSpot } from '@/features/canvas/layout';
+import { DEFAULT_NOTE_WIDTH } from './constants';
+import type { SheetName } from './types';
+import type { CanvasCamera } from './useCanvasCamera';
+import type { CanvasSession } from './useCanvasSession';
+import type { CanvasState } from './useCanvasState';
+
+interface UseCanvasActionsOptions {
+  router: ReturnType<typeof useRouter>;
+  state: CanvasState;
+  session: CanvasSession;
+  camera: CanvasCamera;
+  showToast: (message: string, options?: ToastOptions) => void;
+  confirm: (options: ConfirmOptions) => void;
+  notice: (options: NoticeOptions) => void;
+}
+
+/** Navegación, creación de notas, selección, movimiento y utilidades del menú del lienzo. */
+export function useCanvasActions({ router, state, session, camera, showToast, confirm, notice }: UseCanvasActionsOptions) {
+  const {
+    workspaceIdRef, loadingRef, notesRef, edgesRef, menuPointRef,
+    selectionModeRef, movingNoteIdRef,
+    clearLocatedNote, markLocated,
+    selectedIds, movingNoteId,
+    setSheet, setNoteMenu, setRelationPopover, setConnectMode, setConnectDrag, setFocusedEdgeId,
+    setSelectedIds, setSelectionMode, setMovingNoteId, setSuggestionFlow,
+    setExportConfig,
+  } = state;
+  const { setNotes, setEdges, refreshGraph } = session;
+  const {
+    camX, camY, camZ, viewportRef,
+    applyCamera, centerOnNote, ensureDetailView, getCameraState, zoomBy, fitView,
+  } = camera;
+
+  const openNote = useCallback((id: string) => {
+    if (loadingRef.current || !notesRef.current.some((note) => note.id === id)) return;
+    clearLocatedNote();
+    setSuggestionFlow(null);
+    setFocusedEdgeId(null);
+    setRelationPopover(null);
+    setNoteMenu(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setSheet(null);
+    router.push({ pathname: '/nota/[id]', params: { id, workspaceId: workspaceIdRef.current ?? '' } });
+  }, [clearLocatedNote, loadingRef, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setNoteMenu, setRelationPopover, setSheet, setSuggestionFlow, workspaceIdRef]);
+
+  const openNewNoteAt = useCallback((x: number, y: number) => {
+    const wid = workspaceIdRef.current;
+    if (!wid || loadingRef.current) return;
+    setSuggestionFlow(null);
+    setMovingNoteId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setConnectMode(null);
+    setConnectDrag(null);
+    setRelationPopover(null);
+    setNoteMenu(null);
+    setFocusedEdgeId(null);
+    setSheet(null);
+    const id = newId('note');
+    router.push({
+      pathname: '/nota/[id]',
+      params: { id, workspaceId: wid, nuevo: '1', x: String(x), y: String(y) },
+    });
+  }, [loadingRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, workspaceIdRef]);
+
+  const createNoteCentered = useCallback(() => {
+    const vp = viewportRef.current;
+    const z = camZ.value;
+    const wx = (vp.width / 2 - camX.value) / z;
+    const wy = (vp.height / 2 - camY.value) / z;
+    const spot = findFreeSpot(notesRef.current, wx - DEFAULT_NOTE_WIDTH / 2, wy - 52);
+    openNewNoteAt(spot.x, spot.y);
+  }, [camX, camY, camZ, notesRef, openNewNoteAt, viewportRef]);
+
+  const createNoteFromMenu = useCallback(() => {
+    const point = menuPointRef.current;
+    menuPointRef.current = null;
+    setSheet(null);
+    if (!point) { createNoteCentered(); return; }
+    const spot = findFreeSpot(notesRef.current, point.x - DEFAULT_NOTE_WIDTH / 2, point.y - 44);
+    openNewNoteAt(spot.x, spot.y);
+  }, [createNoteCentered, menuPointRef, notesRef, openNewNoteAt, setSheet]);
+
+  const createSketch = useCallback(() => {
+    const wid = workspaceIdRef.current;
+    if (!wid || loadingRef.current) return;
+    const vp = viewportRef.current;
+    const z = camZ.value;
+    const wx = (vp.width / 2 - camX.value) / z;
+    const wy = (vp.height / 2 - camY.value) / z;
+    const spot = findFreeSpot(notesRef.current, wx - DEFAULT_NOTE_WIDTH / 2, wy - 52);
+    menuPointRef.current = null;
+    setSheet(null);
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setFocusedEdgeId(null);
+    setSuggestionFlow(null);
+    setMovingNoteId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    router.push({
+      pathname: '/boceto/[id]',
+      params: {
+        id: 'nuevo',
+        workspaceId: wid,
+        noteId: newId('note'),
+        x: String(spot.x),
+        y: String(spot.y),
+      },
+    });
+  }, [camX, camY, camZ, loadingRef, menuPointRef, notesRef, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
+
+  const closeCanvasMenu = useCallback(() => {
+    menuPointRef.current = null;
+    setSheet(null);
+  }, [menuPointRef, setSheet]);
+
+  const openCanvasMenu = useCallback(() => {
+    menuPointRef.current = null;
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setSheet('menu');
+  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+
+  const openCanvasMenuAt = useCallback((x: number, y: number) => {
+    if (loadingRef.current || movingNoteIdRef.current || selectionModeRef.current) return;
+    menuPointRef.current = { x, y };
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setSheet('menu');
+    haptics.impactMedium();
+  }, [loadingRef, menuPointRef, movingNoteIdRef, selectionModeRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+
+  const gotoSheet = useCallback((name: SheetName) => {
+    menuPointRef.current = null;
+    setNoteMenu(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setSheet(name);
+  }, [menuPointRef, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+
+  const locateNote = useCallback((result: NoteWithPlacement, undoable = false) => {
+    if (loadingRef.current || result.workspaceId !== workspaceIdRef.current) return;
+    const note = notesRef.current.find((n) => n.id === result.id);
+    if (!note) {
+      showToast('La nota ya no está disponible en este espacio.');
+      return;
+    }
+    setSheet(null);
+    const previous = undoable ? getCameraState() : null;
+    clearLocatedNote();
+    setNoteMenu(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setFocusedEdgeId(null);
+    setRelationPopover(null);
+    setSuggestionFlow(null);
+    setMovingNoteId(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    centerOnNote(note, true);
+    markLocated(note.id);
+    if (previous) {
+      showToast('Nota localizada en el lienzo.', {
+        actionLabel: 'Deshacer',
+        onAction: () => {
+          applyCamera(previous, true, true);
+          clearLocatedNote();
+        },
+      });
+    } else {
+      showToast('Nota localizada en el lienzo.');
+    }
+  }, [applyCamera, centerOnNote, clearLocatedNote, getCameraState, loadingRef, markLocated, notesRef, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, showToast, workspaceIdRef]);
+
+  const locateSearchResult = useCallback((result: NoteWithPlacement) => locateNote(result), [locateNote]);
+  const locateFromOutline = useCallback((note: NoteWithPlacement) => locateNote(note, true), [locateNote]);
+
+  const openSearchResult = useCallback((result: NoteWithPlacement) => {
+    if (loadingRef.current || result.workspaceId !== workspaceIdRef.current) return;
+    const note = notesRef.current.find((n) => n.id === result.id);
+    if (!note) {
+      showToast('La nota ya no está disponible en este espacio.');
+      return;
+    }
+    // Opening a document must not silently move the canvas camera.
+    openNote(note.id);
+  }, [loadingRef, notesRef, openNote, showToast, workspaceIdRef]);
+
+  const openOutlineNote = useCallback((note: NoteWithPlacement) => {
+    setSheet(null);
+    openNote(note.id);
+  }, [openNote, setSheet]);
+
+  const openNoteActions = useCallback((id: string) => {
+    setSheet(null);
+    setRelationPopover(null);
+    setConnectMode(null);
+    setConnectDrag(null);
+    setNoteMenu({ noteId: id, mode: 'main' });
+    ensureDetailView(id);
+    haptics.impactMedium();
+  }, [ensureDetailView, setConnectDrag, setConnectMode, setNoteMenu, setRelationPopover, setSheet]);
+
+  const selectNote = useCallback((id: string) => {
+    setNoteMenu(null);
+    setSelectionMode(true);
+    setSelectedIds(new Set([id]));
+    ensureDetailView(id);
+    haptics.selection();
+  }, [ensureDetailView, setNoteMenu, setSelectedIds, setSelectionMode]);
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    haptics.selection();
+  }, [setSelectedIds]);
+
+  const toggleSelectFromOutline = useCallback((id: string) => {
+    setSelectionMode(true);
+    setSuggestionFlow(null);
+    toggleSelect(id);
+  }, [setSelectionMode, setSuggestionFlow, toggleSelect]);
+
+  const beginSelectionMode = useCallback(() => {
+    setSelectionMode(true);
+    setSelectedIds(new Set());
+    setSuggestionFlow(null);
+    setSheet(null);
+    ensureDetailView();
+  }, [ensureDetailView, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow]);
+
+  const exitSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  }, [setSelectedIds, setSelectionMode]);
+
+  const startMoving = useCallback((id: string) => {
+    setSheet(null);
+    setSuggestionFlow(null);
+    movingNoteIdRef.current = id;
+    setMovingNoteId(id);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    ensureDetailView(id);
+  }, [ensureDetailView, movingNoteIdRef, setMovingNoteId, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow]);
+
+  const finishMoving = useCallback(() => {
+    movingNoteIdRef.current = null;
+    setMovingNoteId(null);
+  }, [movingNoteIdRef, setMovingNoteId]);
+
+  const moveNoteBy = useCallback((dx: number, dy: number) => {
+    const wid = workspaceIdRef.current;
+    const note = notesRef.current.find((n) => n.id === movingNoteId);
+    if (!wid || !note) return;
+    const nx = note.placement.x + dx;
+    const ny = note.placement.y + dy;
+    const next = notesRef.current.map((n) => (n.id === note.id ? { ...n, placement: { ...n.placement, x: nx, y: ny } } : n));
+    notesRef.current = next;
+    setNotes(next);
+    updatePlacement(note.id, wid, { x: nx, y: ny }).catch((e) => {
+      if (workspaceIdRef.current === wid) showToast(e instanceof Error ? e.message : 'No se pudo guardar la posición.');
+    });
+  }, [movingNoteId, notesRef, setNotes, showToast, workspaceIdRef]);
+
+  const confirmDeleteNote = useCallback((noteId: string) => {
+    const target = notesRef.current.find((n) => n.id === noteId);
+    const title = target ? truncate(deriveSummary(target.body).title, 60) : 'esta nota';
+    confirm({
+      title: 'Eliminar nota',
+      message: `¿Eliminar "${title}"? Se quitarán sus conexiones y adjuntos. Esta acción no se puede deshacer.`,
+      confirmLabel: 'Eliminar',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: async () => {
+        haptics.warning();
+        const wid = workspaceIdRef.current;
+        if (!wid) return;
+        const { localUris } = await deleteNote(noteId, wid);
+        deleteRelativeFiles(localUris);
+        setSheet(null);
+        setNoteMenu(null);
+        setRelationPopover(null);
+        setConnectMode(null);
+        setConnectDrag(null);
+        setFocusedEdgeId(null);
+        movingNoteIdRef.current = movingNoteIdRef.current === noteId ? null : movingNoteIdRef.current;
+        setMovingNoteId((cur) => (cur === noteId ? null : cur));
+        setSelectedIds((prev) => {
+          if (!prev.has(noteId)) return prev;
+          const next = new Set(prev);
+          next.delete(noteId);
+          return next;
+        });
+        setSuggestionFlow((prev) => (prev && prev.sourceId === noteId ? null : prev));
+        const nextNotes = notesRef.current.filter((n) => n.id !== noteId);
+        notesRef.current = nextNotes;
+        setNotes(nextNotes);
+        const nextEdges = edgesRef.current.filter((e) => e.sourceId !== noteId && e.targetId !== noteId);
+        edgesRef.current = nextEdges;
+        setEdges(nextEdges);
+        await refreshGraph();
+        showToast('Nota eliminada.');
+      },
+    });
+  }, [confirm, edgesRef, movingNoteIdRef, notesRef, refreshGraph, setConnectDrag, setConnectMode, setEdges, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setNotes, setRelationPopover, setSelectedIds, setSheet, setSuggestionFlow, showToast, workspaceIdRef]);
+
+  const copyReference = useCallback(async (note: NoteWithPlacement) => {
+    try {
+      await Clipboard.setStringAsync(noteLink(note));
+      showToast('Referencia copiada.');
+    } catch (e) {
+      notice({ title: 'No se pudo copiar la referencia', message: e instanceof Error ? e.message : 'Intenta de nuevo.' });
+    }
+  }, [notice, showToast]);
+
+  const createLinkedNote = useCallback(async (source: NoteWithPlacement) => {
+    const wid = workspaceIdRef.current;
+    if (!wid || loadingRef.current) return;
+    const vp = viewportRef.current;
+    const z = camZ.value;
+    const wx = (vp.width / 2 - camX.value) / z;
+    const wy = (vp.height / 2 - camY.value) / z;
+    const spot = findFreeSpot(notesRef.current, wx - DEFAULT_NOTE_WIDTH / 2, wy - 52);
+    const id = newId('note');
+    try {
+      const body = `${noteLink(source)}\n`;
+      await saveNote({
+        id,
+        workspaceId: wid,
+        body,
+        initialPlacement: { x: spot.x, y: spot.y, width: DEFAULT_NOTE_WIDTH, height: 104 },
+      });
+      if (workspaceIdRef.current !== wid) return;
+      setSuggestionFlow(null);
+      setMovingNoteId(null);
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      setConnectMode(null);
+      setConnectDrag(null);
+      setRelationPopover(null);
+      setNoteMenu(null);
+      setFocusedEdgeId(null);
+      setSheet(null);
+      router.push({ pathname: '/nota/[id]', params: { id, workspaceId: wid } });
+    } catch (e) {
+      notice({ title: 'No se pudo crear la nota enlazada', message: e instanceof Error ? e.message : 'Intenta de nuevo.' });
+    }
+  }, [camX, camY, camZ, loadingRef, notesRef, notice, router, setConnectDrag, setConnectMode, setFocusedEdgeId, setMovingNoteId, setNoteMenu, setRelationPopover, setSelectedIds, setSelectionMode, setSheet, setSuggestionFlow, viewportRef, workspaceIdRef]);
+
+  const showNoteStats = useCallback((note: NoteWithPlacement) => {
+    const stats = noteStats(note.body);
+    const allEdges = canvasEdges(notesRef.current, edgesRef.current);
+    const count = allEdges.filter((e) => e.sourceId === note.id || e.targetId === note.id).length;
+    const minutes = stats.readingMinutes === 0 ? 'menos de 1 min' : `${stats.readingMinutes} min`;
+    notice({
+      title: 'Estadísticas de la nota',
+      message: `${stats.words} ${stats.words === 1 ? 'palabra' : 'palabras'} · ${stats.characters} ${stats.characters === 1 ? 'carácter' : 'caracteres'} · ${minutes} de lectura · ~${stats.tokens} tokens · ${count} ${count === 1 ? 'conexión' : 'conexiones'}`,
+    });
+  }, [edgesRef, notice, notesRef]);
+
+  const exportSelection = useCallback(() => {
+    if (!selectedIds.size) return;
+    setExportConfig({ scope: 'selection', baseIds: [...selectedIds] });
+    setSheet('export');
+  }, [selectedIds, setExportConfig, setSheet]);
+
+  const exportWorkspace = useCallback(() => {
+    setExportConfig({ scope: 'workspace', baseIds: [] });
+    setSheet('export');
+  }, [setExportConfig, setSheet]);
+
+  const exportNeighbors = useCallback((noteId: string) => {
+    setNoteMenu(null);
+    setExportConfig({ scope: 'neighbors', baseIds: [noteId] });
+    setSheet('export');
+  }, [setExportConfig, setNoteMenu, setSheet]);
+
+  const zoomFromMenu = useCallback((factor: number) => {
+    menuPointRef.current = null;
+    setSheet(null);
+    zoomBy(factor);
+  }, [menuPointRef, setSheet, zoomBy]);
+
+  const fitFromMenu = useCallback(() => {
+    menuPointRef.current = null;
+    setSheet(null);
+    fitView();
+  }, [fitView, menuPointRef, setSheet]);
+
+  return {
+    openNote,
+    openNewNoteAt,
+    createNoteCentered,
+    createNoteFromMenu,
+    createSketch,
+    closeCanvasMenu,
+    openCanvasMenu,
+    openCanvasMenuAt,
+    gotoSheet,
+    locateSearchResult,
+    locateFromOutline,
+    openSearchResult,
+    openOutlineNote,
+    openNoteActions,
+    selectNote,
+    toggleSelect,
+    toggleSelectFromOutline,
+    beginSelectionMode,
+    exitSelection,
+    startMoving,
+    finishMoving,
+    moveNoteBy,
+    confirmDeleteNote,
+    copyReference,
+    createLinkedNote,
+    showNoteStats,
+    exportSelection,
+    exportWorkspace,
+    exportNeighbors,
+    zoomFromMenu,
+    fitFromMenu,
+  };
+}
+
+export type CanvasActions = ReturnType<typeof useCanvasActions>;

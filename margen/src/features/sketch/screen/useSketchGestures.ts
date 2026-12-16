@@ -1,0 +1,551 @@
+import { useCallback, useRef, useState, type RefObject } from 'react';
+import type { GestureResponderEvent } from 'react-native';
+import {
+  addElement,
+  eraseAt,
+  sketchSnapTargets,
+  DEFAULT_STROKE_WIDTH,
+  createStroke,
+  addStroke,
+} from '@/domain/sketch';
+import {
+  advanceCompassSweep,
+  clamp,
+  compassHandleAt,
+  createSegment,
+  distance,
+  hitTestElement,
+  MIN_RADIUS,
+  moveElement,
+  projectOnRuler,
+  rulerHandleAt,
+  translateRuler,
+  type CompassGuide,
+  type Point,
+  type RulerGuide,
+} from '@/domain/geometry';
+import type { GeometryElement, SketchDocument, StrokePoint } from '@/domain/types';
+import { newId } from '@/domain/ids';
+import * as haptics from '@/design/haptics';
+import {
+  measureAngle,
+  measureBetween,
+  snapDrawingPoint,
+  type Measurement,
+  type ProtractorMeasurement,
+} from '../sketchTools';
+import { MIN_SKETCH_SCALE, MAX_SKETCH_SCALE, type SketchViewState } from '../sketchPresentation';
+import { LiveInkStore } from './liveInk';
+import {
+  angleDegOf,
+  DEFAULT_GRID_SIZE,
+  EMPTY_PROTRACTOR,
+  SKETCH_INK,
+  type ProtractorState,
+  type RulerPreview,
+  type SketchEditorTool,
+} from './sketchScreenTypes';
+
+type TouchInfo = { x: number; y: number; p: number };
+
+type GestureState =
+  | { kind: 'pen'; strokeId: string }
+  | { kind: 'eraser'; before: SketchDocument; changed: boolean }
+  | { kind: 'hand'; start: Point; before: SketchViewState }
+  | { kind: 'ruler-handle'; handle: 'p1' | 'p2'; before: RulerGuide }
+  | { kind: 'ruler-move'; start: Point; before: RulerGuide }
+  | { kind: 'ruler-draw'; start: Point; end: Point }
+  | { kind: 'compass-handle'; handle: 'center' | 'radius' | 'start' | 'end'; before: CompassGuide; lastAngle: number }
+  | { kind: 'compass-draw'; before: CompassGuide }
+  | { kind: 'element-move'; elementId: string; original: GeometryElement; element: GeometryElement; start: Point; before: SketchDocument; moved: boolean }
+  | { kind: 'measure'; start: Point; end: Point; before: Measurement | null }
+  | { kind: 'protractor'; start: Point; end: Point; before: ProtractorState }
+  | null;
+
+export interface UseSketchGesturesOptions {
+  docRef: RefObject<SketchDocument>;
+  tool: SketchEditorTool;
+  gridEnabled: boolean;
+  gridSize: number;
+  viewRef: RefObject<SketchViewState>;
+  applyView: (next: SketchViewState) => void;
+  containerOriginRef: RefObject<Point>;
+  commitDoc: (next: SketchDocument) => void;
+  applyLiveDoc: (next: SketchDocument) => void;
+  commitLiveEdit: (before: SketchDocument) => void;
+  rulerRef: RefObject<RulerGuide | null>;
+  compassRef: RefObject<CompassGuide | null>;
+  updateRulerGuide: (g: RulerGuide) => void;
+  updateCompassGuide: (g: CompassGuide) => void;
+  selectElement: (el: GeometryElement | null) => void;
+  syncElementForm: (el: GeometryElement | null) => void;
+}
+
+export interface SketchGesturesApi {
+  liveInkStore: LiveInkStore;
+  rulerPreview: RulerPreview | null;
+  measurement: Measurement | null;
+  measurePreview: RulerPreview | null;
+  protractor: ProtractorState;
+  clearMeasurement: () => void;
+  clearProtractor: () => void;
+  clearTransientGuides: () => void;
+  isGestureActive: () => boolean;
+  handleResponderGrant: (e: GestureResponderEvent) => void;
+  handleResponderStart: (e: GestureResponderEvent) => void;
+  handleResponderMove: (e: GestureResponderEvent) => void;
+  handleResponderRelease: () => void;
+  handleResponderTerminate: () => void;
+}
+
+function extractTouches(e: GestureResponderEvent, fallbackOrigin: Point): TouchInfo[] {
+  const native = e.nativeEvent as unknown as {
+    touches?: { pageX: number; pageY: number; force?: number; pressure?: number }[];
+    pageX?: number;
+    pageY?: number;
+    locationX?: number;
+    locationY?: number;
+    force?: number;
+    pressure?: number;
+  };
+  // El origen local se deriva del toque primario del propio evento:
+  // así evitamos diferencias entre pageY y measureInWindow (barra de estado).
+  const originX = native.pageX != null && native.locationX != null ? native.pageX - native.locationX : fallbackOrigin.x;
+  const originY = native.pageY != null && native.locationY != null ? native.pageY - native.locationY : fallbackOrigin.y;
+  const list = native.touches && native.touches.length
+    ? native.touches
+    : native.pageX != null && native.pageY != null
+      ? [{ pageX: native.pageX, pageY: native.pageY, force: native.force, pressure: native.pressure }]
+      : [];
+  return list.map((t) => {
+    const raw = t.force ?? t.pressure;
+    const p = typeof raw === 'number' && raw > 0 ? clamp(raw, 0.05, 1) : 0.5;
+    return { x: t.pageX - originX, y: t.pageY - originY, p };
+  });
+}
+
+function toDocPoint(local: TouchInfo | Point, view: SketchViewState): Point {
+  return { x: (local.x - view.tx) / view.scale, y: (local.y - view.ty) / view.scale };
+}
+
+/**
+ * Máquina de estados de gestos táctiles/lápiz: tinta, borrador, selección y
+ * arrastre de geometría, regla, compás, medición, transportador y pan/pinch.
+ * Los movimientos de tinta escriben en LiveInkStore sin re-renderizar la pantalla.
+ */
+export function useSketchGestures(options: UseSketchGesturesOptions): SketchGesturesApi {
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const liveInkStoreRef = useRef<LiveInkStore | null>(null);
+  if (!liveInkStoreRef.current) liveInkStoreRef.current = new LiveInkStore();
+  const liveInkStore = liveInkStoreRef.current;
+
+  const [rulerPreview, setRulerPreview] = useState<RulerPreview | null>(null);
+  const [measurement, setMeasurementState] = useState<Measurement | null>(null);
+  const [measurePreview, setMeasurePreview] = useState<RulerPreview | null>(null);
+  const [protractor, setProtractorState] = useState<ProtractorState>(EMPTY_PROTRACTOR);
+  const measurementRef = useRef<Measurement | null>(null);
+  const protractorRef = useRef<ProtractorState>(EMPTY_PROTRACTOR);
+  const gestureRef = useRef<GestureState>(null);
+  const twoFingerRef = useRef<{ dist: number; mid: Point; view: SketchViewState } | null>(null);
+  const ignoreTouchesRef = useRef(false);
+  const snapCacheRef = useRef<{ doc: SketchDocument | null; targets: Point[] }>({ doc: null, targets: [] });
+
+  const setMeasurement = useCallback((next: Measurement | null) => {
+    measurementRef.current = next;
+    setMeasurementState(next);
+  }, []);
+
+  const setProtractor = useCallback((next: ProtractorState) => {
+    protractorRef.current = next;
+    setProtractorState(next);
+  }, []);
+
+  const snapTargetsFor = useCallback((doc: SketchDocument): Point[] => {
+    if (snapCacheRef.current.doc !== doc) {
+      snapCacheRef.current = { doc, targets: sketchSnapTargets(doc) };
+    }
+    return snapCacheRef.current.targets;
+  }, []);
+
+  const snapPoint = useCallback((point: Point): Point => {
+    const opts = optionsRef.current;
+    if (!opts.gridEnabled) return point;
+    const scale = Math.max(opts.viewRef.current.scale, 0.001);
+    const gridSize = opts.gridSize > 0 ? opts.gridSize : DEFAULT_GRID_SIZE;
+    return snapDrawingPoint({
+      point,
+      targets: snapTargetsFor(opts.docRef.current),
+      tolerance: 12 / scale,
+      gridSize,
+    }).point;
+  }, [snapTargetsFor]);
+
+  const eraseAtPoint = useCallback((docPoint: Point, scale: number) => {
+    const opts = optionsRef.current;
+    const next = eraseAt(opts.docRef.current, docPoint, 12 / scale + 3);
+    if (next) {
+      opts.applyLiveDoc(next);
+      const g = gestureRef.current;
+      if (g && g.kind === 'eraser') g.changed = true;
+    }
+  }, []);
+
+  const cancelGesture = useCallback(() => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    const opts = optionsRef.current;
+    liveInkStore.reset();
+    setRulerPreview(null);
+    setMeasurePreview(null);
+    if (!g) return;
+    if (g.kind === 'eraser') {
+      if (g.changed) opts.applyLiveDoc(g.before);
+    } else if (g.kind === 'ruler-handle' || g.kind === 'ruler-move') {
+      opts.updateRulerGuide(g.before);
+    } else if (g.kind === 'compass-handle' || g.kind === 'compass-draw') {
+      opts.updateCompassGuide(g.before);
+    } else if (g.kind === 'element-move') {
+      if (g.moved) {
+        opts.applyLiveDoc(g.before);
+        opts.syncElementForm(g.original);
+      }
+    } else if (g.kind === 'measure') {
+      setMeasurement(g.before);
+    } else if (g.kind === 'protractor') {
+      setProtractor(g.before);
+    }
+  }, [liveInkStore, setMeasurement, setProtractor]);
+
+  const beginTwoFinger = useCallback((touches: TouchInfo[]) => {
+    cancelGesture();
+    ignoreTouchesRef.current = true;
+    const [a, b] = touches;
+    if (!a || !b) return;
+    twoFingerRef.current = {
+      dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      view: optionsRef.current.viewRef.current,
+    };
+  }, [cancelGesture]);
+
+  const updateTwoFinger = useCallback((touches: TouchInfo[]) => {
+    const st = twoFingerRef.current;
+    const [a, b] = touches;
+    if (!st || !a || !b) return;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    const nextScale = clamp(st.view.scale * (dist / st.dist), MIN_SKETCH_SCALE, MAX_SKETCH_SCALE);
+    const anchor = { x: (st.mid.x - st.view.tx) / st.view.scale, y: (st.mid.y - st.view.ty) / st.view.scale };
+    optionsRef.current.applyView({
+      scale: nextScale,
+      tx: mid.x - anchor.x * nextScale,
+      ty: mid.y - anchor.y * nextScale,
+    });
+  }, []);
+
+  const beginSingleTouch = useCallback((touch: TouchInfo) => {
+    const opts = optionsRef.current;
+    const currentTool = opts.tool;
+    const v = opts.viewRef.current;
+    const docPoint = toDocPoint(touch, v);
+    const doc = opts.docRef.current;
+
+    if (currentTool === 'hand') {
+      gestureRef.current = { kind: 'hand', start: { x: touch.x, y: touch.y }, before: v };
+    } else if (currentTool === 'pen') {
+      const strokeId = newId('stroke');
+      liveInkStore.start({ x: docPoint.x, y: docPoint.y, p: touch.p }, DEFAULT_STROKE_WIDTH);
+      gestureRef.current = { kind: 'pen', strokeId };
+    } else if (currentTool === 'eraser') {
+      gestureRef.current = { kind: 'eraser', before: doc, changed: false };
+      eraseAtPoint(docPoint, v.scale);
+    } else if (currentTool === 'ruler') {
+      const guide = opts.rulerRef.current;
+      if (!guide) return;
+      const handle = rulerHandleAt(docPoint, guide, 26 / v.scale);
+      const middle = { x: (guide.p1.x + guide.p2.x) / 2, y: (guide.p1.y + guide.p2.y) / 2 };
+      if (handle) {
+        gestureRef.current = { kind: 'ruler-handle', handle, before: guide };
+      } else if (distance(docPoint, middle) * v.scale <= 18) {
+        gestureRef.current = { kind: 'ruler-move', start: docPoint, before: guide };
+      } else {
+        const start = projectOnRuler(docPoint, guide);
+        // Touches far from the guide are not accidental straight strokes.
+        if (distance(docPoint, start) * v.scale > 24) return;
+        gestureRef.current = { kind: 'ruler-draw', start, end: start };
+        setRulerPreview({ start, end: start });
+      }
+    } else if (currentTool === 'compass') {
+      const guide = opts.compassRef.current;
+      if (!guide) return;
+      const handle = compassHandleAt(docPoint, guide, 28 / v.scale);
+      if (handle) {
+        gestureRef.current = {
+          kind: 'compass-handle',
+          handle,
+          before: guide,
+          lastAngle: angleDegOf({ x: guide.cx, y: guide.cy }, docPoint),
+        };
+      } else {
+        gestureRef.current = { kind: 'compass-draw', before: guide };
+        opts.updateCompassGuide({ ...guide, cx: docPoint.x, cy: docPoint.y, r: MIN_RADIUS });
+      }
+    } else if (currentTool === 'select') {
+      const tol = 16 / v.scale;
+      let found: GeometryElement | null = null;
+      for (let i = doc.elements.length - 1; i >= 0; i -= 1) {
+        if (hitTestElement(doc.elements[i], docPoint, tol)) {
+          found = doc.elements[i];
+          break;
+        }
+      }
+      opts.selectElement(found);
+      if (found) {
+        gestureRef.current = {
+          kind: 'element-move',
+          elementId: found.id,
+          original: found,
+          element: found,
+          start: docPoint,
+          before: doc,
+          moved: false,
+        };
+      }
+    } else if (currentTool === 'measure') {
+      const start = snapPoint(docPoint);
+      gestureRef.current = { kind: 'measure', start, end: start, before: measurementRef.current };
+      setMeasurement(null);
+      setMeasurePreview({ start, end: start });
+    } else if (currentTool === 'protractor') {
+      const start = snapPoint(docPoint);
+      const current = protractorRef.current;
+      const basePoints = current.measurement ? [] : current.points;
+      const points = [...basePoints, start];
+      gestureRef.current = { kind: 'protractor', start, end: start, before: current };
+      setProtractor({ points, measurement: null });
+    }
+  }, [eraseAtPoint, liveInkStore, setMeasurement, setProtractor, snapPoint]);
+
+  const handleResponderGrant = useCallback((e: GestureResponderEvent) => {
+    const opts = optionsRef.current;
+    const touches = extractTouches(e, opts.containerOriginRef.current);
+    if (touches.length >= 2) {
+      beginTwoFinger(touches);
+      return;
+    }
+    ignoreTouchesRef.current = false;
+    twoFingerRef.current = null;
+    gestureRef.current = null;
+    if (touches[0]) beginSingleTouch(touches[0]);
+  }, [beginSingleTouch, beginTwoFinger]);
+
+  const handleResponderStart = useCallback((e: GestureResponderEvent) => {
+    const opts = optionsRef.current;
+    const touches = extractTouches(e, opts.containerOriginRef.current);
+    if (touches.length >= 2 && !twoFingerRef.current) beginTwoFinger(touches);
+  }, [beginTwoFinger]);
+
+  const handleResponderMove = useCallback((e: GestureResponderEvent) => {
+    const opts = optionsRef.current;
+    const touches = extractTouches(e, opts.containerOriginRef.current);
+    if (touches.length >= 2) {
+      if (!twoFingerRef.current) beginTwoFinger(touches);
+      else updateTwoFinger(touches);
+      return;
+    }
+    if (ignoreTouchesRef.current) return;
+    const g = gestureRef.current;
+    const touch = touches[0];
+    if (!g || !touch) return;
+    const v = opts.viewRef.current;
+    const docPoint = toDocPoint(touch, v);
+
+    if (g.kind === 'hand') {
+      opts.applyView({ ...g.before, tx: g.before.tx + touch.x - g.start.x, ty: g.before.ty + touch.y - g.start.y });
+    } else if (g.kind === 'pen') {
+      const last = liveInkStore.getLastPoint();
+      if (last && Math.hypot(docPoint.x - last.x, docPoint.y - last.y) < 0.8) return;
+      liveInkStore.append({ x: docPoint.x, y: docPoint.y, p: touch.p });
+    } else if (g.kind === 'eraser') {
+      eraseAtPoint(docPoint, v.scale);
+    } else if (g.kind === 'ruler-move') {
+      opts.updateRulerGuide(translateRuler(g.before, docPoint.x - g.start.x, docPoint.y - g.start.y));
+    } else if (g.kind === 'ruler-handle') {
+      const cur = opts.rulerRef.current;
+      if (!cur) return;
+      const nextPoint = snapPoint(docPoint);
+      const next = g.handle === 'p1' ? { ...cur, p1: nextPoint } : { ...cur, p2: nextPoint };
+      if (distance(next.p1, next.p2) < 1) return;
+      opts.updateRulerGuide(next);
+    } else if (g.kind === 'ruler-draw') {
+      const guide = opts.rulerRef.current;
+      if (!guide) return;
+      const end = projectOnRuler(docPoint, guide);
+      g.end = end;
+      setRulerPreview({ start: g.start, end });
+    } else if (g.kind === 'compass-handle') {
+      const cur = opts.compassRef.current;
+      if (!cur) return;
+      if (g.handle === 'center') {
+        const nextPoint = snapPoint(docPoint);
+        opts.updateCompassGuide({ ...cur, cx: nextPoint.x, cy: nextPoint.y });
+      } else if (g.handle === 'radius') {
+        const nextPoint = snapPoint(docPoint);
+        opts.updateCompassGuide({ ...cur, r: Math.max(MIN_RADIUS, distance({ x: cur.cx, y: cur.cy }, nextPoint)) });
+      } else if (g.handle === 'start') {
+        const nextPoint = snapPoint(docPoint);
+        opts.updateCompassGuide({ ...cur, startDeg: angleDegOf({ x: cur.cx, y: cur.cy }, nextPoint) });
+      } else if (g.handle === 'end') {
+        const nextPoint = snapPoint(docPoint);
+        const angle = angleDegOf({ x: cur.cx, y: cur.cy }, nextPoint);
+        const sweep = advanceCompassSweep(cur.sweepDeg, g.lastAngle, angle);
+        g.lastAngle = angle;
+        opts.updateCompassGuide({ ...cur, sweepDeg: sweep });
+      }
+    } else if (g.kind === 'compass-draw') {
+      const cur = opts.compassRef.current;
+      if (!cur) return;
+      const nextPoint = snapPoint(docPoint);
+      opts.updateCompassGuide({ ...cur, r: Math.max(MIN_RADIUS, distance({ x: cur.cx, y: cur.cy }, nextPoint)) });
+    } else if (g.kind === 'element-move') {
+      let dx = docPoint.x - g.start.x;
+      let dy = docPoint.y - g.start.y;
+      if (opts.gridEnabled) {
+        const grid = opts.gridSize > 0 ? opts.gridSize : DEFAULT_GRID_SIZE;
+        dx = Math.round(dx / grid) * grid;
+        dy = Math.round(dy / grid) * grid;
+      }
+      if (!g.moved) {
+        if (Math.hypot(dx, dy) < Math.max(0.5, 1.5 / v.scale)) return;
+        g.moved = true;
+      }
+      const movedEl = moveElement(g.original, dx, dy);
+      g.element = movedEl;
+      opts.applyLiveDoc({
+        ...g.before,
+        elements: g.before.elements.map((el) => (el.id === g.elementId ? movedEl : el)),
+      });
+    } else if (g.kind === 'measure') {
+      const end = snapPoint(docPoint);
+      g.end = end;
+      setMeasurePreview({ start: g.start, end });
+    } else if (g.kind === 'protractor') {
+      const end = snapPoint(docPoint);
+      g.end = end;
+      const cur = protractorRef.current;
+      if (!cur.points.length) return;
+      const points = [...cur.points.slice(0, -1), end];
+      setProtractor({ points, measurement: null });
+    }
+  }, [beginTwoFinger, eraseAtPoint, liveInkStore, setProtractor, snapPoint, updateTwoFinger]);
+
+  const finishGesture = useCallback(() => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    twoFingerRef.current = null;
+    if (ignoreTouchesRef.current) {
+      ignoreTouchesRef.current = false;
+      return;
+    }
+    if (!g) return;
+    const opts = optionsRef.current;
+
+    if (g.kind === 'pen') {
+      const points: StrokePoint[] = liveInkStore.getPoints();
+      liveInkStore.reset();
+      if (points.length) {
+        try {
+          const stroke = createStroke(points, { id: g.strokeId, color: SKETCH_INK, width: DEFAULT_STROKE_WIDTH });
+          opts.commitDoc(addStroke(opts.docRef.current, stroke));
+          haptics.impactLight();
+        } catch {
+          // Trazo inválido: se descarta.
+        }
+      }
+    } else if (g.kind === 'eraser') {
+      if (g.changed) opts.commitLiveEdit(g.before);
+    } else if (g.kind === 'element-move') {
+      if (g.moved) {
+        opts.syncElementForm(g.element);
+        opts.commitLiveEdit(g.before);
+      }
+    } else if (g.kind === 'ruler-draw') {
+      setRulerPreview(null);
+      if (distance(g.start, g.end) >= 1) {
+        try {
+          const el = createSegment(g.start.x, g.start.y, g.end.x, g.end.y);
+          opts.commitDoc(addElement(opts.docRef.current, el));
+        } catch {
+          // Segmento demasiado corto.
+        }
+      }
+    } else if (g.kind === 'measure') {
+      setMeasurePreview(null);
+      if (distance(g.start, g.end) >= 0.5) {
+        setMeasurement(measureBetween(g.start, g.end));
+      } else {
+        setMeasurement(g.before);
+      }
+    } else if (g.kind === 'protractor') {
+      const state = protractorRef.current;
+      if (state.points.length >= 3) {
+        const points = state.points.slice(0, 3);
+        const measured: ProtractorMeasurement = measureAngle(points[0], points[1], points[2]);
+        setProtractor({ points, measurement: measured });
+      }
+    }
+  }, [liveInkStore, setMeasurement, setProtractor]);
+
+  const cancelActiveGesture = useCallback(() => {
+    cancelGesture();
+    twoFingerRef.current = null;
+    ignoreTouchesRef.current = false;
+  }, [cancelGesture]);
+
+  const handleResponderRelease = useCallback(() => {
+    finishGesture();
+  }, [finishGesture]);
+
+  const handleResponderTerminate = useCallback(() => {
+    cancelActiveGesture();
+  }, [cancelActiveGesture]);
+
+  const clearMeasurement = useCallback(() => {
+    setMeasurePreview(null);
+    setMeasurement(null);
+  }, [setMeasurement]);
+
+  const clearProtractor = useCallback(() => {
+    setProtractor(EMPTY_PROTRACTOR);
+  }, [setProtractor]);
+
+  const clearTransientGuides = useCallback(() => {
+    gestureRef.current = null;
+    twoFingerRef.current = null;
+    ignoreTouchesRef.current = false;
+    liveInkStore.reset();
+    setRulerPreview(null);
+    setMeasurePreview(null);
+  }, [liveInkStore]);
+
+  const isGestureActive = useCallback(() => gestureRef.current !== null || twoFingerRef.current !== null, []);
+
+  return {
+    liveInkStore,
+    rulerPreview,
+    measurement,
+    measurePreview,
+    protractor,
+    clearMeasurement,
+    clearProtractor,
+    clearTransientGuides,
+    isGestureActive,
+    handleResponderGrant,
+    handleResponderStart,
+    handleResponderMove,
+    handleResponderRelease,
+    handleResponderTerminate,
+  };
+}

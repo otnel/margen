@@ -1,5 +1,5 @@
 import { parseInline, parseMarkdown, type HeadingLevel, type InlineSpan } from './markdown';
-import { scanDocumentLines, visitDocumentLines } from './mediaTokens';
+import { scanDocumentLines, stripMediaTokens, visitDocumentLines } from './mediaTokens';
 import { extractTerms } from './suggestions';
 import { deriveTitle, normalizeText, stripMarkdownInline, truncate } from './text';
 import type { Edge, Note } from './types';
@@ -224,6 +224,17 @@ const DEFAULT_DUPLICATE_THRESHOLD = 0.75;
 const MAX_DUPLICATE_PAIRS = 20;
 const MAX_DUPLICATE_POSTING_VISITS = 20000;
 
+/** Texto plano para comparar duplicados: sin medios, reglas ni sintaxis inline. */
+function duplicatePlainText(body: string): string {
+  const source = stripMediaTokens(body);
+  const lines: string[] = [];
+  scanDocumentLines(source, item => {
+    if (item.kind === 'text' && /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(item.line)) return;
+    lines.push(item.line);
+  });
+  return stripMarkdownInline(lines.join('\n'));
+}
+
 /**
  * Pares candidatos de notas casi duplicadas dentro de un mismo espacio.
  * Usa un índice invertido de términos con presupuesto de visitas y devuelve como máximo 20 pares,
@@ -233,14 +244,15 @@ export function findDuplicates(
   notes: readonly Pick<Note, 'id' | 'workspaceId' | 'body'>[],
   threshold = DEFAULT_DUPLICATE_THRESHOLD,
 ): DuplicatePair[] {
-  const minimum = Number.isFinite(threshold) ? threshold : DEFAULT_DUPLICATE_THRESHOLD;
+  const minimum = Number.isNaN(threshold) ? DEFAULT_DUPLICATE_THRESHOLD : threshold;
+  if (minimum < 0 || minimum > 1) return [];
   interface Item {
     note: Pick<Note, 'id' | 'workspaceId' | 'body'>;
     fingerprint: string;
     terms: string[];
   }
   const items: Item[] = notes.map(note => {
-    const plain = stripMarkdownInline(note.body);
+    const plain = duplicatePlainText(note.body);
     return {
       note,
       fingerprint: normalizeText(plain).replace(/\s+/g, ' ').trim(),
@@ -342,7 +354,8 @@ export function outlineFromBody(body: string): OutlineHeading[] {
   const headings: OutlineHeading[] = [];
   scanDocumentLines(body, item => {
     if (item.kind !== 'text') return;
-    const match = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(item.line);
+    // CommonMark: closing '#' run only counts when preceded by whitespace.
+    const match = /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(item.line);
     if (!match) return;
     const text = parseInline(match[2]).map(span => span.text).join('').trim();
     if (!text) return;

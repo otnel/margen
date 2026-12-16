@@ -2,7 +2,7 @@ import React from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextStyle } from 'react-native';
 import { Icon, type IconName } from '@/components/Icon';
 import type { Theme } from '@/design/theme';
-import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import { layout, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import type { MarkdownFormatAction } from '@/domain/markdown';
 import type { AttachmentKind } from '@/domain/types';
 import type { MediaMoveDirection } from './mediaInteraction';
@@ -58,7 +58,9 @@ const formats: { action: MarkdownFormatAction; label: string; glyph?: string; ic
 
 function Control({ tool, theme }: { tool: Tool; theme: Theme }) {
   const c = theme.colors;
-  const color = tool.danger ? c.danger : tool.active ? c.accent : c.text;
+  const color = tool.disabled
+    ? (tool.icon ? c.disabledIcon : c.disabledText)
+    : tool.danger ? c.danger : tool.active ? c.accent : c.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -67,13 +69,13 @@ function Control({ tool, theme }: { tool: Tool; theme: Theme }) {
       disabled={tool.disabled}
       onPress={tool.run}
       testID={tool.testID}
+      android_ripple={tool.disabled ? undefined : { color: c.subtle }}
       style={({ pressed }) => [styles.control, {
         backgroundColor: tool.active ? c.accentSoft : pressed ? c.subtle : 'transparent',
-        opacity: tool.disabled ? 0.38 : 1,
       }]}
     >
-      {tool.icon ? <Icon name={tool.icon} size={21} color={color} /> :
-        <Text style={[theme.typography.label, { color, fontSize: 17 }, tool.textStyle]}>{tool.glyph}</Text>}
+      {tool.icon ? <Icon name={tool.icon} size={theme.iconSizes.lg + 1} color={color} /> :
+        <Text allowFontScaling={false} style={[theme.typography.label, { color, fontSize: 17 }, tool.textStyle]}>{tool.glyph}</Text>}
     </Pressable>
   );
 }
@@ -111,10 +113,11 @@ export function EditorToolbar({ mode, theme, bottomInset, onToggleFormat, onForm
   );
 }
 const styles = StyleSheet.create({
-  surface: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4 },
-  row: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', width: '100%', maxWidth: 720, paddingHorizontal: 8 },
+  surface: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.xs },
+  row: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', width: '100%', maxWidth: layout.maxReadingColumn, paddingHorizontal: spacing.sm },
   scroll: { flex: 1 },
   tools: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  control: { minWidth: target, height: target, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
-  exit: { borderLeftWidth: StyleSheet.hairlineWidth, marginLeft: 4, paddingLeft: 4 },
+  control: { minWidth: target, minHeight: target, paddingHorizontal: 6, paddingVertical: spacing.xs,
+    alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm, overflow: 'hidden' },
+  exit: { borderLeftWidth: StyleSheet.hairlineWidth, marginLeft: spacing.xs, paddingLeft: spacing.xs },
 });

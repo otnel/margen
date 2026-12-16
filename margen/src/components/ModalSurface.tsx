@@ -1,14 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions,
-  type LayoutChangeEvent, type StyleProp, type ViewStyle,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming,
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { motion, radius } from '@/design/tokens';
+import { motion, radius, spacing, touchTarget } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 
 export type ModalVariant = 'sheet' | 'dialog';
@@ -61,7 +75,7 @@ export function ModalSurface({
   const reduceMotion = useReducedMotion();
   const isSheet = variant === 'sheet';
   const withHandle = showHandle ?? isSheet;
-  const panelMaxWidth = maxWidth ?? (isSheet ? 560 : 400);
+  const panelMaxWidth = maxWidth ?? theme.layout.sheetMaxWidth;
   const fallbackHeight = Math.max(320, Math.round(height * 0.5));
 
   const [mounted, setMounted] = useState(visible);
@@ -93,7 +107,7 @@ export function ModalSurface({
       setMounted(false);
       return;
     }
-    progress.value = withTiming(0, { duration: 160, easing: Easing.in(Easing.cubic) }, (finished) => {
+    progress.value = withTiming(0, { duration: motion.feedback, easing: Easing.in(Easing.cubic) }, (finished) => {
       'worklet';
       if (finished) runOnJS(setMounted)(false);
     });
@@ -136,13 +150,13 @@ export function ModalSurface({
         if (e.translationY > 96 || e.velocityY > 900) {
           runOnJS(onClose)();
         } else {
-          dragY.value = withTiming(0, { duration: reduceMotion ? 0 : 160, easing: Easing.out(Easing.cubic) });
+          dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
         }
       })
       .onFinalize((_e, success) => {
         'worklet';
         if (!success) {
-          dragY.value = withTiming(0, { duration: reduceMotion ? 0 : 160, easing: Easing.out(Easing.cubic) });
+          dragY.value = withTiming(0, { duration: reduceMotion ? 0 : motion.feedback, easing: Easing.out(Easing.cubic) });
         }
       }),
     [isSheet, withHandle, dismissible, dragY, onClose, reduceMotion],
@@ -163,19 +177,12 @@ export function ModalSurface({
     const p = progress.value;
     return {
       opacity: p,
-      transform: [{ translateY: (1 - p) * 14 }, { scale: 0.97 + p * 0.03 }],
+      transform: [{ translateY: (1 - p) * spacing.lg }, { scale: 0.97 + p * 0.03 }],
     };
   });
 
   const headerNode = header ? (
-    <View
-      style={[
-        styles.header,
-        { borderBottomColor: c.divider, paddingTop: isSheet && withHandle ? 6 : 12 },
-      ]}
-    >
-      {header}
-    </View>
+    <View style={[styles.header, { borderBottomColor: c.divider }]}>{header}</View>
   ) : null;
 
   const body = (
@@ -212,12 +219,17 @@ export function ModalSurface({
           <View style={styles.fill}>
             <Animated.View
               pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: c.backdrop }, backdropStyle]}
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: isSheet ? c.scrimSoft : c.scrimStrong },
+                backdropStyle,
+              ]}
             />
             <Pressable
               style={StyleSheet.absoluteFill}
               onPress={dismissible ? onClose : undefined}
               accessible={false}
+              focusable={false}
               importantForAccessibility="no"
             />
             {isSheet ? (
@@ -238,7 +250,7 @@ export function ModalSurface({
                     {
                       backgroundColor: c.surface,
                       borderTopColor: c.divider,
-                      paddingBottom: Math.max(insets.bottom, 12),
+                      paddingBottom: Math.max(insets.bottom, spacing.md),
                       maxWidth: panelMaxWidth,
                     },
                   ]}
@@ -263,10 +275,10 @@ export function ModalSurface({
                 style={[
                   styles.dialogRoot,
                   {
-                    paddingTop: insets.top + 24,
-                    paddingBottom: insets.bottom + 24,
-                    paddingLeft: Math.max(20, insets.left),
-                    paddingRight: Math.max(20, insets.right),
+                    paddingTop: insets.top + spacing.xl,
+                    paddingBottom: insets.bottom + spacing.xl,
+                    paddingLeft: Math.max(spacing.xl, insets.left),
+                    paddingRight: Math.max(spacing.xl, insets.right),
                   },
                 ]}
               >
@@ -305,32 +317,37 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  handleArea: { alignItems: 'center', paddingTop: 10, paddingBottom: 6, minHeight: 32 },
-  handle: { width: 36, height: 4, borderRadius: radius.full, opacity: 0.35 },
+  handleArea: { alignItems: 'center', justifyContent: 'center', minHeight: touchTarget },
+  handle: { width: 40, height: spacing.xs, borderRadius: radius.full, opacity: 0.35 },
   dialogRoot: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   dialogPanel: {
     width: '100%',
     maxHeight: '100%',
     borderRadius: radius.sheet,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 20,
-    paddingRight: 8,
-    paddingBottom: 8,
+    minHeight: 56,
+    paddingLeft: spacing.xl,
+    paddingRight: spacing.sm,
+    gap: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 8,
   },
   scroll: { flexGrow: 0, flexShrink: 1 },
-  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16, gap: 12 },
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xl,
+    gap: spacing.md,
+  },
   footer: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 12,
-    gap: 8,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
 });

@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   buildOutlineEntries,
   buildTitleMap,
+  edgeRefreshErrorMessage,
+  edgeRemovalConfirmMessage,
+  edgeRemovalErrorMessage,
   formatConnectionCount,
   nextPagedCount,
   noteRowAccessibilityLabel,
@@ -85,5 +90,36 @@ describe('outline presentation', () => {
       .toBe('Ideas. 2 conexiones. 1 adjunto.');
     expect(noteRowAccessibilityLabel({ title: 'Ideas', excerpt: '', connectionCount: 0 }, 2))
       .toBe('Ideas. 0 conexiones. 2 adjuntos.');
+  });
+
+  test('edge removal confirmation names the edge and clarifies notes are kept', () => {
+    const message = edgeRemovalConfirmMessage('Ideas — Repaso (relacionada)');
+    expect(message).toContain('Ideas — Repaso (relacionada)');
+    expect(message).toContain('Las notas no se eliminan');
+    expect(message).toContain('solo se retira la conexión');
+  });
+
+  test('formats persistent removal and refresh errors with actionable Spanish copy', () => {
+    expect(edgeRemovalErrorMessage(new Error('La conexión ya no existe.')))
+      .toBe('No se pudo quitar la conexión: La conexión ya no existe. Intenta de nuevo.');
+    expect(edgeRemovalErrorMessage(new Error('   '))).toBe('No se pudo quitar la conexión. Intenta de nuevo.');
+    expect(edgeRemovalErrorMessage('fallo')).toBe('No se pudo quitar la conexión. Intenta de nuevo.');
+    expect(edgeRefreshErrorMessage(new Error('sin espacio.')))
+      .toBe('La conexión se quitó, pero no se pudo actualizar la lista: sin espacio. Intenta de nuevo.');
+    expect(edgeRefreshErrorMessage(null))
+      .toBe('La conexión se quitó, pero no se pudo actualizar la lista. Intenta de nuevo.');
+  });
+
+  test('OutlineSheet uses the custom dialog and haptics without OS alerts', () => {
+    const source = readFileSync(resolve(import.meta.dir, '../../src/features/outline/OutlineSheet.tsx'), 'utf8');
+    expect(source).not.toContain('Alert');
+    expect(source).not.toMatch(/Alert\.alert/);
+    expect(source).toContain('useDialog');
+    expect(source).toContain('destructive: true');
+    expect(source).toContain('haptics.warning()');
+    expect(source).toContain('haptics.selection()');
+    expect(source).toContain('edgeRemovalConfirmMessage');
+    expect(source).toContain('onLocate');
+    expect(source).toContain('accessibilityLiveRegion="polite"');
   });
 });

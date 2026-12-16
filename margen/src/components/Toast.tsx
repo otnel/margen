@@ -1,8 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { controlPressedOpacity } from '@/design/tokens';
+import { motion, radius, spacing, touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { useTheme } from '@/design/theme';
+import { focusRingStyle, useFocusRing, withAlpha } from './interaction';
+
+const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 
 export interface ToastOptions {
   actionLabel?: string;
@@ -22,13 +25,49 @@ interface ToastState {
 }
 
 const DEFAULT_DURATION = 3600;
-const FADE_IN = 140;
-const FADE_OUT = 140;
 
 const ToastContext = createContext<ToastContextValue>({ showToast: () => {} });
 
 export function useToast(): ToastContextValue {
   return useContext(ToastContext);
+}
+
+interface ToastActionProps {
+  label: string;
+  onPress: () => void;
+  onPressIn: () => void;
+  onPressOut: () => void;
+}
+
+function ToastAction({ label, onPress, onPressIn, onPressOut }: ToastActionProps) {
+  const theme = useTheme();
+  const { focused, onFocus, onBlur } = useFocusRing();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      testID="toast-action"
+      android_ripple={{ color: withAlpha(theme.colors.canvas, 0.16) }}
+      style={({ pressed }) => [
+        styles.action,
+        pressed ? { backgroundColor: withAlpha(theme.colors.canvas, 0.14) } : null,
+        pressed ? { transform: [{ scale: 0.96 }] } : null,
+        focusRingStyle(theme.colors.accent, focused, 0),
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        style={[theme.typography.label, { color: theme.colors.canvas, fontWeight: '700' }]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -52,7 +91,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const dismiss = useCallback(() => {
     clearTimer();
     const id = activeId.current;
-    Animated.timing(opacity, { toValue: 0, duration: FADE_OUT, useNativeDriver: true }).start(({ finished }) => {
+    Animated.timing(opacity, { toValue: 0, duration: motion.feedback, useNativeDriver: true }).start(({ finished }) => {
       if (finished && activeId.current === id) {
         setToast((current) => (current && current.id === id ? null : current));
       }
@@ -78,7 +117,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       options?.actionLabel ? `${message}. ${options.actionLabel}` : message,
     );
     opacity.stopAnimation();
-    Animated.timing(opacity, { toValue: 1, duration: FADE_IN, useNativeDriver: true }).start();
+    Animated.timing(opacity, { toValue: 1, duration: motion.feedback, useNativeDriver: true }).start();
     schedule(Math.max(800, options?.duration ?? DEFAULT_DURATION));
   }, [clearTimer, opacity, schedule]);
 
@@ -123,7 +162,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {toast ? (
         <View
           pointerEvents="box-none"
-          style={[styles.wrap, { bottom: Math.max(insets.bottom, 12) + 78 }]}
+          style={[styles.wrap, { bottom: Math.max(insets.bottom, spacing.md) + 78 }]}
         >
           <Animated.View
             pointerEvents="box-none"
@@ -147,22 +186,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               {toast.message}
             </Text>
             {toast.actionLabel ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={toast.actionLabel}
+              <ToastAction
+                label={toast.actionLabel}
                 onPress={runAction}
                 onPressIn={pauseTimer}
                 onPressOut={resumeTimer}
-                testID="toast-action"
-                style={({ pressed }) => [styles.action, pressed && { opacity: controlPressedOpacity }]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[theme.typography.label, { color: theme.colors.canvas, fontWeight: '700' }]}
-                >
-                  {toast.actionLabel}
-                </Text>
-              </Pressable>
+              />
             ) : null}
           </Animated.View>
         </View>
@@ -172,14 +201,28 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 20, right: 20, alignItems: 'center' },
+  wrap: { position: 'absolute', left: spacing.lg, right: spacing.lg, alignItems: 'center' },
   toast: {
-    borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11, maxWidth: 420,
-    flexDirection: 'row', alignItems: 'center', gap: 4,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    maxWidth: 440,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
-  toastWithAction: { paddingVertical: 0, paddingLeft: 16, paddingRight: 6, minHeight: 48 },
+  toastWithAction: {
+    paddingVertical: 0,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.xs,
+    minHeight: minimumTarget,
+  },
   action: {
-    minHeight: 44, minWidth: 44, paddingHorizontal: 10, borderRadius: 8,
-    alignItems: 'center', justifyContent: 'center',
+    minHeight: minimumTarget,
+    minWidth: minimumTarget,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.control,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

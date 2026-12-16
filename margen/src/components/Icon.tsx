@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { iconSizes, iconStroke } from '@/design/tokens';
 
 export type IconName =
   | 'search' | 'more' | 'plus' | 'minus' | 'close' | 'chevron-down' | 'chevron-right' | 'chevron-left'
@@ -17,7 +18,7 @@ interface IconProps {
   strokeWidth?: number;
 }
 
-export function Icon({ name, size = 22, color, strokeWidth = 1.7 }: IconProps) {
+export function Icon({ name, size = iconSizes.xl, color, strokeWidth = iconStroke }: IconProps) {
   const s = { stroke: color, strokeWidth, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, fill: 'none' };
   const dot = { fill: color };
   let content: React.ReactNode;
@@ -177,7 +178,7 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.7 }: IconProps) {
       content = <Path d="M4 4l6.5 6.5M5 10.5h5.5V5M20 20l-6.5-6.5M19 13.5h-5.5V19" {...s} />;
       break;
     case 'warning':
-      content = (<><Path d="M10.3 4.8a2 2 0 0 1 3.4 0l7.1 12.7a2 2 0 0 1-1.7 3H5.9a2 2 0 0 1-1.7-3L10.3 4.8Z" {...s} /><Path d="M12 9.5v4.5M12 17.2v.1" {...s} /></>);
+      content = (<><Path d="M10.3 5a2 2 0 0 1 3.4 0l6.1 12.5a2 2 0 0 1-1.7 3H5.9a2 2 0 0 1-1.7-3L10.3 5Z" {...s} /><Path d="M12 9.5v4.5M12 17.2v.1" {...s} /></>);
       break;
     case 'protractor':
       content = (<><Path d="M3.5 16.5a8.5 8.5 0 0 1 17 0H3.5Z" {...s} /><Path d="M12 8v3M6 10.5l1.8 1.8M18 10.5l-1.8 1.8" {...s} /></>);
@@ -186,7 +187,7 @@ export function Icon({ name, size = 22, color, strokeWidth = 1.7 }: IconProps) {
       content = (<><Path d="M8 16.4C5.6 15.3 4 13.1 4 10.6 4 7 7.6 4.2 12 4.2s8 2.8 8 6.4-3.6 6.4-8 6.4c-1.6 0-3-.4-4-1.1" {...s} /><Path d="M8 16.4c-1.4.8-2 2.2-1.2 3.1.7.8 2 .6 2.9-.3" {...s} /></>);
       break;
     case 'backlink':
-      content = <Path d="M9 14 5 10l4-4M5 10h9a6 6 0 0 1 6 6v3" {...s} />;
+      content = <Path d="M8.5 14 4 9.5l4.5-4.5M4 9.5h9.5a6.5 6.5 0 0 1 6.5 6.5V19" {...s} />;
       break;
     default:
       content = <Circle cx={12} cy={12} r={8} {...s} />;

@@ -66,3 +66,14 @@ Checklist operativo de comportamiento iOS/Android. Lo marcado como **pendiente d
 5. Hápticas en dispositivo con ajuste del sistema desactivado.
 6. Dynamic Type 200%, VoiceOver/TalkBack y áreas seguras en todas las orientaciones.
 7. ErrorBoundary: forzar un error de render y confirmar que los datos persisten tras reintentar y reiniciar la app.
+
+## Configuración Expo verificada (SDK 58, sin build nativo)
+
+- `npx expo-doctor`: 20/20 comprobaciones sin avisos; `npx expo install --check`: dependencias al día (`expo` 58.1.3, `expo-haptics` 58.0.8, `expo-system-ui` 58.0.7, `expo-image-picker` 58.0.10, `expo-router` 58.1.0). `npx expo config --type public` y `--type introspect` resuelven sin errores.
+- `newArchEnabled` no se declara: SDK 55+ ejecuta siempre New Architecture (la clave se ignora). `edgeToEdgeEnabled` tampoco se declara: Android 16 lo hace obligatorio y `@expo/prebuild-config` avisa si aparece.
+- `expo-system-ui` no figura en `plugins`, pero el plugin por defecto del prebuild lo aplica automáticamente: el `strings.xml` introspectado contiene `expo_system_ui_user_interface_style=automatic` y el Info.plist `UIUserInterfaceStyle=Automatic`.
+- Splash: `colors.xml` `#FFFFFF` y `colors-night` `#101010` (coinciden con los tokens `canvas`); en iOS el plugin genera el colorset con apariencia oscura. `expo-splash-screen` 58.0.15.
+- Manifiesto fusionado introspectado: `CAMERA`, `RECORD_AUDIO`, `READ_EXTERNAL_STORAGE` y `WRITE_EXTERNAL_STORAGE` con `tools:node="remove"`; quedan `INTERNET`, `VIBRATE` (expo-haptics) y `SYSTEM_ALERT_WINDOW` (plantilla base de Expo/RN para overlay de desarrollo; no es diálogo de runtime). El Info.plist solo añade `NSPhotoLibraryUsageDescription`; sin `NSCameraUsageDescription` ni `NSMicrophoneUsageDescription`.
+- `predictiveBackGestureEnabled: true` → `android:enableOnBackInvokedCallback="true"`; `softwareKeyboardLayoutMode: "resize"` → `adjustResize`; `allowBackup: false` reflejado en el manifiesto; `scheme: "margen"` y `com.margen.notas` coherentes en iOS/Android; orientaciones completas en iPhone/iPad (`supportsTablet: true`).
+- **Riesgo de assets (fuera de app.json):** `android-icon-foreground.png` y `android-icon-background.png` son ilustraciones de guía/plano (cuadrícula y círculos) y no coinciden con la marca chevron de `icon.png`/`android-icon-monochrome.png`; `splash-icon.png` y `favicon.png` también son arte de plano. `splash-icon.png` es la misma imagen en claro y oscuro. Sustituir por assets finales antes de publicar.
+- **Pendiente de verificación nativa:** Info.plist real del build (el introspect usa la plantilla base con `NSAllowsArbitraryLoads: true`; confirmar ATS del proyecto generado), manifiesto final de release, icono adaptativo en el launcher real y splash claro/oscuro.

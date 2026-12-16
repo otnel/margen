@@ -79,3 +79,27 @@ Antes de adoptar:
 
 ## Búsqueda espacial
 - Acceso directo en el encabezado del lienzo, sin barra nueva; deshabilitado durante selección, movimiento y conexión. Resultado editorial con extracto cercano a una coincidencia y acción independiente de localizar. Centrar y señalar temporalmente el nodo sin abrirlo. Mantener la opción de abrir nota y recuperar su ubicación. Rechazar resultados de otro workspace, invalidar respuestas al cambiar consulta durante debounce y deduplicar páginas sin alterar offset SQL. QA: escritura rápida, borrar, cerrar/reabrir, paginación, nota eliminada, cambio de espacio, texto ampliado, lector de pantalla y cámara a zoom bajo. Búsqueda sigue siendo textual local, sin embeddings.
+
+## Estado verificado (2026-12-16)
+
+Comprobaciones ejecutadas desde `margen/` en Windows, sin build nativo ni dispositivo físico:
+
+- `npm test` (`bun test tests/unit`): **502 pruebas en 43 archivos, 0 fallos** (7 453 aserciones).
+- `npm run typecheck` (`tsc --noEmit`): `src/` sin errores; quedan 3 errores de tipo en `tests/unit/geometry-sketch.test.ts` (líneas 265–267, `Bounds | null` frente a `Bounds`), fuera de esta revisión de documentación.
+- `npm run lint` (`expo lint`): **0 errores**, 1 advertencia (`react-hooks/exhaustive-deps` en `src/features/editor/WritingBar.tsx`).
+- `npx expo-doctor`: **20/20** comprobaciones, sin avisos.
+- Benchmarks de dominio: [`BENCHMARKS.md`](BENCHMARKS.md) (escritorio, datos sintéticos; no mide SQLite, render ni dispositivo).
+
+### Implementado y cubierto por pruebas automáticas
+
+- Pruebas nuevas o ampliadas: schema/migraciones/FTS/integridad y mappers del repositorio (con `bun:sqlite` en memoria), política de archivos (`filePolicy`), anclas y flujo del editor, regresiones de formato Markdown, utilidades de conocimiento (`noteStats`, `buildTagIndex`, `extractBacklinks`, `findDuplicates`, `outlineFromBody`), catálogo de 8 plantillas de nota (`domain/templates.ts`, aún sin entrada en UI), paginación de la lista accesible, recientes de historial/medios y búsqueda estable.
+- Splits de arquitectura completados: `features/canvas/screen/*` y `features/sketch/screen/*` con rutas re-exportadas; `features/editor/screen/*` con `nota/[id].tsx` como composición delgada; `infrastructure/db/repositories/*` tras la fachada `repository.ts`; `hooks/useHardwareBack`; kit de diálogos/hojas/menús en `components/` (`DialogProvider`/`useDialog`, `ConfirmDialog`, `ModalSurface`, `Sheet`, `CenteredModal`, `ActionMenu`, `ModalHeader`, `Toast`) sin usos de `Alert.alert` en `src/`.
+- Salida de nota y boceto protegida con `usePreventRemove` y `useHardwareBack`; hápticas opcionales con degradación a no-op usadas en lienzo, editor, boceto y lista.
+
+### Requiere verificación en dispositivo/nativo (no certificado aquí)
+
+- Builds reales iOS/Android (development build/release): splash claro/oscuro, arranque, `ErrorBoundary` forzado, permisos de fotos, manifiesto fusionado/ATS, `allowBackup`/D2D/iCloud y esquema `margen://`.
+- VoiceOver/TalkBack, Dynamic Type hasta 200 %, teclado externo, foco/restauración de modales, áreas seguras, rotación y ancho 320/360/430 dp + tablet.
+- Hápticas reales (Taptic Engine/Vibrator y ajuste del sistema) y gestos: pan/pinch/arrastre, swipe-back iOS, predictive back Android, lápiz/presión, regla/compás, IME/teclado visible.
+- Rendimiento real: frame time/jank de pan/zoom, SQLite de extremo a extremo, apertura/guardado, memoria/batería y export/import con archivos reales; el benchmark actual es de dominio en escritorio y no certifica 60 fps ni 1M de notas.
+- Evidencia visual antes/después en iPhone y Android, modo oscuro, video de interacciones con cancelación y pruebas manuales de retirada/recuperación de medios y migraciones desde builds previos.

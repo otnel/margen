@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { touchTarget, touchTargetAndroid } from '@/design/tokens';
+import * as haptics from '@/design/haptics';
 import type { CanvasEdge } from '@/domain/knowledge';
 import { useTheme } from '@/design/theme';
 import { Button, IconButton } from '@/components/buttons';
+import { useDialog } from '@/components/Dialog';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { describeEdge } from '@/domain/graph';
@@ -13,6 +15,9 @@ import { removeEdge } from '@/infrastructure/db/repository';
 import {
   buildOutlineEntries,
   buildTitleMap,
+  edgeRefreshErrorMessage,
+  edgeRemovalConfirmMessage,
+  edgeRemovalErrorMessage,
   formatConnectionCount,
   nextPagedCount,
   noteRowAccessibilityLabel,
@@ -48,6 +53,7 @@ const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarg
 function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onToggleSelect, onOpen, onChanged, onLocate }: OutlineSheetProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { confirm } = useDialog();
   const [noteLimit, setNoteLimit] = useState(OUTLINE_PAGE_SIZE);
   const [edgeLimit, setEdgeLimit] = useState(OUTLINE_EDGE_PAGE_SIZE);
 
@@ -62,21 +68,32 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
   const remainingEdges = edges.length - visibleEdges.length;
 
   const confirmRemoveEdge = (edge: Edge) => {
-    Alert.alert('Quitar conexión', `¿Quitar "${describeEdge(edge, titles)}"? Las notas no se eliminan.`, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Quitar',
-        style: 'destructive',
-        onPress: async () => {
+    const description = describeEdge(edge, titles);
+    let removed = false;
+    confirm({
+      title: 'Quitar conexión',
+      message: edgeRemovalConfirmMessage(description),
+      confirmLabel: 'Quitar',
+      cancelLabel: 'Cancelar',
+      destructive: true,
+      onConfirm: async () => {
+        haptics.warning();
+        // Si ya se quitó pero falló el refresco, el reintento solo repite el refresco.
+        if (!removed) {
           try {
             await removeEdge(edge.id, workspaceId);
-            await onChanged();
-          } catch (e) {
-            Alert.alert('No se pudo quitar', e instanceof Error ? e.message : 'Intenta de nuevo.');
+            removed = true;
+          } catch (error) {
+            throw new Error(edgeRemovalErrorMessage(error));
           }
-        },
+        }
+        try {
+          await onChanged();
+        } catch (error) {
+          throw new Error(edgeRefreshErrorMessage(error));
+        }
       },
-    ]);
+    });
   };
 
   return (
@@ -98,7 +115,10 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
               accessibilityRole="checkbox"
               accessibilityState={{ checked }}
               accessibilityLabel={`Seleccionar ${entry.title}`}
-              onPress={() => onToggleSelect(n.id)}
+              onPress={() => {
+                haptics.selection();
+                onToggleSelect(n.id);
+              }}
               style={styles.checkboxHit}
             >
               <View style={[styles.checkbox, { borderColor: checked ? c.accent : c.controlBorder, backgroundColor: checked ? c.accent : 'transparent' }]}>
@@ -158,7 +178,7 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
           ) : (
             <View key={edge.id} style={[styles.edgeRow, { borderBottomColor: c.divider }]}>
               <Text style={[theme.typography.metadata, { color: c.text, flex: 1 }]}>{description}</Text>
-              <IconButton icon="trash" label={`Quitar conexión: ${description}`} color={c.danger} size={40} iconSize={18} onPress={() => confirmRemoveEdge(edge)} />
+              <IconButton icon="trash" label={`Quitar conexión: ${description}`} color={c.danger} size={minimumTarget} iconSize={18} onPress={() => confirmRemoveEdge(edge)} />
             </View>
           );
         })
@@ -177,9 +197,9 @@ function OutlineSheetInner({ onClose, workspaceId, notes, edges, selected, onTog
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 60 },
-  checkboxHit: { width: Platform.OS === 'ios' ? touchTarget : touchTargetAndroid, height: 48, alignItems: 'center', justifyContent: 'center' },
+  checkboxHit: { width: minimumTarget, height: minimumTarget, alignItems: 'center', justifyContent: 'center' },
   checkbox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  main: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingRight: 4, borderRadius: 8 },
+  main: { flex: 1, minWidth: 0, minHeight: minimumTarget, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingRight: 4, borderRadius: 8 },
   locate: { minHeight: minimumTarget, minWidth: minimumTarget, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 8 },
   edgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 48, paddingVertical: 4 },
 });

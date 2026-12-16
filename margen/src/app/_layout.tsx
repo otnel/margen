@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 import { useTheme } from '@/design/theme';
 import { ToastProvider } from '@/components/Toast';
+import { DialogProvider } from '@/components/Dialog';
 import { ErrorRecoverySurface } from '@/components/ErrorBoundary';
 import { initDatabase } from '@/infrastructure/db/database';
 import { ensureDefaultWorkspace } from '@/infrastructure/db/repository';
@@ -99,20 +100,22 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.flex}>
       <SafeAreaProvider>
         <ToastProvider>
-          <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: c.canvas },
-              animation: reduceMotion ? 'none' : 'fade',
-              animationDuration: 180,
-            }}
-          >
-            <Stack.Screen name="index" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
-            {/* Swipe-back nativo habilitado; las pantallas usarán usePreventRemove para guardar. */}
-            <Stack.Screen name="nota/[id]" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
-            <Stack.Screen name="boceto/[id]" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
-          </Stack>
+          <DialogProvider>
+            <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: c.canvas },
+                animation: reduceMotion ? 'none' : 'fade',
+                animationDuration: 180,
+              }}
+            >
+              <Stack.Screen name="index" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
+              {/* Swipe-back nativo habilitado; las pantallas usarán usePreventRemove para guardar. */}
+              <Stack.Screen name="nota/[id]" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
+              <Stack.Screen name="boceto/[id]" options={{ animation: reduceMotion ? 'none' : 'fade' }} />
+            </Stack>
+          </DialogProvider>
         </ToastProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

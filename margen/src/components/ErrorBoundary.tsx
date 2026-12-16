@@ -8,8 +8,15 @@ import {
   Text,
   View,
 } from 'react-native';
-import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import {
+  controlPressedOpacity,
+  radius,
+  spacing,
+  touchTarget,
+  touchTargetAndroid,
+} from '@/design/tokens';
 import { useTheme } from '@/design/theme';
+import { focusRingStyle, useFocusRing, withAlpha } from './interaction';
 
 const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 
@@ -33,6 +40,7 @@ export function ErrorRecoverySurface({
 }: ErrorRecoverySurfaceProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   const [retrying, setRetrying] = useState(false);
   const busyRef = useRef(false);
 
@@ -70,7 +78,7 @@ export function ErrorRecoverySurface({
           <Text
             style={[
               theme.typography.noteBody,
-              { color: c.muted, textAlign: 'center', marginTop: theme.spacing.sm },
+              { color: c.muted, textAlign: 'center', marginTop: spacing.sm },
             ]}
           >
             {message}
@@ -80,8 +88,8 @@ export function ErrorRecoverySurface({
               numberOfLines={4}
               selectable
               style={[
-                theme.typography.caption,
-                { color: c.muted, textAlign: 'center', marginTop: theme.spacing.md },
+                theme.typography.metadata,
+                { color: c.muted, textAlign: 'center', marginTop: spacing.md },
               ]}
             >
               {detail}
@@ -93,19 +101,24 @@ export function ErrorRecoverySurface({
             accessibilityState={{ disabled: retrying, busy: retrying }}
             disabled={retrying}
             onPress={handleRetry}
+            onFocus={onFocus}
+            onBlur={onBlur}
+            android_ripple={{
+              color: withAlpha(c.onAccent, theme.scheme === 'dark' ? 0.16 : 0.28),
+            }}
             style={({ pressed }) => [
               styles.retry,
-              {
-                minHeight: minimumTarget,
-                backgroundColor: c.accent,
-                opacity: retrying ? 0.7 : pressed ? controlPressedOpacity : 1,
-              },
+              { minHeight: minimumTarget, backgroundColor: c.accent },
+              pressed && !retrying ? { opacity: controlPressedOpacity, transform: [{ scale: 0.98 }] } : null,
+              focusRingStyle(c.accent, focused),
             ]}
           >
             {retrying ? (
-              <ActivityIndicator size="small" color={c.onAccent} style={styles.retrySpinner} />
+              <ActivityIndicator size="small" color={c.onAccent} />
             ) : null}
-            <Text style={[theme.typography.label, { color: c.onAccent }]}>Reintentar</Text>
+            <Text style={[theme.typography.label, { color: c.onAccent }]}>
+              {retrying ? 'Reintentando…' : 'Reintentar'}
+            </Text>
           </Pressable>
         </View>
       </ScrollView>
@@ -190,18 +203,19 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 48,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.section,
   },
   column: { alignItems: 'center', width: '100%', maxWidth: 360 },
-  rule: { width: 24, height: 2, borderRadius: 1, marginBottom: 20 },
+  rule: { width: spacing.xl, height: 2, borderRadius: radius.full, marginBottom: spacing.lg },
   retry: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    marginTop: 24,
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    borderRadius: radius.control,
+    marginTop: spacing.xl,
+    overflow: 'hidden',
   },
-  retrySpinner: { marginRight: 8 },
 });

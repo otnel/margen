@@ -1,27 +1,75 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { sha256Hex, utf8Encode } from '@/domain/sha256';
+import {
+  assertRelativePath,
+  attachmentLimitMessage,
+  hasEnoughDiskSpace,
+  INVALID_PATH_MESSAGE,
+  isResolvedInsideRoot,
+  isSafeId,
+  NO_SPACE_MESSAGE,
+  normalizeExtension,
+  sanitizeFileName,
+  throwIfAborted,
+  uniqueFileName,
+} from './filePolicy';
 
 const ROOT_DIR = 'margen';
-const SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+const EXPORT_CACHE_DIR = 'margen-exports';
+export const TEMP_FILE_SUFFIX = '.part';
 
-function assertRelativePath(relativePath: string): string[] {
-  if (!relativePath || relativePath.includes('\\') || relativePath.startsWith('/') || relativePath.includes(':')) {
-    throw new Error('Ruta local inválida.');
-  }
-  const segments = relativePath.split('/');
-  if (!segments.length || segments.some((s) => !s || s === '.' || s === '..' || !SEGMENT_RE.test(s))) {
-    throw new Error('Ruta local inválida.');
-  }
-  return segments;
+/** Directorio raíz de datos de la app. Toda ruta relativa se resuelve dentro de él. */
+function appRootDir(): Directory {
+  return new Directory(Paths.document, ROOT_DIR);
 }
 
 function fileFor(relativePath: string): File {
-  return new File(Paths.document, ROOT_DIR, ...assertRelativePath(relativePath));
+  const segments = assertRelativePath(relativePath);
+  const root = appRootDir();
+  const file = new File(root, ...segments);
+  if (!isResolvedInsideRoot(root.uri, file.uri)) throw new Error(INVALID_PATH_MESSAGE);
+  return file;
+}
+
+function directoryFor(relativePath: string): Directory {
+  const segments = assertRelativePath(relativePath);
+  const root = appRootDir();
+  const dir = new Directory(root, ...segments);
+  if (!isResolvedInsideRoot(root.uri, dir.uri)) throw new Error(INVALID_PATH_MESSAGE);
+  return dir;
+}
+
+function ensureParent(file: File): void {
+  ensureAppDirs();
+  if (!file.parentDirectory.exists) file.parentDirectory.create({ intermediates: true, idempotent: true });
+}
+
+function deleteQuietly(file: File): void {
+  try {
+    if (file.exists) file.delete();
+  } catch {
+    // Limpieza de mejor esfuerzo.
+  }
+}
+
+function makeTempName(): string {
+  return `tmp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}${TEMP_FILE_SUFFIX}`;
+}
+
+function tempSibling(destination: File): { file: File; name: string } {
+  const parent = destination.parentDirectory;
+  let name = makeTempName();
+  let file = new File(parent, name);
+  for (let attempt = 0; attempt < 4 && file.exists; attempt += 1) {
+    name = makeTempName();
+    file = new File(parent, name);
+  }
+  return { file, name };
 }
 
 /** Crea la carpeta raíz de datos de la app si no existe. */
 export function ensureAppDirs(): void {
-  const root = new Directory(Paths.document, ROOT_DIR);
+  const root = appRootDir();
   if (!root.exists) root.create({ intermediates: true, idempotent: true });
 }
 
@@ -38,20 +86,32 @@ export function relativeFileExists(relativePath: string): boolean {
 }
 
 export async function writeBytes(relativePath: string, data: Uint8Array): Promise<{ size: number; sha256: string }> {
-  ensureAppDirs();
-  const file = fileFor(relativePath);
-  if (!file.parentDirectory.exists) file.parentDirectory.create({ intermediates: true, idempotent: true });
-  file.create({ intermediates: true, overwrite: true });
-  await file.write(data);
+  const dest = fileFor(relativePath);
+  ensureParent(dest);
+  const temp = tempSibling(dest);
+  try {
+    temp.file.create({ intermediates: true, overwrite: true });
+    await temp.file.write(data);
+    await temp.file.move(dest, { overwrite: true });
+  } catch (error) {
+    deleteQuietly(new File(dest.parentDirectory, temp.name));
+    throw error;
+  }
   return { size: data.length, sha256: sha256Hex(data) };
 }
 
 export function writeBytesSync(relativePath: string, data: Uint8Array): { size: number; sha256: string } {
-  ensureAppDirs();
-  const file = fileFor(relativePath);
-  if (!file.parentDirectory.exists) file.parentDirectory.create({ intermediates: true, idempotent: true });
-  file.create({ intermediates: true, overwrite: true });
-  file.writeSync(data);
+  const dest = fileFor(relativePath);
+  ensureParent(dest);
+  const temp = tempSibling(dest);
+  try {
+    temp.file.create({ intermediates: true, overwrite: true });
+    temp.file.writeSync(data);
+    temp.file.moveSync(dest, { overwrite: true });
+  } catch (error) {
+    deleteQuietly(new File(dest.parentDirectory, temp.name));
+    throw error;
+  }
   return { size: data.length, sha256: sha256Hex(data) };
 }
 
@@ -82,65 +142,178 @@ export async function readText(relativePath: string): Promise<string> {
 export function deleteRelativeFile(relativePath: string): void {
   try {
     const file = fileFor(relativePath);
-    if (file.exists) file.delete();
+    deleteQuietly(file);
   } catch {
-    // Limpieza de mejor esfuerzo; los datos ya se borraron de la base.
+    // Ruta inválida: nunca borrar fuera de la carpeta de datos de la app.
   }
 }
 
 export function deleteRelativeFiles(paths: string[]): void {
-  for (const p of paths) deleteRelativeFile(p);
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (typeof p !== 'string' || seen.has(p)) continue;
+    seen.add(p);
+    deleteRelativeFile(p);
+  }
 }
 
 export function deleteWorkspaceDir(workspaceId: string): void {
+  if (!isSafeId(workspaceId)) return;
   try {
-    const dir = new Directory(Paths.document, ROOT_DIR, 'workspaces', workspaceId);
+    const dir = directoryFor(`workspaces/${workspaceId}`);
     if (dir.exists) dir.delete();
   } catch {
     // mejor esfuerzo
   }
 }
 
-/** Copia un archivo elegido por el sistema (content:// o file://) al almacenamiento de la app. */
-export async function copyPickedFile(sourceUri: string, relativePath: string): Promise<{ size: number; sha256: string }> {
-  ensureAppDirs();
+/** Elimina archivos temporales huérfanos (de escrituras interrumpidas) en un directorio relativo. */
+export function cleanupTempFiles(relativeDir: string): number {
+  try {
+    const dir = directoryFor(relativeDir);
+    if (!dir.exists) return 0;
+    let removed = 0;
+    for (const entry of dir.list()) {
+      if (entry instanceof File && entry.name.endsWith(TEMP_FILE_SUFFIX)) {
+        try {
+          entry.delete();
+          removed += 1;
+        } catch {
+          // mejor esfuerzo
+        }
+      }
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
+export interface CopyFileOptions {
+  maxBytes?: number;
+  signal?: AbortSignal;
+  /** Omite la comprobación previa de espacio (útil si el llamador ya la hizo). */
+  checkSpace?: boolean;
+}
+
+/**
+ * Copia un archivo elegido por el sistema (content:// o file://) al almacenamiento de la app.
+ * Copia primero a un temporal en el mismo directorio, verifica tamaño y SHA-256 y solo
+ * entonces reemplaza el destino. Un error o cancelación nunca deja el destino parcial.
+ */
+export async function copyPickedFile(
+  sourceUri: string,
+  relativePath: string,
+  options: CopyFileOptions = {},
+): Promise<{ size: number; sha256: string }> {
+  if (typeof sourceUri !== 'string' || !sourceUri.trim()) {
+    throw new Error('No se pudo leer el archivo seleccionado.');
+  }
+  throwIfAborted(options.signal);
   const dest = fileFor(relativePath);
-  if (!dest.parentDirectory.exists) dest.parentDirectory.create({ intermediates: true, idempotent: true });
-  if (dest.exists) dest.delete();
-  const src = new File(sourceUri);
-  await src.copy(dest);
-  const size = typeof dest.size === 'number' ? dest.size : 0;
-  const sha256 = (await dest.digest('SHA-256')).toLowerCase();
-  return { size, sha256 };
+  ensureParent(dest);
+  let src: File;
+  try {
+    src = new File(sourceUri);
+  } catch {
+    throw new Error('No se pudo leer el archivo seleccionado.');
+  }
+
+  const maxBytes =
+    typeof options.maxBytes === 'number' && Number.isFinite(options.maxBytes) && options.maxBytes > 0
+      ? options.maxBytes
+      : undefined;
+  let reportedSize = 0;
+  try {
+    const reported = src.size;
+    if (typeof reported === 'number' && Number.isFinite(reported) && reported > 0) reportedSize = reported;
+  } catch {
+    // Algunos content:// no exponen el tamaño; se valida sobre los bytes copiados.
+  }
+  if (maxBytes !== undefined && reportedSize > maxBytes) {
+    throw new Error(attachmentLimitMessage(maxBytes));
+  }
+  if (options.checkSpace !== false && reportedSize > 0) {
+    const free = await availableDiskSpace();
+    if (!hasEnoughDiskSpace(free, reportedSize)) throw new Error(NO_SPACE_MESSAGE);
+  }
+
+  const temp = tempSibling(dest);
+  const tempFileAt = () => new File(dest.parentDirectory, temp.name);
+  try {
+    await src.copy(temp.file, { overwrite: true });
+    throwIfAborted(options.signal);
+    if (!temp.file.exists) throw new Error('No se pudo copiar el archivo.');
+    const size =
+      typeof temp.file.size === 'number' && Number.isFinite(temp.file.size) ? Math.max(0, temp.file.size) : 0;
+    if (maxBytes !== undefined && size > maxBytes) throw new Error(attachmentLimitMessage(maxBytes));
+    const digest = await temp.file.digest('SHA-256');
+    const sha256 = typeof digest === 'string' ? digest.toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('No se pudo verificar la integridad del archivo.');
+    throwIfAborted(options.signal);
+    await temp.file.move(dest, { overwrite: true });
+    return { size, sha256 };
+  } catch (error) {
+    deleteQuietly(tempFileAt());
+    throw error;
+  }
 }
 
 export async function availableDiskSpace(): Promise<number> {
   try {
-    return Paths.availableDiskSpace;
+    const free = Paths.availableDiskSpace;
+    return typeof free === 'number' && Number.isFinite(free) ? free : Number.MAX_SAFE_INTEGER;
   } catch {
     return Number.MAX_SAFE_INTEGER;
   }
 }
 
 export function attachmentRelativePath(workspaceId: string, attachmentId: string, ext: string): string {
-  return `workspaces/${workspaceId}/attachments/${attachmentId}.${ext}`;
+  if (!isSafeId(workspaceId)) throw new Error('Identificador de espacio inválido.');
+  if (!isSafeId(attachmentId)) throw new Error('Identificador de adjunto inválido.');
+  const cleanExt = normalizeExtension(ext);
+  if (!cleanExt) throw new Error('Extensión de archivo inválida.');
+  return `workspaces/${workspaceId}/attachments/${attachmentId}.${cleanExt}`;
 }
 
 export function sketchSourceRelativePath(workspaceId: string, attachmentId: string): string {
+  if (!isSafeId(workspaceId)) throw new Error('Identificador de espacio inválido.');
+  if (!isSafeId(attachmentId)) throw new Error('Identificador de boceto inválido.');
   return `workspaces/${workspaceId}/sketches/${attachmentId}.sketch.json`;
 }
 
-/** Escribe un archivo temporal para compartir (caché de la app). */
+/** Escribe un archivo temporal para compartir (caché de la app) con nombre único y seguro. */
 export async function writeCacheExportFile(filename: string, data: Uint8Array, maxBytes?: number): Promise<string> {
   if (typeof maxBytes === 'number' && data.length > maxBytes) {
     throw new Error('El archivo de exportación excede el tamaño máximo permitido.');
   }
-  const dir = new Directory(Paths.cache, 'margen-exports');
+  const dir = new Directory(Paths.cache, EXPORT_CACHE_DIR);
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  const safeName = filename.replace(/[^A-Za-z0-9_.-]/g, '_') || 'margen-export';
-  const file = new File(dir, safeName);
-  if (file.exists) file.delete();
-  file.create({ overwrite: true });
-  await file.write(data);
-  return file.uri;
+  // El nombre del archivo de caché no necesita ser idéntico al visible: evita
+  // caracteres que alteran la semántica de un URI (# fragmento, % escape).
+  const baseName = sanitizeFileName(filename, 'margen-export', 160).replace(/[#%]/g, '_');
+  const safeName = uniqueFileName(baseName, (candidate) => new File(dir, candidate).exists, 1000);
+  const destination = new File(dir, safeName);
+  if (!isResolvedInsideRoot(dir.uri, destination.uri)) throw new Error(INVALID_PATH_MESSAGE);
+  const name = makeTempName();
+  try {
+    const temp = new File(dir, name);
+    temp.create({ overwrite: true });
+    await temp.write(data);
+    await new File(dir, name).move(destination, { overwrite: true });
+  } catch (error) {
+    deleteQuietly(new File(dir, name));
+    throw error;
+  }
+  return destination.uri;
 }
+
+// Reexportaciones aditivas de las reglas puras usadas por adjuntos y pantallas.
+export {
+  MAX_ATTACHMENT_BYTES,
+  extensionForMime,
+  formatBytes,
+  mimeForExtension,
+  relativePathIsSafe,
+  sanitizeFileName,
+} from './filePolicy';

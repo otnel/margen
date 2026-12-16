@@ -1,13 +1,14 @@
-import React, { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, TextInput, View, Text } from 'react-native';
 import type { Theme } from '@/design/theme';
-import { findMediaRanges } from '@/domain/mediaTokens';
 import { documentBlockGap } from './documentPresentation';
 import { continueList, liveMarkdown } from './liveMarkdown';
 import { spanStyle } from './spanStyle';
 import { touchTarget, touchTargetAndroid } from '@/design/tokens';
 import { MarkdownPreview, type OpenLink } from './MarkdownPreview';
-import { markdownRanges, paragraphInsertion, rangeFromAnchors, replaceSourceRange, type SourceRange } from './sourceRanges';
+import { paragraphInsertion, replaceSourceRange, type SourceRange } from './sourceRanges';
+import { anchorsForRange, resolveAnchorBlock, type EditorAnchors } from './anchorRecovery';
+import { buildFlow, type FlowBlock } from './editorFlow';
 
 export interface InlineEditorHandle {
   focus(): void;
@@ -35,53 +36,32 @@ interface Props {
 const blockTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 const blockFrame = { minHeight: blockTarget, paddingBottom: documentBlockGap };
 
-interface FlowBlock {
-  key: string;
-  kind: 'text' | 'media';
+interface FlowTextBlockProps {
+  markdown: string;
   start: number;
   end: number;
-  markdown?: string;
-  attachmentId?: string;
-  widthScale?: number;
+  theme: Theme;
+  openLink: OpenLink;
+  onToggleTask: (absoluteOffset: number) => void;
+  onActivate: (range: SourceRange) => void;
 }
 
-function buildFlow(value: string): FlowBlock[] {
-  const media = findMediaRanges(value);
-  const blocks: FlowBlock[] = [];
-  const pushText = (start: number, end: number) => {
-    if (end <= start) return;
-    const chunk = value.slice(start, end);
-    if (!chunk.trim()) return;
-    for (const r of markdownRanges(chunk)) {
-      if (r.end <= r.start) continue;
-      blocks.push({
-        key: `t${start + r.start}:${start + r.end}`,
-        kind: 'text',
-        start: start + r.start,
-        end: start + r.end,
-        markdown: chunk.slice(r.start, r.end),
-      });
-    }
-  };
-  let cursor = 0;
-  const occurrences = new Map<string, number>();
-  for (const m of media) {
-    const occurrence = occurrences.get(m.attachmentId) ?? 0;
-    occurrences.set(m.attachmentId, occurrence + 1);
-    pushText(cursor, m.start);
-    blocks.push({
-      key: `m:${m.attachmentId}:${occurrence}`,
-      kind: 'media',
-      start: m.start,
-      end: m.end,
-      attachmentId: m.attachmentId,
-      widthScale: m.widthScale,
-    });
-    cursor = m.end;
-  }
-  pushText(cursor, value.length);
-  return blocks;
-}
+const FlowTextBlock = React.memo(function FlowTextBlock({
+  markdown, start, end, theme, openLink, onToggleTask, onActivate,
+}: FlowTextBlockProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={markdown}
+      accessibilityHint="Toca para editar este bloque"
+      onPress={() => onActivate({ start, end })}
+      style={({ pressed }) => [blockFrame, { backgroundColor: pressed ? theme.colors.subtle : 'transparent' }]}
+    >
+      <MarkdownPreview markdown={markdown} theme={theme} interactive={false} openLink={openLink}
+        onToggleTask={offset => onToggleTask(start + offset)} embedded />
+    </Pressable>
+  );
+});
 
 /**
  * Documento nativo en bloques: texto Markdown visual y medios integrados en el mismo flujo.
@@ -90,28 +70,55 @@ function buildFlow(value: string): FlowBlock[] {
 export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(function InlineMarkdownEditor(
   { value, theme, autoFocus, selection, onChange, onEdit, onSelection, onFocus, onBlur, renderMedia, openLink, onToggleTask }, ref,
 ) {
-  const [anchors, setAnchors] = useState<{ prefix: string; suffix: string } | null>(() =>
+  const [anchors, setAnchors] = useState<EditorAnchors | null>(() =>
     autoFocus ? { prefix: '', suffix: '' } : null,
   );
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const pendingParagraph = useRef(false);
   const [editSession, setEditSession] = useState(0);
-  const flow = useMemo(() => buildFlow(value), [value]);
-  const active = anchors ? rangeFromAnchors(value, anchors.prefix, anchors.suffix) : null;
-  const range = active;
+  const lastSelectionRef = useRef<SourceRange | null>(selection ?? null);
+  if (selection) lastSelectionRef.current = selection;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onSelectionRef = useRef(onSelection);
+  onSelectionRef.current = onSelection;
+  const openLinkRef = useRef(openLink);
+  openLinkRef.current = openLink;
+  const onToggleTaskRef = useRef(onToggleTask);
+  onToggleTaskRef.current = onToggleTask;
 
-  function activate(r: SourceRange) {
+  const flow = useMemo(() => buildFlow(value), [value]);
+  const resolution = useMemo(
+    () => resolveAnchorBlock(value, anchors, selection ?? lastSelectionRef.current),
+    [value, anchors, selection],
+  );
+  const range = resolution?.range ?? null;
+
+  // Después de deshacer/rehacer o una edición externa, re-ancla el bloque recuperado
+  // sin tocar editSession: el TextInput activo sigue siendo el mismo.
+  useEffect(() => {
+    if (resolution?.recovered) setAnchors(resolution.anchors);
+  }, [resolution]);
+
+  const activate = useCallback((r: SourceRange) => {
     pendingParagraph.current = false;
     setEditSession(v => v + 1);
-    onSelection({ start: r.end, end: r.end });
-    setAnchors({ prefix: value.slice(0, r.start), suffix: value.slice(r.end) });
-  }
+    const next = { start: r.end, end: r.end };
+    lastSelectionRef.current = next;
+    onSelectionRef.current(next);
+    setAnchors(anchorsForRange(valueRef.current, r));
+  }, []);
+
+  const handleOpenLink = useCallback<OpenLink>((kind, target) => openLinkRef.current(kind, target), []);
+  const handleToggleTask = useCallback((offset: number) => onToggleTaskRef.current(offset), []);
 
   function insertParagraphAfter(offset: number) {
     // Focus an empty virtual block. Merely tapping to write never dirties the note.
     const at = Math.max(0, Math.min(value.length, offset));
-    onSelection({ start: at, end: at });
-    setAnchors({ prefix: value.slice(0, at), suffix: value.slice(at) });
+    const next = { start: at, end: at };
+    lastSelectionRef.current = next;
+    onSelection(next);
+    setAnchors(anchorsForRange(value, next));
     pendingParagraph.current = true;
     setEditSession(v => v + 1);
   }
@@ -151,17 +158,16 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
         );
       }
       return (
-        <Pressable
+        <FlowTextBlock
           key={block.key}
-          accessibilityRole="button"
-          accessibilityLabel={block.markdown}
-          accessibilityHint="Toca para editar este bloque"
-          onPress={() => activate({ start: block.start, end: block.end })}
-          style={({ pressed }) => [blockFrame, { backgroundColor: pressed ? theme.colors.subtle : 'transparent' }]}
-        >
-          <MarkdownPreview markdown={block.markdown ?? ''} theme={theme} interactive={false} openLink={openLink}
-            onToggleTask={offset => onToggleTask(block.start + offset)} embedded />
-        </Pressable>
+          markdown={block.markdown ?? ''}
+          start={block.start}
+          end={block.end}
+          theme={theme}
+          openLink={handleOpenLink}
+          onToggleTask={handleToggleTask}
+          onActivate={activate}
+        />
       );
     });
   }
@@ -203,22 +209,28 @@ export const InlineMarkdownEditor = forwardRef<InlineEditorHandle, Props>(functi
                 if (!text) return;
                 const insertion = paragraphInsertion(value, range.start, text);
                 pendingParagraph.current = false;
-                setAnchors({ prefix: insertion.source.slice(0, insertion.range.start), suffix: insertion.source.slice(insertion.range.end) });
+                const next = { start: insertion.range.end, end: insertion.range.end };
+                lastSelectionRef.current = next;
+                setAnchors(anchorsForRange(insertion.source, insertion.range));
                 onChange(insertion.source);
-                onSelection({ start: insertion.range.end, end: insertion.range.end });
+                onSelection(next);
                 return;
               }
               const continued = continueList(activeText, text);
               if (continued) {
                 const at = range.start + continued.caret;
-                onEdit(replaceSourceRange(value, range, continued.text), { start: at, end: at });
+                const next = { start: at, end: at };
+                lastSelectionRef.current = next;
+                onEdit(replaceSourceRange(value, range, continued.text), next);
                 return;
               }
               onChange(replaceSourceRange(value, range, text));
             }}
-            onSelectionChange={(e) =>
-              onSelection({ start: range.start + e.nativeEvent.selection.start, end: range.start + e.nativeEvent.selection.end })
-            }
+            onSelectionChange={(e) => {
+              const next = { start: range.start + e.nativeEvent.selection.start, end: range.start + e.nativeEvent.selection.end };
+              lastSelectionRef.current = next;
+              onSelection(next);
+            }}
             onFocus={onFocus}
             onBlur={onBlur}
             scrollEnabled={false}

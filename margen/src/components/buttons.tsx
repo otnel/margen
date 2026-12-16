@@ -1,8 +1,25 @@
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { controlPressedOpacity, touchTarget, touchTargetAndroid } from '@/design/tokens';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import {
+  controlPressedOpacity,
+  iconSizes,
+  radius,
+  spacing,
+  touchTarget,
+  touchTargetAndroid,
+} from '@/design/tokens';
 import { useTheme } from '@/design/theme';
 import { Icon, type IconName } from './Icon';
+import { focusRingStyle, useFocusRing, withAlpha } from './interaction';
 
 const minimumTarget = Platform.OS === 'android' ? touchTargetAndroid : touchTarget;
 
@@ -21,25 +38,39 @@ interface IconButtonProps {
 }
 
 export function IconButton({
-  icon, label, onPress, color, variant = 'plain', size = 44, iconSize = 22, disabled, style, testID, onLongPress,
+  icon,
+  label,
+  onPress,
+  color,
+  variant = 'plain',
+  size = touchTarget,
+  iconSize = iconSizes.xl,
+  disabled,
+  style,
+  testID,
+  onLongPress,
 }: IconButtonProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   const isAccent = variant === 'accent';
   const isCanvas = variant === 'canvas';
+  const isFilled = variant === 'filled';
+  const isOutlined = variant === 'outlined';
   const fg = disabled ? c.disabledIcon : (color ?? (isAccent ? c.onAccent : c.text));
   const bg = disabled
-    ? (isAccent || variant === 'filled' ? c.subtle : isCanvas ? c.surface : 'transparent')
+    ? (isAccent || isFilled ? c.subtle : isCanvas || isOutlined ? c.surface : 'transparent')
     : isAccent ? c.accent
-      : variant === 'filled' ? c.subtle
-        : isCanvas ? c.surface
-          : variant === 'outlined' ? c.surface : 'transparent';
+      : isFilled ? c.subtle
+        : isCanvas || isOutlined ? c.surface : 'transparent';
   const border = disabled
-    ? (variant === 'outlined' || isCanvas ? c.divider : 'transparent')
-    : variant === 'outlined' || isCanvas ? c.divider : 'transparent';
-  const borderWidth = variant === 'outlined' ? 1 : isCanvas ? StyleSheet.hairlineWidth : 0;
+    ? (isOutlined || isCanvas ? c.divider : 'transparent')
+    : isOutlined ? c.controlBorder : isCanvas ? c.divider : 'transparent';
+  const borderWidth = isOutlined ? 1 : isCanvas ? StyleSheet.hairlineWidth : 0;
   const target = Math.max(size, minimumTarget);
-  const accentRipple = theme.scheme === 'dark' ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.24)';
+  const accentRipple = withAlpha(c.onAccent, theme.scheme === 'dark' ? 0.16 : 0.28);
+  const rippleColor = isAccent ? accentRipple : c.divider;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -48,21 +79,35 @@ export function IconButton({
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
+      onFocus={onFocus}
+      onBlur={onBlur}
       testID={testID}
-      android_ripple={disabled ? undefined : { color: isAccent ? accentRipple : c.divider, borderless: true }}
-      style={({ pressed }) => [
-        styles.iconButton,
-        {
-          width: target,
-          height: target,
-          borderRadius: target / 2,
-          backgroundColor: pressed && !isAccent && !color && !disabled ? c.subtle : bg,
-          borderColor: border,
-          borderWidth,
-        },
-        pressed && !disabled && (isAccent || !!color) && { opacity: controlPressedOpacity },
-        style,
-      ]}
+      android_ripple={disabled ? undefined : { color: rippleColor, borderless: variant === 'plain' && !color }}
+      style={({ pressed }) => {
+        const active = pressed && !disabled;
+        const pressedBg = isAccent
+          ? bg
+          : isFilled
+            ? c.divider
+            : isCanvas || isOutlined || variant === 'plain'
+              ? c.subtle
+              : bg;
+        return [
+          styles.iconButton,
+          {
+            width: target,
+            height: target,
+            borderRadius: target / 2,
+            backgroundColor: active && !color ? pressedBg : bg,
+            borderColor: border,
+            borderWidth,
+          },
+          active && (isAccent || !!color) ? { opacity: controlPressedOpacity } : null,
+          active ? { transform: [{ scale: 0.96 }] } : null,
+          focusRingStyle(c.accent, focused),
+          style,
+        ];
+      }}
     >
       <Icon name={icon} size={iconSize} color={fg} />
     </Pressable>
@@ -83,6 +128,7 @@ interface ButtonProps {
 export function Button({ label, onPress, icon, variant = 'secondary', disabled, loading, style, testID }: ButtonProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   const isPrimary = variant === 'primary';
   const isGhost = variant === 'ghost';
   const isDanger = variant === 'danger';
@@ -95,7 +141,11 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
   const border = isDisabled
     ? (isPrimary || isGhost ? 'transparent' : c.divider)
     : isPrimary || isGhost ? 'transparent' : isDanger ? c.danger : c.controlBorder;
-  const accentRipple = theme.scheme === 'dark' ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.24)';
+  const accentRipple = withAlpha(c.onAccent, theme.scheme === 'dark' ? 0.16 : 0.28);
+  const dangerRipple = withAlpha(c.danger, theme.scheme === 'dark' ? 0.22 : 0.14);
+  const rippleColor = isPrimary ? accentRipple : isDanger ? dangerRipple : c.divider;
+  const labelText = loading ? 'Procesando…' : label;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -103,17 +153,34 @@ export function Button({ label, onPress, icon, variant = 'secondary', disabled, 
       accessibilityState={{ disabled: inactive, busy: !!loading }}
       disabled={inactive}
       onPress={onPress}
+      onFocus={onFocus}
+      onBlur={onBlur}
       testID={testID}
-      android_ripple={inactive ? undefined : { color: isPrimary ? accentRipple : c.subtle }}
-      style={({ pressed }) => [
-        styles.button,
-        { backgroundColor: pressed && !isPrimary ? c.subtle : bg, borderColor: border, minHeight: minimumTarget },
-        pressed && isPrimary && !inactive && { opacity: controlPressedOpacity },
-        style,
-      ]}
+      android_ripple={inactive ? undefined : { color: rippleColor }}
+      style={({ pressed }) => {
+        const active = pressed && !inactive;
+        return [
+          styles.button,
+          {
+            backgroundColor: active && !isPrimary ? c.subtle : bg,
+            borderColor: active && !isPrimary && !isDanger && !isGhost ? c.text : border,
+            minHeight: minimumTarget,
+          },
+          active ? { transform: [{ scale: 0.98 }] } : null,
+          active && isPrimary ? { opacity: controlPressedOpacity } : null,
+          focusRingStyle(c.accent, focused),
+          style,
+        ];
+      }}
     >
-      {icon ? <Icon name={icon} size={18} color={fg} /> : null}
-      <Text style={[theme.typography.label, { color: fg, flexShrink: 1, textAlign: 'center' }]}>{loading ? 'Procesando…' : label}</Text>
+      {loading ? (
+        <ActivityIndicator size="small" color={fg} />
+      ) : icon ? (
+        <Icon name={icon} size={iconSizes.md} color={fg} />
+      ) : null}
+      <Text style={[theme.typography.label, { color: fg, flexShrink: 1, textAlign: 'center' }]}>
+        {labelText}
+      </Text>
     </Pressable>
   );
 }
@@ -135,6 +202,7 @@ interface RowActionProps {
 export function RowAction({ icon, label, description, onPress, destructive, trailing, testID, disabled, hideDivider }: RowActionProps) {
   const theme = useTheme();
   const c = theme.colors;
+  const { focused, onFocus, onBlur } = useFocusRing();
   const iconColor = disabled ? c.disabledIcon : destructive ? c.danger : c.text;
   const labelColor = disabled ? c.disabledText : destructive ? c.danger : c.text;
   return (
@@ -144,24 +212,31 @@ export function RowAction({ icon, label, description, onPress, destructive, trai
       accessibilityState={{ disabled: !!disabled }}
       onPress={onPress}
       disabled={disabled}
+      onFocus={onFocus}
+      onBlur={onBlur}
       testID={testID}
-      android_ripple={disabled ? undefined : { color: c.subtle }}
+      android_ripple={disabled ? undefined : { color: c.divider }}
       style={({ pressed }) => [
         styles.rowAction,
         {
           borderBottomColor: hideDivider ? 'transparent' : c.divider,
           backgroundColor: pressed && !disabled ? c.subtle : 'transparent',
         },
+        focusRingStyle(c.accent, focused, -2),
       ]}
     >
       {icon ? (
         <View style={styles.rowIcon}>
-          <Icon name={icon} size={20} color={iconColor} />
+          <Icon name={icon} size={iconSizes.lg} color={iconColor} />
         </View>
       ) : null}
-      <View style={{ flex: 1 }}>
+      <View style={styles.rowText}>
         <Text style={[theme.typography.rowLabel, { color: labelColor }]}>{label}</Text>
-        {description ? <Text style={[theme.typography.metadata, { color: disabled ? c.disabledText : c.muted, marginTop: 2 }]}>{description}</Text> : null}
+        {description ? (
+          <Text style={[theme.typography.metadata, { color: disabled ? c.disabledText : c.muted, marginTop: 2 }]}>
+            {description}
+          </Text>
+        ) : null}
       </View>
       {trailing}
     </Pressable>
@@ -169,14 +244,27 @@ export function RowAction({ icon, label, description, onPress, destructive, trai
 }
 
 const styles = StyleSheet.create({
-  iconButton: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  iconButton: { alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' },
   button: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, borderWidth: 1, overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   rowAction: {
-    minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4, paddingVertical: 10,
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  rowIcon: { width: 28, alignItems: 'center', justifyContent: 'center' },
+  rowIcon: { width: iconSizes.xxl, alignItems: 'center', justifyContent: 'center' },
+  rowText: { flex: 1 },
 });
